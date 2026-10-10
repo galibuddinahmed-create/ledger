@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { mean, quantile, bootMeanCI, sum } from '../../shared/stats.js';
+import { ideasByAccount } from '../../shared/decisions.js';
 import { fR, fPct, fNum, fRange, cls, accountLabel, plural, isNum, EXIT_LABEL } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, Inference, Certain } from '../components/ui.jsx';
 
@@ -19,8 +20,9 @@ export default function Execution({ m }) {
     const manual = T.filter(t => t.exit_type === 'manual');
     const manualDone = manual.filter(t => t.held_r != null);
     const diff = manualDone.map(t => t.r_multiple - t.held_r);
-    const planned = T.filter(t => t.planned_risk_pct > 0 && t.risk_pct > 0);
-    const dev = planned.map(t => (t.risk_pct - t.planned_risk_pct) / t.planned_risk_pct);
+    // risk on plan per idea and account: scaled-in fills add up to the idea's risk
+    const planned = ideasByAccount(T).filter(i => i.planned_risk_pct > 0 && i.risk_pct > 0);
+    const dev = planned.map(i => (i.risk_pct - i.planned_risk_pct) / i.planned_risk_pct);
     const exits = Object.entries(T.reduce((g, t) => { const k = t.exit_type || 'unknown'; (g[k] = g[k] || []).push(t.r_multiple); return g; }, {}))
       .map(([k, rs], i) => { const [lo, hi] = ci(rs, 300 + i); return { k, n: rs.length, exp: mean(rs), lo, hi }; }).sort((a, b) => b.n - a.n);
     const fol = T.filter(t => t.rules_followed === 1).map(t => t.r_multiple), brk = T.filter(t => t.rules_followed === 0).map(t => t.r_multiple);

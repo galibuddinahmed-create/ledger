@@ -54,13 +54,13 @@ test('EA events: open, group across accounts, close, R and costs', () => {
   ing.handle(openEv(111, 5001));
   ing.handle(openEv(222, 7001, { t: T0 + 2 * 60000 }));                 // same idea, other account, 2 min later
   ing.handle(openEv(333, 9001, { t: T0 + 30 * 60000 }));                // outside the 5-minute window
-  ing.handle(openEv(111, 5002, { t: T0 + 60000, symbol: 'EURUSD.r' })); // same account: never grouped with its own fill
+  ing.handle(openEv(111, 5002, { t: T0 + 60000, symbol: 'EURUSD.r' })); // same account, first fill still open: scaling in
   const byPos = id => store.listTrades().find(t => t.position_id === id);
   const a = byPos('5001'), b = byPos('7001'), c = byPos('9001'), d = byPos('5002');
   assert.equal(opened.length, 4);
   assert.equal(a.decision_id, b.decision_id, 'fills on two accounts within the window share a decision');
   assert.notEqual(a.decision_id, c.decision_id);
-  assert.notEqual(a.decision_id, d.decision_id);
+  assert.equal(a.decision_id, d.decision_id, 'a second fill on the same account while the first is open is the same idea');
   assert.equal(a.planned_risk_pct, 0.25, 'planned risk = test size while edge unconfirmed');
   assert.ok(Math.abs(a.slippage_pips - 0.2) < 1e-9, 'filled 0.2 pips worse than requested');
 
@@ -132,6 +132,8 @@ const REPORT = `<html><body><table>
 <tr><td>2026.03.03 09:00:00</td><td>900003</td><td>EURUSD</td><td>buy</td><td>1</td><td>1.10000</td><td>1.10000</td><td>0.00000</td><td>2026.03.03 10:00:00</td><td>1.10050</td><td>-7.00</td><td>0.00</td><td colspan="2">50.00</td></tr>
 <tr><th colspan="13">Orders</th></tr>
 <tr><td>Open Time</td><td>Order</td><td>Symbol</td><td>Type</td><td>Volume</td><td>Price</td><td>S / L</td><td>T / P</td><td>Time</td><td>State</td><td colspan="3">Comment</td></tr>
+<tr><td>2026.03.02 10:00:00</td><td>900001</td><td>EURUSD</td><td>buy</td><td>1 / 1</td><td>1.10000</td><td>1.09900</td><td>1.10200</td><td>2026.03.02 10:00:00</td><td>filled</td><td colspan="3"></td></tr>
+<tr><td>2026.03.02 12:00:00</td><td>900002</td><td>GBPUSD</td><td>sell</td><td>1 / 1</td><td>1.30000</td><td>1.30100</td><td>1.29800</td><td>2026.03.02 12:00:00</td><td>filled</td><td colspan="3"></td></tr>
 <tr><td>2026.03.03 09:00:00</td><td>900003</td><td>EURUSD</td><td>buy limit</td><td>1 / 1</td><td>1.09990</td><td>1.09900</td><td></td><td>2026.03.03 09:00:00</td><td>filled</td><td colspan="3"></td></tr>
 <tr><th colspan="13">Deals</th></tr>
 <tr><td>Time</td><td>Deal</td><td>Symbol</td><td>Type</td><td>Direction</td><td>Volume</td><td>Price</td><td>Order</td><td>Commission</td><td>Fee</td><td>Swap</td><td>Profit</td><td>Balance</td><td>Comment</td></tr>

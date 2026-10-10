@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api, fPct, fPrice, fTime, accountLabel } from '../lib.js';
 import { Chips, ShotDrop } from '../components/ui.jsx';
 import { JOURNAL_TIMEFRAMES } from '../../shared/symbols.js';
+import { ideasByAccount } from '../../shared/decisions.js';
 
 // Quick-entry prompt: one prompt per trade decision, covering every account's fill.
 // Target: under 15 seconds — click confirmations, paste a screenshot, save.
@@ -34,14 +35,17 @@ export default function EntryPrompt({ m, decisionId, queued, onClose, toast }) {
   const rec = m.rec;
   // Exposure warnings, per account: open trades vs N, open risk vs budget, this trade's risk vs per-trade amount.
   const warnings = [];
-  for (const f of fills) {
+  // Scaled-in fills of this idea on one account count as one trade, and their risk adds up.
+  for (const idea of ideasByAccount(fills)) {
+    const f = idea.fills[0];
     const openOnAcct = m.open.filter(t => t.account_id === f.account_id);
+    const openIdeas = new Set(openOnAcct.map(t => t.decision_id ?? 't' + t.id)).size;
     const openRisk = openOnAcct.reduce((a, t) => a + (t.risk_pct || 0), 0);
     const name = accountLabel(m.acctById.get(f.account_id));
-    if (openOnAcct.length > N) warnings.push(<><b>{name}:</b> {openOnAcct.length} trades open, above your maximum of {N}.</>);
+    if (openIdeas > N) warnings.push(<><b>{name}:</b> {openIdeas} trades open, above your maximum of {N}.</>);
     if (openRisk > rec.budget * 1.0001) warnings.push(<><b>{name}:</b> total open risk {fPct(openRisk, 2)} is above the budget of {fPct(rec.budget, 2)}.</>);
-    if (f.risk_pct != null && f.risk_pct > rec.perTrade * 1.1) warnings.push(<><b>{name}:</b> this trade risks {fPct(f.risk_pct, 2)}, above the recommended {fPct(rec.perTrade, 2)} per trade.</>);
-    if (f.sl_initial == null) warnings.push(<><b>{name}:</b> no stop loss yet, so risk and R can't be measured. Set a stop in MT5.</>);
+    if (idea.risk_pct != null && idea.risk_pct > rec.perTrade * 1.1) warnings.push(<><b>{name}:</b> this trade risks {fPct(idea.risk_pct, 2)}{idea.fills.length > 1 ? ` across ${idea.fills.length} fills` : ''}, above the recommended {fPct(rec.perTrade, 2)} per trade.</>);
+    if (idea.fills.some(x => x.sl_initial == null)) warnings.push(<><b>{name}:</b> no stop loss yet, so risk and R can't be measured. Set a stop in MT5.</>);
   }
 
   const setupOpts = m.tags.filter(t => t.kind === 'setup' && !t.archived).map(t => ({ value: t.id, label: t.name }));

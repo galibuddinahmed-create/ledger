@@ -16,6 +16,13 @@ export function exitTypeFromReason(reason) {
   }
 }
 
+// Risk in money scaled from a closed trade's own P/L and price move (exact while the conversion rate is stable).
+// Used when only prices are known: imports, and an original stop entered by hand.
+export function riskFromPnl(entry, sl, exit, gross) {
+  if (!(sl > 0) || entry == null || exit == null || !gross || Math.abs(exit - entry) <= 0) return null;
+  return Math.abs(entry - sl) / Math.abs(exit - entry) * Math.abs(gross);
+}
+
 // Recompute every derived figure from the raw fields. Pure: returns a patch.
 export function derive(t) {
   const out = {};
@@ -79,7 +86,7 @@ export class Ingestor {
   recommendation() {
     if (this._rec && (!this._recDirty || Date.now() - this._recAt < 30000)) return this._rec;
     const s = this.store.getSettings();
-    const rs = decisionOutcomes(this.store.all(`SELECT decision_id, r_multiple, open_time, id FROM trades WHERE status='closed' AND r_multiple IS NOT NULL ORDER BY open_time, id`)).map(d => d.r);
+    const rs = decisionOutcomes(this.store.all(`SELECT decision_id, account_id, r_multiple, net_pnl, risk_money, open_time, id FROM trades WHERE status='closed' AND r_multiple IS NOT NULL ORDER BY open_time, id`)).map(d => d.r);
     this._rec = sizing(rs, { N: s.N, testSize: s.testSize });
     this._recDirty = false;
     this._recAt = Date.now();
@@ -90,6 +97,17 @@ export class Ingestor {
   assignDecision(tradeId) {
     const t = this.store.trade(tradeId);
     if (!t || t.decision_id || t.open_time == null) return t?.decision_id;
+    // Scaling in: another fill of the same instrument and direction on the same account, open at the same
+    // time as an earlier fill, is the same idea (e.g. a limit order added on a pullback).
+    const scale = this.store.get(`SELECT decision_id FROM trades
+      WHERE account_id=? AND symbol_norm=? AND direction=? AND id<>? AND decision_id IS NOT NULL
+        AND open_time <= ? AND COALESCE(close_time, 9e15) >= ?
+      ORDER BY open_time LIMIT 1`, [t.account_id, t.symbol_norm, t.direction, t.id, t.close_time ?? 9e15, t.open_time]);
+    if (scale) {
+      this.store.updateTrade(tradeId, { decision_id: scale.decision_id });
+      this.copyContextFromDecision(tradeId, scale.decision_id);
+      return scale.decision_id;
+    }
     const win = this.store.getSettings().groupWindowMin * 60000;
     const cands = this.store.all(`SELECT id, decision_id, open_time FROM trades
       WHERE symbol_norm=? AND direction=? AND account_id<>? AND decision_id IS NOT NULL AND open_time BETWEEN ? AND ?
@@ -262,9 +280,25 @@ export class Ingestor {
     if (f.mae_price != null) patch.mae_price = f.mae_price;
     if (f.mfe_price != null) patch.mfe_price = f.mfe_price;
     if (p.volume_total) patch.volume = num(p.volume_total);
+    const scaled = this.scaledRisk(t, { ...t, ...patch }, p.deals || [], num(p.risk_money));
+    if (scaled != null) patch.risk_money = scaled;
     const merged = { ...t, ...patch };
     this.store.updateTrade(t.id, { ...patch, ...derive(merged) });
     return { id: t.id, notify: 'closed', isNew };
+  }
+
+  // One position added to over time (netting accounts): the risk recorded at the open covers the first fill only.
+  // Total risk = the first fill's risk (as the EA reports it) scaled by each entry's distance to the stop in force
+  // when it filled. Always from the EA's figure, so a re-sent close event gives the same result.
+  scaledRisk(t, merged, deals, firstRisk) {
+    const ins = deals.filter(d => d.entry === 'in' && num(d.volume) > 0 && num(d.price) != null).sort((a, b) => num(a.time) - num(b.time));
+    if (ins.length < 2 || !(firstRisk > 0) || !(merged.sl_initial > 0)) return null;
+    const changes = this.store.all('SELECT time, sl FROM sltp_changes WHERE trade_id=? AND sl > 0 ORDER BY time', [t.id]);
+    const stopAt = time => { let sl = merged.sl_initial; for (const c of changes) { if (c.time <= time) sl = c.sl; else break; } return sl; };
+    const dist = d => Math.abs(num(d.price) - stopAt(num(d.time))) * num(d.volume);
+    const first = dist(ins[0]);
+    if (!(first > 0)) return null;
+    return firstRisk * ins.reduce((a, d) => a + dist(d), 0) / first;
   }
 
   onHeld(accountId, p) {
@@ -300,10 +334,25 @@ export class Ingestor {
     this.hooks.onChange?.();
   }
 
+  // Original stop entered by hand (imported trades whose report had no stop on the opening order).
+  // Applies to this fill only; risk and R are recomputed from it.
+  setOriginalStop(t, value) {
+    const sl = num(value) > 0 ? num(value) : null;
+    if (sl != null && t.entry_price != null && (t.entry_price - sl) * (t.direction === 'long' ? 1 : -1) <= 0) {
+      throw new Error('The original stop must be on the losing side of the entry price.');
+    }
+    const risk = sl == null ? null
+      : (num(t.tick_size) && num(t.tick_value) && num(t.volume)) ? Math.abs(t.entry_price - sl) / t.tick_size * t.tick_value * t.volume
+        : riskFromPnl(t.entry_price, sl, t.exit_price, t.gross_pnl);
+    const patch = { sl_initial: sl, risk_money: risk };
+    this.store.updateTrade(t.id, { ...patch, ...derive({ ...t, ...patch }) });
+  }
+
   // Edit from the review panel. `applyToDecision` mirrors context edits to sibling fills.
   editTrade(id, patch, { applyToDecision = true } = {}) {
     const allowed = ['setup_tag_id', 'timeframe', 'notes', 'exit_notes', 'fundamental', 'hr', 'hrv', 'market', 'rules_followed', 'context'];
     const t = this.store.trade(id);
+    if ('sl_initial' in patch) this.setOriginalStop(t, patch.sl_initial);
     const ids = applyToDecision && t.decision_id ? this.store.decisionTrades(t.decision_id).map(x => x.id) : [id];
     this.store.tx(() => {
       for (const tid of ids) {

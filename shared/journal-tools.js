@@ -3,7 +3,7 @@
 // Every statistic carries its sample size and confidence range; figures come from shared/stats.js,
 // the same code the app's screens use.
 import { summarize, slices, rolling, sizing, recentVsExpected, orderTests, monteCarlo, mean, quantile, bootMeanCI, sum, riskAdjusted } from './stats.js';
-import { buildDecisions, decisionOutcomes } from './decisions.js';
+import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk } from './decisions.js';
 import { exposureLegs } from './symbols.js';
 import { analysePatterns, analyseOptional } from './patterns.js';
 
@@ -95,7 +95,7 @@ function concurrency(trades) {
     for (const t of list) {
       active = active.filter(o => (o.close_time ?? Infinity) > t.open_time);
       active.push(t);
-      out.set(t.id, { count: active.length, risk: sum(active.map(o => o.risk_pct || 0)) });
+      out.set(t.id, { count: new Set(active.map(o => o.decision_id ?? `t${o.id}`)).size, risk: sum(active.map(o => o.risk_pct || 0)) });
     }
   }
   return out;
@@ -282,7 +282,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
       const openDecs = new Map();
       for (const t of open) { const k = t.decision_id ?? `t${t.id}`; if (!openDecs.has(k)) openDecs.set(k, []); openDecs.get(k).push(t); }
       for (const fills of openDecs.values()) {
-        const t = fills[0], risk = Math.max(...fills.map(f => f.risk_pct || 0));
+        const t = fills[0], risk = decisionRisk(fills);
         for (const [c, sign] of exposureLegs(t.symbol_norm, t.direction)) { const k = `${sign > 0 ? 'long' : 'short'} ${c}`; const e = legs.get(k) || { exposure: k, from: [], risk_pct: 0 }; e.from.push(`${t.direction} ${t.symbol_norm}`); e.risk_pct += risk; legs.set(k, e); }
       }
       return {
@@ -295,7 +295,8 @@ export function runTool(journal, name, input = {}, opts = {}) {
         measured_avg_risk_pct: measured.length ? r3(mean(measured.map(t => t.risk_pct))) : null, measured_from_last_n_ea_trades: measured.length,
         open_exposure_per_account: j.accounts.filter(a => a.active).map(a => {
           const o = open.filter(t => t.account_id === a.id);
-          return { account: acctName(j, a.id), open_trades: o.length, open_risk_pct: r3(sum(o.map(t => t.risk_pct || 0))), over_n: o.length > S.N, over_budget: sum(o.map(t => t.risk_pct || 0)) > rec.budget };
+          const ideas = new Set(o.map(t => t.decision_id ?? `t${t.id}`)).size;
+          return { account: acctName(j, a.id), open_trades: ideas, open_fills: o.length, open_risk_pct: r3(sum(o.map(t => t.risk_pct || 0))), over_n: ideas > S.N, over_budget: sum(o.map(t => t.risk_pct || 0)) > rec.budget };
         }).filter(x => x.open_trades > 0),
         stacked_currency_exposure: [...legs.values()].map(e => ({ ...e, risk_pct: r3(e.risk_pct) })),
         history: {
@@ -332,8 +333,9 @@ export function runTool(journal, name, input = {}, opts = {}) {
       const gave = losses.filter(t => t.mfe_r != null && t.mfe_r >= 1);
       const manual = T.filter(t => t.exit_type === 'manual'), md = manual.filter(t => t.held_r != null);
       const diff = md.map(t => t.r_multiple - t.held_r);
-      const planned = T.filter(t => t.planned_risk_pct > 0 && t.risk_pct > 0);
-      const dev = planned.map(t => (t.risk_pct - t.planned_risk_pct) / t.planned_risk_pct);
+      // risk on plan per idea and account: scaled-in fills add up to the idea's risk
+      const planned = ideasByAccount(T).filter(i => i.planned_risk_pct > 0 && i.risk_pct > 0);
+      const dev = planned.map(i => (i.risk_pct - i.planned_risk_pct) / i.planned_risk_pct);
       const fol = T.filter(t => t.rules_followed === 1).map(t => t.r_multiple), brk = T.filter(t => t.rules_followed === 0).map(t => t.r_multiple);
       const c = (rs, seed) => (rs.length >= 2 ? ci(...bootMeanCI(rs, { B: 2000, seed })) : null);
       const exits = {};

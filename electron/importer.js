@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { serverToUtc } from '../shared/time.js';
-import { derive } from './ingest.js';
+import { derive, riskFromPnl } from './ingest.js';
 import { normalizeSymbol, classifyMarket } from '../shared/symbols.js';
 
 const numOf = s => {
@@ -179,14 +179,13 @@ export function positionsFromReport(parsed, tzMode = 'nyclose') {
     const finalSl = numOf(cell(r, iSl)) || null, finalTp = numOf(cell(r, iTp)) || null;
     const gross = numOf(cell(r, iProfit)) ?? 0;
     const ord = orders.get(id);
-    // Initial stop: the opening order's S/L, else the final S/L if it is still on the losing side of entry.
-    let sl = ord?.sl || null;
-    if (!sl && finalSl && (entry - finalSl) * dir > 0) sl = finalSl;
+    // Initial stop: the opening order's S/L only. The final S/L is not used: a stop moved to breakeven or
+    // tightened would give no R or an inflated R. Without one, the stop can be entered in Trade review.
+    const sl = ord?.sl && (entry - ord.sl) * dir > 0 ? ord.sl : null;
     const tp = ord?.tp || finalTp || null;
     const requested = ord && /limit|stop/.test(ord.type) ? ord.price : null;
     // Risk in money, scaled from the trade's own P/L (exact while the conversion rate is stable).
-    let risk = null;
-    if (sl && exit != null && entry != null && Math.abs(exit - entry) > 0 && gross !== 0) risk = Math.abs(entry - sl) / Math.abs(exit - entry) * Math.abs(gross);
+    const risk = riskFromPnl(entry, sl, exit, gross);
     // Exit type from the close deal's comment, else price proximity to the final stop/target.
     const sym = String(txt(cell(r, iSym)));
     const cd = closeDeals.find(x => x.sym === sym && x.t === close_time);
@@ -219,8 +218,7 @@ export function positionsFromCsv(rows, tzMode = 'utc') {
     const direction = /^(s|short|sell)/.test(dirRaw) ? 'short' : 'long';
     const g = n => (c(n) >= 0 ? r[c(n)] : null);
     const entry = numOf(g('entry_price')), exit = numOf(g('exit_price')), sl = numOf(g('sl')) || null, gross = numOf(g('profit')) ?? 0;
-    let risk = numOf(g('risk_money'));
-    if (!risk && sl && exit != null && Math.abs(exit - entry) > 0 && gross !== 0) risk = Math.abs(entry - sl) / Math.abs(exit - entry) * Math.abs(gross);
+    const risk = numOf(g('risk_money')) || riskFromPnl(entry, sl, exit, gross);
     const exitType = String(g('exit_type') || '').toLowerCase();
     out.push({ account: String(g('account')), broker: g('broker'), currency: g('currency'),
       id: String(g('position_id')), symbol: String(g('symbol')), direction, volume: numOf(g('volume')),
@@ -249,11 +247,11 @@ export async function readImportFile(file, tzMode) {
 
 // Writes parsed positions into the journal. Returns counts.
 export function importPositions(store, ingestor, { info, positions, hash, fileName, kind }) {
-  let added = 0, skipped = 0;
+  let added = 0, skipped = 0, noStop = 0;
   const accountIds = new Set();
   const already = hash ? store.get('SELECT id FROM imports WHERE file_hash=?', [hash]) : null;
   store.tx(() => {
-    for (const p of positions) {
+    for (const p of [...positions].sort((a, b) => (a.open_time ?? 0) - (b.open_time ?? 0))) {
       const acctInfo = kind === 'csv' ? { login: p.account, server: '', company: p.broker, currency: p.currency } : info;
       const { id: accountId } = store.ensureAccount(acctInfo);
       accountIds.add(accountId);
@@ -274,10 +272,11 @@ export function importPositions(store, ingestor, { info, positions, hash, fileNa
       const id = store.insertTrade(t);
       ingestor.assignDecision(id);
       added++;
+      if (t.sl_initial == null) noStop++;
     }
     if (hash && !already) store.run('INSERT INTO imports(file_name,file_hash,account_id,added,skipped,created_at) VALUES(?,?,?,?,?,?)',
       [fileName, hash, [...accountIds][0] ?? null, added, skipped, Date.now()]);
   });
   ingestor.invalidate();
-  return { added, skipped, reimport: !!already, accounts: accountIds.size };
+  return { added, skipped, noStop, reimport: !!already, accounts: accountIds.size };
 }

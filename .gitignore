@@ -43,3 +43,6 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local pre-upgrade backups (git history covers these)
+backup-before-*/

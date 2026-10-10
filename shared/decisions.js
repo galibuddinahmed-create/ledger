@@ -1,5 +1,17 @@
-// One decision, one data point: fills of the same idea on several accounts collapse into one outcome.
-// A decision's R is the average R of its fills (risk is a % of each account, so fills should agree closely).
+// One decision, one data point: fills of the same idea collapse into one outcome.
+// Fills on one account (scaling in) combine as total P/L over total risk, so each fill counts by the risk it
+// carried. Accounts are then averaged (risk is a % of each account, so accounts should agree closely).
+
+const accountKey = t => t.account_id ?? `t${t.id}`;
+
+// R of one account's fills in a decision. Falls back to the plain average when money figures are missing.
+export function accountR(fills) {
+  if (fills.length === 1) return fills[0].r_multiple;
+  if (fills.every(f => f.net_pnl != null && f.risk_money > 0)) {
+    return fills.reduce((a, f) => a + f.net_pnl, 0) / fills.reduce((a, f) => a + f.risk_money, 0);
+  }
+  return fills.reduce((a, f) => a + f.r_multiple, 0) / fills.length;
+}
 
 export function decisionOutcomes(trades) {
   const groups = new Map();
@@ -7,14 +19,42 @@ export function decisionOutcomes(trades) {
     if (t.r_multiple == null) continue;
     const key = t.decision_id ?? `t${t.id}`;
     let g = groups.get(key);
-    if (!g) { g = { key, rs: [], open_time: t.open_time, fills: [] }; groups.set(key, g); }
-    g.rs.push(t.r_multiple);
+    if (!g) { g = { key, open_time: t.open_time, fills: [] }; groups.set(key, g); }
     g.fills.push(t);
     if (t.open_time < g.open_time) g.open_time = t.open_time;
   }
   return [...groups.values()]
-    .map(g => ({ key: g.key, r: g.rs.reduce((a, b) => a + b, 0) / g.rs.length, open_time: g.open_time, fills: g.fills }))
+    .map(g => {
+      const rs = [...groupFills(g.fills).values()].map(accountR);
+      return { key: g.key, r: rs.reduce((a, b) => a + b, 0) / rs.length, open_time: g.open_time, fills: g.fills };
+    })
     .sort((a, b) => (a.open_time - b.open_time) || String(a.key).localeCompare(String(b.key)));
+}
+
+function groupFills(fills) {
+  const m = new Map();
+  for (const f of fills) { const k = accountKey(f); if (!m.has(k)) m.set(k, []); m.get(k).push(f); }
+  return m;
+}
+
+// One trade idea on one account: its fills, total risk, and the planned risk when the idea was opened.
+export function ideasByAccount(trades) {
+  const m = new Map();
+  for (const t of trades) {
+    const k = `${t.decision_id ?? 't' + t.id}|${accountKey(t)}`;
+    if (!m.has(k)) m.set(k, { decision: t.decision_id ?? `t${t.id}`, account_id: t.account_id, fills: [] });
+    m.get(k).fills.push(t);
+  }
+  return [...m.values()].map(g => {
+    const first = g.fills.reduce((a, b) => ((b.open_time ?? Infinity) < (a.open_time ?? Infinity) ? b : a));
+    const risks = g.fills.filter(f => f.risk_pct != null);
+    return { ...g, risk_pct: risks.length ? risks.reduce((a, f) => a + f.risk_pct, 0) : null, planned_risk_pct: first.planned_risk_pct };
+  });
+}
+
+// Open risk of one decision: the largest per-account total across its accounts.
+export function decisionRisk(fills) {
+  return Math.max(0, ...ideasByAccount(fills).map(i => i.risk_pct || 0));
 }
 
 // Richer decision objects for slicing: labels come from the first fill, tags are the union.

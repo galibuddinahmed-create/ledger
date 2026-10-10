@@ -103,7 +103,7 @@ function Detail({ id, m, openEntry, openExit, toast }) {
     <Card>
       <h3>
         <span><span style={{ fontSize: 17 }}>{t.symbol_norm}</span> <span className={'dir ' + t.direction}>{t.direction}</span>
-          {d?.siblings?.length > 1 && <span className="tagline">one decision · {d.siblings.length} accounts</span>}</span>
+          {d?.siblings?.length > 1 && <span className="tagline">one decision · {plural(d.siblings.length, 'fill')}</span>}</span>
         <span style={{ display: 'flex', gap: 8 }}>
           {t.context === 'pending' && <button className="btn small" onClick={() => openEntry(t.decision_id)}>Add confirmations</button>}
           {t.status === 'closed' && !t.exit_reviewed && <button className="btn small ghost" onClick={() => openExit(t.decision_id)}>Exit review</button>}
@@ -148,7 +148,7 @@ function Detail({ id, m, openEntry, openExit, toast }) {
               {t.exit_notes && <><div className="subhead">Exit notes</div><div style={{ fontSize: 13, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{t.exit_notes}</div></>}
               {d?.sltp?.length > 1 && (<><div className="subhead">Stop / target changes</div>
                 <div className="note">{d.sltp.map(x => <div key={x.id}>{fDateTime(x.time)} · SL {fPrice(x.sl, t.digits)} · TP {fPrice(x.tp, t.digits)}</div>)}</div></>)}
-              {d?.siblings?.length > 1 && (<><div className="subhead">Same decision on other accounts</div>
+              {d?.siblings?.length > 1 && (<><div className="subhead">Other fills of this decision</div>
                 <div className="note">{d.siblings.map(s => <div key={s.id}>{s.account_name || s.account_login}: {s.status === 'open' ? 'open' : fR(s.r_multiple)}</div>)}</div></>)}
             </>
           )}
@@ -169,12 +169,17 @@ function Editor({ t, m, toast }) {
   const [reviewed, setReviewed] = useState(t.rules_followed != null);
   const [market, setMarket] = useState(t.market);
   const [fund, setFund] = useState(t.fundamental);
+  // Original stop: editable for imported trades and any trade without one, since R depends on it.
+  const stopEditable = t.status === 'closed' && (t.source === 'import' || t.sl_initial == null);
+  const [stop, setStop] = useState(t.sl_initial ?? '');
   const opts = kind => m.tags.filter(x => x.kind === kind && (!x.archived || [t.setup_tag_id, ...t.tag_ids, ...t.rule_break_ids].includes(x.id))).map(x => ({ value: x.id, label: x.name + (x.archived ? ' (archived)' : '') }));
   const save = async () => {
     const patch = { setup_tag_id: setup, tag_ids: tags, timeframe: tf, notes, exit_notes: exitNotes, market, fundamental: fund };
     if (reviewed) patch.rule_break_ids = breaks; else patch.rules_followed = null;
     if (t.context === 'pending' && (tags.length || setup)) patch.context = 'complete';
-    await api.editTrade(t.id, patch);
+    if (stopEditable && String(stop).trim() !== String(t.sl_initial ?? '')) patch.sl_initial = String(stop).trim() === '' ? null : Number(stop);
+    try { await api.editTrade(t.id, patch); }
+    catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); return; }
     toast('Trade updated' + (t.decision_id ? ' (all fills of this decision)' : ''));
   };
   return (
@@ -186,6 +191,11 @@ function Editor({ t, m, toast }) {
       <div className="subhead">Fundamental alignment</div><Chips multi={false} value={fund} onChange={setFund} options={[{ value: 'aligned', label: 'Aligned' }, { value: 'neutral', label: 'Neutral' }, { value: 'against', label: 'Against' }]} />
       <div className="subhead"><label className="toggle"><input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} />Rules reviewed — flag broken ones</label></div>
       {reviewed && <Chips options={opts('rule')} value={breaks} onChange={setBreaks} negative />}
+      {stopEditable && (<>
+        <div className="subhead">Original stop (this fill only)</div>
+        <input className="input" inputMode="decimal" value={stop} onChange={e => setStop(e.target.value)} placeholder="Stop price when the trade was opened" style={{ maxWidth: 220 }} />
+        <div className="note">R is measured from this stop. The MT5 report only has it when the stop was set on the order itself.</div>
+      </>)}
       <div className="subhead">Rationale</div><textarea className="input" rows={3} value={notes} onChange={e => setNotes(e.target.value)} />
       <div className="subhead">Exit notes</div><textarea className="input" rows={2} value={exitNotes} onChange={e => setExitNotes(e.target.value)} />
       <div style={{ marginTop: 12 }}><button className="btn" onClick={save}>Save changes</button></div>

@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { growthPerTrade, medianDD, mean } from '../../shared/stats.js';
 import { exposureLegs } from '../../shared/symbols.js';
+import { decisionRisk } from '../../shared/decisions.js';
 import { fR, fPct, cls, accountLabel, plural, isNum, api } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain } from '../components/ui.jsx';
 
@@ -15,7 +16,7 @@ export function concurrency(trades) {
     for (const t of list) {
       active = active.filter(o => (o.close_time ?? Infinity) > t.open_time);
       active.push(t);
-      out.set(t.id, { count: active.length, risk: active.reduce((a, o) => a + (o.risk_pct || 0), 0) });
+      out.set(t.id, { count: new Set(active.map(o => o.decision_id ?? 't' + o.id)).size, risk: active.reduce((a, o) => a + (o.risk_pct || 0), 0) });
     }
   }
   return out;
@@ -63,7 +64,7 @@ export default function Sizing({ m, reload }) {
   // ---------- live exposure ----------
   const live = useMemo(() => m.accounts.filter(a => a.active).map(a => {
     const open = m.open.filter(t => t.account_id === a.id);
-    return { a, open, risk: open.reduce((s, t) => s + (t.risk_pct || 0), 0) };
+    return { a, open, ideas: new Set(open.map(t => t.decision_id ?? 't' + t.id)).size, risk: open.reduce((s, t) => s + (t.risk_pct || 0), 0) };
   }).filter(x => x.open.length || m.trades.some(t => t.account_id === x.a.id)), [m.accounts, m.open, m.trades]);
 
   const openDecisions = useMemo(() => {
@@ -76,7 +77,7 @@ export default function Sizing({ m, reload }) {
     const map = new Map();
     for (const fills of openDecisions) {
       const t = fills[0];
-      const risk = Math.max(...fills.map(f => f.risk_pct || 0));
+      const risk = decisionRisk(fills);
       for (const [ccy, sign] of exposureLegs(t.symbol_norm, t.direction)) {
         const key = ccy + (sign > 0 ? '+' : '-');
         if (!map.has(key)) map.set(key, { ccy, sign, items: [], risk: 0 });
@@ -159,9 +160,9 @@ export default function Sizing({ m, reload }) {
             <div className="scroll">
               <table>
                 <thead><tr><th>Account</th><th className="num">Open trades</th><th className="num">Max (N)</th><th className="num">Open risk</th><th className="num">Budget</th><th>Status</th></tr></thead>
-                <tbody>{live.map(({ a, open, risk }) => {
-                  const overN = open.length > N, overB = risk > rec.budget * 1.0001;
-                  return (<tr key={a.id}><td>{accountLabel(a)}</td><td className={'num ' + (overN ? 'neg' : '')}>{open.length}</td><td className="num">{N}</td>
+                <tbody>{live.map(({ a, open, ideas, risk }) => {
+                  const overN = ideas > N, overB = risk > rec.budget * 1.0001;
+                  return (<tr key={a.id}><td>{accountLabel(a)}</td><td className={'num ' + (overN ? 'neg' : '')} title={ideas !== open.length ? `${open.length} fills` : undefined}>{ideas}</td><td className="num">{N}</td>
                     <td className={'num ' + (overB ? 'neg' : '')}>{fPct(risk, 2)}</td><td className="num">{fPct(rec.budget, 2)}</td>
                     <td>{overN || overB ? <span className="neg">over {overN ? 'N' : 'budget'}</span> : open.length ? <span className="pos">within limits</span> : <span className="muted">flat</span>}</td></tr>);
                 })}</tbody>
@@ -184,8 +185,8 @@ export default function Sizing({ m, reload }) {
                 <table><thead><tr><th>Idea</th><th>Accounts</th><th className="num">Max risk</th></tr></thead>
                   <tbody>{openDecisions.map(f => (
                     <tr key={f[0].id}><td><span className={'dir ' + f[0].direction}>{f[0].direction}</span> {f[0].symbol_norm}</td>
-                      <td style={{ whiteSpace: 'normal' }}>{f.map(x => accountLabel(m.acctById.get(x.account_id))).join(', ')}</td>
-                      <td className="num">{fPct(Math.max(...f.map(x => x.risk_pct || 0)), 2)}</td></tr>))}</tbody></table>
+                      <td style={{ whiteSpace: 'normal' }}>{[...new Set(f.map(x => accountLabel(m.acctById.get(x.account_id))))].join(', ')}</td>
+                      <td className="num">{fPct(decisionRisk(f), 2)}</td></tr>))}</tbody></table>
               )}
             </div>
           </div>
