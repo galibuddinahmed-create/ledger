@@ -22,7 +22,7 @@ const ACCOUNTS = [
 ];
 const SUFFIX = ['', '.r', ''];
 const PAIRS = { EURUSD: [1.085, 5], GBPUSD: [1.27, 5], USDJPY: [149.5, 3], AUDUSD: [0.66, 5], USDCAD: [1.36, 5], EURJPY: [162.2, 3], GBPJPY: [190.1, 3], XAUUSD: [2650, 2], NAS100: [20500, 1], GER40: [19200, 1] };
-const TFS = ['M30', 'H1', 'H2', 'H4', 'H4', 'H8', 'D1', 'D1', 'W1', 'MN1'];
+const TFS = ['M5', 'M15', 'M30', 'H1', 'H2', 'H4', 'H4', 'H8', 'D1', 'D1', 'W1', 'MN1'];
 
 let seq = 0;
 function write(acc, type, position, sentAt = Date.now()) {

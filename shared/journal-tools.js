@@ -8,7 +8,7 @@ import { exposureLegs } from './symbols.js';
 import { analysePatterns, analyseOptional } from './patterns.js';
 
 // Rules every AI client is given (connector instructions and panel system prompt).
-export const AI_RULES = `You are analysing a personal trade journal (momentum trading on higher timeframes, M30 to monthly, multi-timeframe technical analysis, several prop and personal accounts combined).
+export const AI_RULES = `You are analysing a personal trade journal (momentum trading on timeframes from M5 to monthly, multi-timeframe technical analysis, several prop and personal accounts combined).
 Rules:
 - Use the journal's own computed statistics from the tools. Do not recalculate them yourself.
 - Always state the sample size (n) and the confidence range for any statistic you mention.

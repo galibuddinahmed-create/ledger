@@ -81,5 +81,5 @@ export function pipSize(symbol, digits, point) {
 }
 
 export const MT5_TIMEFRAMES = ['M1','M2','M3','M4','M5','M6','M10','M12','M15','M20','M30','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1'];
-// The trader's entry timeframes: M30 to monthly (every MT5 timeframe in that range).
-export const JOURNAL_TIMEFRAMES = ['M30','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1'];
+// The trader's entry timeframes: M5 to monthly (every MT5 timeframe in that range).
+export const JOURNAL_TIMEFRAMES = ['M5','M6','M10','M12','M15','M20','M30','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1'];

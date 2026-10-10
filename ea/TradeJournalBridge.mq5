@@ -171,7 +171,7 @@ string SymbolJson(string sym)
           ",\"tick_value\":" + JD(SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_VALUE_LOSS), 8);
   }
 
-//--- open charts of this symbol (M30 to monthly are the trader's entry timeframes; the lowest open one is the guess)
+//--- open charts of this symbol (M5 to monthly are the trader's entry timeframes; the lowest open one is the guess)
 string ChartTimeframesJson(string sym, string &best)
   {
    string arr = "";
@@ -187,7 +187,7 @@ string ChartTimeframesJson(string sym, string &best)
          string name = TfName(tf);
          if(StringFind(arr, "\"" + name + "\"") < 0) arr += (arr == "" ? "" : ",") + JS(name);
          int m = TfMinutes(tf);
-         if(m >= 30 && m <= 43200 && m < bestMin) { bestMin = m; best = name; }
+         if(m >= 5 && m <= 43200 && m < bestMin) { bestMin = m; best = name; }
         }
       id = ChartNext(id);
       guard++;
