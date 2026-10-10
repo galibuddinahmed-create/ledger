@@ -1,0 +1,332 @@
+// SQLite storage (Electron's built-in node:sqlite). One file: ledger.db in the data folder.
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DEFAULT_SETTINGS } from '../shared/defaults.js';
+import { loadTrades } from '../shared/journal-read.js';
+
+const SCHEMA_VERSION = 1;
+
+export { DEFAULT_SETTINGS };
+
+const DEFAULT_TAGS = {
+  confirmation: ['Higher-TF momentum aligned', 'Lower-TF momentum trigger', 'Pullback entry', 'Break of structure', 'Session timing'],
+  setup: ['Momentum continuation', 'Pullback in trend', 'Breakout', 'Break of structure'],
+  rule: ['Higher-TF momentum aligned', 'Entry on lower-TF trigger', 'Risk at planned amount', 'No revenge trade after a loss'],
+};
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS accounts(
+  id INTEGER PRIMARY KEY,
+  login TEXT NOT NULL,
+  server TEXT NOT NULL DEFAULT '',
+  broker TEXT, currency TEXT, name TEXT, trade_mode TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  balance REAL, equity REAL, leverage INTEGER,
+  tz_offset_min INTEGER,
+  last_seen INTEGER,
+  created_at INTEGER NOT NULL,
+  UNIQUE(login, server)
+);
+CREATE TABLE IF NOT EXISTS decisions(
+  id INTEGER PRIMARY KEY,
+  symbol TEXT, direction TEXT, open_time INTEGER,
+  created_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS tags(
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  sort INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS trades(
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  position_id TEXT NOT NULL,
+  decision_id INTEGER REFERENCES decisions(id),
+  source TEXT NOT NULL,
+  status TEXT NOT NULL,
+  symbol TEXT NOT NULL, symbol_norm TEXT NOT NULL, market TEXT, direction TEXT NOT NULL,
+  volume REAL,
+  open_time INTEGER, close_time INTEGER,
+  requested_price REAL, entry_price REAL, exit_price REAL,
+  sl_initial REAL, tp_initial REAL, sl_current REAL, tp_current REAL,
+  exit_type TEXT, partials INTEGER NOT NULL DEFAULT 0,
+  balance_at_entry REAL, risk_money REAL, risk_pct REAL, planned_risk_pct REAL,
+  gross_pnl REAL, commission REAL, swap REAL, fee REAL, net_pnl REAL,
+  r_multiple REAL,
+  spread_points REAL, digits INTEGER, point REAL, tick_size REAL, tick_value REAL,
+  slippage_points REAL, slippage_pips REAL, slippage_r REAL,
+  mae_price REAL, mfe_price REAL, mae_r REAL, mfe_r REAL,
+  held_status TEXT, held_price REAL, held_time INTEGER, held_r REAL,
+  timeframe TEXT, chart_timeframes TEXT,
+  setup_tag_id INTEGER REFERENCES tags(id),
+  notes TEXT, exit_notes TEXT,
+  rules_followed INTEGER,
+  fundamental TEXT,
+  hr REAL, hrv REAL,
+  context TEXT NOT NULL DEFAULT 'pending',
+  exit_reviewed INTEGER NOT NULL DEFAULT 0,
+  comment TEXT, magic INTEGER,
+  created_at INTEGER, updated_at INTEGER,
+  UNIQUE(account_id, position_id)
+);
+CREATE INDEX IF NOT EXISTS ix_trades_open ON trades(open_time);
+CREATE INDEX IF NOT EXISTS ix_trades_match ON trades(symbol_norm, direction, open_time);
+CREATE INDEX IF NOT EXISTS ix_trades_decision ON trades(decision_id);
+CREATE TABLE IF NOT EXISTS deals(
+  id INTEGER PRIMARY KEY,
+  trade_id INTEGER NOT NULL REFERENCES trades(id) ON DELETE CASCADE,
+  ticket TEXT NOT NULL, time INTEGER, entry TEXT, volume REAL, price REAL,
+  profit REAL, commission REAL, swap REAL, fee REAL, reason TEXT,
+  UNIQUE(trade_id, ticket)
+);
+CREATE TABLE IF NOT EXISTS sltp_changes(
+  id INTEGER PRIMARY KEY,
+  trade_id INTEGER NOT NULL REFERENCES trades(id) ON DELETE CASCADE,
+  time INTEGER NOT NULL, sl REAL, tp REAL,
+  UNIQUE(trade_id, time, sl, tp)
+);
+CREATE TABLE IF NOT EXISTS trade_tags(
+  trade_id INTEGER NOT NULL REFERENCES trades(id) ON DELETE CASCADE,
+  tag_id INTEGER NOT NULL REFERENCES tags(id),
+  PRIMARY KEY(trade_id, tag_id)
+);
+CREATE TABLE IF NOT EXISTS trade_rule_breaks(
+  trade_id INTEGER NOT NULL REFERENCES trades(id) ON DELETE CASCADE,
+  tag_id INTEGER NOT NULL REFERENCES tags(id),
+  PRIMARY KEY(trade_id, tag_id)
+);
+CREATE TABLE IF NOT EXISTS screenshots(
+  id INTEGER PRIMARY KEY,
+  trade_id INTEGER NOT NULL REFERENCES trades(id) ON DELETE CASCADE,
+  phase TEXT NOT NULL DEFAULT 'entry',
+  file TEXT NOT NULL,
+  created_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS imports(
+  id INTEGER PRIMARY KEY,
+  file_name TEXT, file_hash TEXT UNIQUE, account_id INTEGER,
+  added INTEGER, skipped INTEGER, created_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS terminals(
+  id TEXT PRIMARY KEY,
+  account_id INTEGER, last_seen INTEGER, ea_version TEXT, open_positions INTEGER, path TEXT
+);
+CREATE TABLE IF NOT EXISTS diary(
+  date TEXT PRIMARY KEY,
+  rating INTEGER,
+  notes TEXT,
+  created_at INTEGER, updated_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS event_log(
+  id INTEGER PRIMARY KEY,
+  file TEXT, type TEXT, ok INTEGER, message TEXT, created_at INTEGER
+);
+`;
+
+// node:sqlite rejects undefined and booleans; normalise parameters.
+function clean(v) {
+  if (v === undefined) return null;
+  if (typeof v === 'boolean') return v ? 1 : 0;
+  if (typeof v === 'number' && !Number.isFinite(v)) return null;
+  return v;
+}
+function cleanParams(p) {
+  if (p == null) return [];
+  if (Array.isArray(p)) return p.map(clean);
+  if (typeof p === 'object') { const o = {}; for (const k of Object.keys(p)) o[k] = clean(p[k]); return [o]; }
+  return [clean(p)];
+}
+
+export class Store {
+  constructor(dataDir) {
+    this.dataDir = dataDir;
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.mkdirSync(path.join(dataDir, 'screenshots'), { recursive: true });
+    this.file = path.join(dataDir, 'ledger.db');
+    this.db = new DatabaseSync(this.file);
+    this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;');
+    this.db.exec(SCHEMA);
+    this.migrate();
+    this.seed();
+    this._cache = new Map();
+  }
+
+  stmt(sql) {
+    let s = this._cache?.get(sql);
+    if (!s) { s = this.db.prepare(sql); this._cache?.set(sql, s); }
+    return s;
+  }
+  run(sql, p) { return this.stmt(sql).run(...cleanParams(p)); }
+  get(sql, p) { return this.stmt(sql).get(...cleanParams(p)); }
+  all(sql, p) { return this.stmt(sql).all(...cleanParams(p)); }
+
+  tx(fn) {
+    if (this._inTx) return fn();
+    this.db.exec('BEGIN IMMEDIATE');
+    this._inTx = true;
+    try { const r = fn(); this.db.exec('COMMIT'); return r; }
+    catch (e) { this.db.exec('ROLLBACK'); throw e; }
+    finally { this._inTx = false; }
+  }
+
+  migrate() {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get();
+    const v = row ? Number(row.value) : 0;
+    if (v < SCHEMA_VERSION) this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema',?)").run(String(SCHEMA_VERSION));
+  }
+
+  seed() {
+    const n = this.db.prepare('SELECT COUNT(*) c FROM tags').get().c;
+    if (n === 0) {
+      const ins = this.db.prepare('INSERT INTO tags(kind,name,sort) VALUES(?,?,?)');
+      for (const [kind, names] of Object.entries(DEFAULT_TAGS)) names.forEach((nm, i) => ins.run(kind, nm, i));
+    }
+  }
+
+  close() { try { this.db.close(); } catch { /* already closed */ } }
+
+  // ---------- settings ----------
+  getSettings() {
+    const out = { ...DEFAULT_SETTINGS };
+    for (const r of this.all('SELECT key, value FROM settings')) { try { out[r.key] = JSON.parse(r.value); } catch { /* ignore bad value */ } }
+    return out;
+  }
+  setSettings(patch) {
+    this.tx(() => { for (const [k, v] of Object.entries(patch)) this.run('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)', [k, JSON.stringify(v)]); });
+    return this.getSettings();
+  }
+
+  // ---------- tags ----------
+  listTags() { return this.all('SELECT * FROM tags ORDER BY kind, sort, id'); }
+  saveTag({ id, kind, name, archived }) {
+    if (id) {
+      this.run('UPDATE tags SET name=COALESCE(?,name), archived=COALESCE(?,archived) WHERE id=?', [name ?? null, archived == null ? null : (archived ? 1 : 0), id]);
+      return this.get('SELECT * FROM tags WHERE id=?', [id]);
+    }
+    const sort = (this.get('SELECT MAX(sort) m FROM tags WHERE kind=?', [kind]).m ?? -1) + 1;
+    const r = this.run('INSERT INTO tags(kind,name,sort) VALUES(?,?,?)', [kind, name, sort]);
+    return this.get('SELECT * FROM tags WHERE id=?', [Number(r.lastInsertRowid)]);
+  }
+  reorderTags(ids) { this.tx(() => ids.forEach((id, i) => this.run('UPDATE tags SET sort=? WHERE id=?', [i, id]))); }
+
+  // ---------- accounts ----------
+  listAccounts() {
+    return this.all(`SELECT a.*, (SELECT COUNT(*) FROM trades t WHERE t.account_id=a.id) AS trade_count,
+      (SELECT MAX(last_seen) FROM terminals tm WHERE tm.account_id=a.id) AS ea_last_seen FROM accounts a ORDER BY a.id`);
+  }
+  updateAccount({ id, name, active, kind }) {
+    this.run('UPDATE accounts SET name=COALESCE(?,name), active=COALESCE(?,active), trade_mode=COALESCE(?,trade_mode) WHERE id=?',
+      [name ?? null, active == null ? null : (active ? 1 : 0), kind ?? null, id]);
+  }
+  ensureAccount(a) {
+    const login = String(a.login), server = a.server || '';
+    let row = this.get('SELECT * FROM accounts WHERE login=? AND server=?', [login, server]);
+    if (!row && !server) row = this.get('SELECT * FROM accounts WHERE login=? ORDER BY id LIMIT 1', [login]);
+    if (!row && server) {
+      // an imported account may have been created without a server name
+      row = this.get("SELECT * FROM accounts WHERE login=? AND server=''", [login]);
+      if (row) this.run('UPDATE accounts SET server=? WHERE id=?', [server, row.id]);
+    }
+    const now = Date.now();
+    if (!row) {
+      const r = this.run(`INSERT INTO accounts(login,server,broker,currency,trade_mode,balance,equity,leverage,tz_offset_min,last_seen,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)`, [login, server, a.company || a.broker || null, a.currency || null, a.trade_mode || null,
+        a.balance ?? null, a.equity ?? null, a.leverage ?? null, a.tz_offset_min ?? null, a.live ? now : null, now]);
+      return { id: Number(r.lastInsertRowid), created: true };
+    }
+    this.run(`UPDATE accounts SET broker=COALESCE(?,broker), currency=COALESCE(?,currency), trade_mode=COALESCE(trade_mode,?),
+      balance=COALESCE(?,balance), equity=COALESCE(?,equity), leverage=COALESCE(?,leverage), tz_offset_min=COALESCE(?,tz_offset_min),
+      last_seen=CASE WHEN ? THEN ? ELSE last_seen END WHERE id=?`,
+      [a.company || a.broker || null, a.currency || null, a.trade_mode || null, a.balance ?? null, a.equity ?? null, a.leverage ?? null,
+        a.tz_offset_min ?? null, a.live ? 1 : 0, now, row.id]);
+    return { id: row.id, created: false };
+  }
+
+  // ---------- trades ----------
+  tradeByPosition(accountId, positionId) { return this.get('SELECT * FROM trades WHERE account_id=? AND position_id=?', [accountId, String(positionId)]); }
+  trade(id) { return this.get('SELECT * FROM trades WHERE id=?', [id]); }
+
+  insertTrade(t) {
+    const cols = Object.keys(t);
+    const r = this.run(`INSERT INTO trades(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')})`, cols.map(c => t[c]));
+    return Number(r.lastInsertRowid);
+  }
+  updateTrade(id, patch) {
+    const cols = Object.keys(patch);
+    if (!cols.length) return;
+    this.run(`UPDATE trades SET ${cols.map(c => c + '=?').join(',')}, updated_at=? WHERE id=?`, [...cols.map(c => patch[c]), Date.now(), id]);
+  }
+
+  // All trades with their tags, screenshots and account labels, for the UI.
+  listTrades() { return loadTrades(this.db); }
+
+  tradeDetail(id) {
+    const t = this.trade(id);
+    if (!t) return null;
+    t.deals = this.all('SELECT * FROM deals WHERE trade_id=? ORDER BY time, id', [id]);
+    t.sltp = this.all('SELECT * FROM sltp_changes WHERE trade_id=? ORDER BY time, id', [id]);
+    t.siblings = t.decision_id ? this.all(`SELECT t.id, t.account_id, a.name AS account_name, a.login AS account_login, t.r_multiple, t.net_pnl, t.status
+      FROM trades t JOIN accounts a ON a.id=t.account_id WHERE t.decision_id=? ORDER BY t.id`, [t.decision_id]) : [];
+    return t;
+  }
+
+  setTradeTags(tradeId, tagIds) {
+    this.run('DELETE FROM trade_tags WHERE trade_id=?', [tradeId]);
+    for (const tid of tagIds || []) this.run('INSERT OR IGNORE INTO trade_tags(trade_id,tag_id) VALUES(?,?)', [tradeId, tid]);
+  }
+  setRuleBreaks(tradeId, tagIds) {
+    this.run('DELETE FROM trade_rule_breaks WHERE trade_id=?', [tradeId]);
+    for (const tid of tagIds || []) this.run('INSERT OR IGNORE INTO trade_rule_breaks(trade_id,tag_id) VALUES(?,?)', [tradeId, tid]);
+  }
+  addScreenshot(tradeId, file, phase = 'entry') {
+    this.run('INSERT INTO screenshots(trade_id,phase,file,created_at) VALUES(?,?,?,?)', [tradeId, phase, file, Date.now()]);
+  }
+  removeScreenshot(id) { this.run('DELETE FROM screenshots WHERE id=?', [id]); }
+
+  decisionTrades(decisionId) { return this.all('SELECT * FROM trades WHERE decision_id=? ORDER BY id', [decisionId]); }
+
+  newDecision(t) {
+    const r = this.run('INSERT INTO decisions(symbol,direction,open_time,created_at) VALUES(?,?,?,?)', [t.symbol_norm, t.direction, t.open_time, Date.now()]);
+    return Number(r.lastInsertRowid);
+  }
+  pruneDecisions() { this.run('DELETE FROM decisions WHERE id NOT IN (SELECT DISTINCT decision_id FROM trades WHERE decision_id IS NOT NULL)'); }
+
+  logEvent(file, type, ok, message) {
+    this.run('INSERT INTO event_log(file,type,ok,message,created_at) VALUES(?,?,?,?,?)', [file, type, ok ? 1 : 0, message || null, Date.now()]);
+    this.run('DELETE FROM event_log WHERE id < (SELECT MAX(id) - 2000 FROM event_log)');
+  }
+  recentEvents(limit = 50) { return this.all('SELECT * FROM event_log ORDER BY id DESC LIMIT ?', [limit]); }
+
+  upsertTerminal(t) {
+    this.run(`INSERT INTO terminals(id,account_id,last_seen,ea_version,open_positions,path) VALUES(?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET account_id=excluded.account_id, last_seen=excluded.last_seen, ea_version=excluded.ea_version,
+      open_positions=excluded.open_positions, path=excluded.path`, [t.id, t.account_id, t.last_seen, t.ea_version, t.open_positions, t.path]);
+  }
+  listTerminals() {
+    return this.all(`SELECT tm.*, a.login, a.server, a.name AS account_name, a.broker FROM terminals tm LEFT JOIN accounts a ON a.id=tm.account_id ORDER BY tm.last_seen DESC`);
+  }
+
+  // ---------- diary (session review notes, one entry per day) ----------
+  listDiary() { return this.all('SELECT * FROM diary ORDER BY date DESC'); }
+  saveDiary({ date, rating, notes }) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('bad date');
+    const empty = !rating && !(notes || '').trim();
+    if (empty) { this.run('DELETE FROM diary WHERE date=?', [date]); return null; }
+    const now = Date.now();
+    this.run(`INSERT INTO diary(date,rating,notes,created_at,updated_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(date) DO UPDATE SET rating=excluded.rating, notes=excluded.notes, updated_at=excluded.updated_at`,
+      [date, rating || null, notes || null, now, now]);
+    return this.get('SELECT * FROM diary WHERE date=?', [date]);
+  }
+
+  backupTo(file) {
+    // VACUUM INTO writes a consistent, compact copy even while the database is in use.
+    if (fs.existsSync(file)) fs.unlinkSync(file);
+    this.db.prepare('VACUUM INTO ?').run(file);
+  }
+}

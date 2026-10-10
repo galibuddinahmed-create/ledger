@@ -1,0 +1,323 @@
+// Turns EA events and imported positions into trades: derived figures (R, slippage, MAE/MFE in R),
+// trade-decision grouping across accounts, and context sharing within a decision.
+import { normalizeSymbol, classifyMarket, pipSize } from '../shared/symbols.js';
+import { sizing } from '../shared/stats.js';
+import { decisionOutcomes } from '../shared/decisions.js';
+
+const num = v => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+
+export function exitTypeFromReason(reason) {
+  switch (String(reason || '').toLowerCase()) {
+    case 'sl': return 'stop';
+    case 'tp': return 'target';
+    case 'so': return 'stopout';
+    case '': return null;
+    default: return 'manual';
+  }
+}
+
+// Recompute every derived figure from the raw fields. Pure: returns a patch.
+export function derive(t) {
+  const out = {};
+  const dir = t.direction === 'long' ? 1 : -1;
+  const entry = num(t.entry_price), sl = num(t.sl_initial);
+  const riskDist = entry != null && sl != null && sl > 0 ? Math.abs(entry - sl) : null;
+  let riskMoney = num(t.risk_money);
+  if ((riskMoney == null || riskMoney <= 0) && riskDist && num(t.tick_size) && num(t.tick_value) && num(t.volume)) {
+    riskMoney = riskDist / t.tick_size * t.tick_value * t.volume;
+  }
+  out.risk_money = riskMoney && riskMoney > 0 ? riskMoney : null;
+  out.risk_pct = out.risk_money && num(t.balance_at_entry) > 0 ? out.risk_money / t.balance_at_entry * 100 : null;
+
+  const costs = (num(t.commission) || 0) + (num(t.swap) || 0) + (num(t.fee) || 0);
+  if (t.status === 'closed' && num(t.gross_pnl) != null) {
+    out.net_pnl = t.gross_pnl + costs;
+    out.r_multiple = out.risk_money ? out.net_pnl / out.risk_money : null;
+  } else { out.net_pnl = null; out.r_multiple = null; }
+
+  if (riskDist) {
+    out.mae_r = num(t.mae_price) != null ? Math.min(0, (t.mae_price - entry) * dir / riskDist) : null;
+    out.mfe_r = num(t.mfe_price) != null ? Math.max(0, (t.mfe_price - entry) * dir / riskDist) : null;
+  } else { out.mae_r = null; out.mfe_r = null; }
+
+  const req = num(t.requested_price);
+  if (req != null && req > 0 && entry != null) {
+    const slipPrice = (entry - req) * dir;          // positive = worse fill
+    const pip = pipSize(t.symbol, t.digits, t.point);
+    out.slippage_points = num(t.point) ? slipPrice / t.point : null;
+    out.slippage_pips = pip ? slipPrice / pip : null;
+    out.slippage_r = riskDist ? slipPrice / riskDist : null;
+  } else { out.slippage_points = null; out.slippage_pips = null; out.slippage_r = null; }
+
+  // Held-to-plan: what the whole position would have returned left to its original stop/target.
+  const costsR = out.risk_money ? costs / out.risk_money : 0;
+  if (t.status === 'closed') {
+    if (t.exit_type === 'manual') {
+      out.held_r = ['sl', 'tp', 'timeout'].includes(t.held_status) && riskDist && num(t.held_price) != null
+        ? (t.held_price - entry) * dir / riskDist + costsR : null;
+    } else if (t.exit_type === 'stop' || t.exit_type === 'target') {
+      out.held_r = out.r_multiple;                  // already held to plan
+    } else out.held_r = null;
+  }
+  return out;
+}
+
+export class Ingestor {
+  constructor(store, hooks = {}) {
+    this.store = store;
+    this.hooks = hooks;
+    this._rec = null;
+    this._recDirty = true;
+    this._recAt = 0;
+  }
+
+  // Outcomes changed (a close, an import, a regrouping, a settings change).
+  invalidate() { this._recDirty = true; }
+
+  // Current recommended risk per trade, used as the trade's "planned risk" at entry.
+  // The bootstrap is expensive, so it is recomputed at most every 30 seconds while outcomes keep changing.
+  recommendation() {
+    if (this._rec && (!this._recDirty || Date.now() - this._recAt < 30000)) return this._rec;
+    const s = this.store.getSettings();
+    const rs = decisionOutcomes(this.store.all(`SELECT decision_id, r_multiple, open_time, id FROM trades WHERE status='closed' AND r_multiple IS NOT NULL ORDER BY open_time, id`)).map(d => d.r);
+    this._rec = sizing(rs, { N: s.N, testSize: s.testSize });
+    this._recDirty = false;
+    this._recAt = Date.now();
+    return this._rec;
+  }
+
+  // ---------- decision grouping ----------
+  assignDecision(tradeId) {
+    const t = this.store.trade(tradeId);
+    if (!t || t.decision_id || t.open_time == null) return t?.decision_id;
+    const win = this.store.getSettings().groupWindowMin * 60000;
+    const cands = this.store.all(`SELECT id, decision_id, open_time FROM trades
+      WHERE symbol_norm=? AND direction=? AND account_id<>? AND decision_id IS NOT NULL AND open_time BETWEEN ? AND ?
+      ORDER BY ABS(open_time - ?)`, [t.symbol_norm, t.direction, t.account_id, t.open_time - win, t.open_time + win, t.open_time]);
+    let decisionId = null;
+    for (const c of cands) {
+      const clash = this.store.get('SELECT 1 FROM trades WHERE decision_id=? AND account_id=?', [c.decision_id, t.account_id]);
+      if (!clash) { decisionId = c.decision_id; break; }
+    }
+    if (decisionId) {
+      this.store.updateTrade(tradeId, { decision_id: decisionId });
+      this.copyContextFromDecision(tradeId, decisionId);
+    } else {
+      decisionId = this.store.newDecision(t);
+      this.store.updateTrade(tradeId, { decision_id: decisionId });
+    }
+    return decisionId;
+  }
+
+  // A fill that joins a decision whose prompt was already completed inherits its context.
+  copyContextFromDecision(tradeId, decisionId) {
+    const src = this.store.get(`SELECT * FROM trades WHERE decision_id=? AND id<>? AND context='complete' ORDER BY id LIMIT 1`, [decisionId, tradeId]);
+    if (!src) return;
+    const me = this.store.trade(tradeId);
+    if (me.context !== 'pending') return;
+    this.store.updateTrade(tradeId, { setup_tag_id: src.setup_tag_id, timeframe: src.timeframe || me.timeframe, notes: src.notes,
+      fundamental: src.fundamental, hr: src.hr, hrv: src.hrv, context: 'complete' });
+    this.store.setTradeTags(tradeId, this.store.all('SELECT tag_id FROM trade_tags WHERE trade_id=?', [src.id]).map(r => r.tag_id));
+    for (const s of this.store.all('SELECT file, phase FROM screenshots WHERE trade_id=?', [src.id])) this.store.addScreenshot(tradeId, s.file, s.phase);
+  }
+
+  // User moves a trade to another decision (or splits it into its own with target = null).
+  setDecision(tradeId, targetDecisionId) {
+    this.store.tx(() => {
+      if (targetDecisionId) this.store.updateTrade(tradeId, { decision_id: targetDecisionId });
+      else { const t = this.store.trade(tradeId); this.store.updateTrade(tradeId, { decision_id: this.store.newDecision(t) }); }
+      this.store.pruneDecisions();
+    });
+    this.invalidate();
+  }
+
+  // ---------- EA events ----------
+  handle(ev, fileName = '') {
+    const type = ev?.type;
+    if (!type) throw new Error('event has no type');
+    if (type === 'heartbeat') return this.onHeartbeat(ev);
+    const acct = this.store.ensureAccount({ ...ev.account, live: true });
+    if (acct.created) this.hooks.onAccountAdded?.(acct.id);
+    const p = ev.position || {};
+    let result;
+    this.store.tx(() => {
+      switch (type) {
+        case 'open': result = this.onOpen(acct.id, p); break;
+        case 'update': result = this.onUpdate(acct.id, p); break;
+        case 'deal': result = this.onDeal(acct.id, p); break;
+        case 'close': result = this.onClose(acct.id, p); break;
+        case 'held': result = this.onHeld(acct.id, p); break;
+        default: throw new Error('unknown event type ' + type);
+      }
+    });
+    if (type === 'close' || type === 'held') this.invalidate();
+    if (result?.notify === 'opened') this.hooks.onTradeOpened?.(result.id);
+    if (result?.notify === 'closed') this.hooks.onTradeClosed?.(result.id);
+    this.hooks.onChange?.();
+    return result;
+  }
+
+  onHeartbeat(ev) {
+    const acct = this.store.ensureAccount({ ...ev.account, live: true });
+    this.store.upsertTerminal({ id: String(ev.terminal || ev.account?.login), account_id: acct.id, last_seen: Date.now(),
+      ea_version: ev.ea || null, open_positions: num(ev.open_positions), path: ev.terminal_path || null });
+    this.hooks.onHeartbeat?.();
+    return { id: null };
+  }
+
+  baseFields(p) {
+    return {
+      symbol: p.symbol, symbol_norm: normalizeSymbol(p.symbol), market: classifyMarket(p.symbol, p.path),
+      direction: p.direction === 'short' || p.direction === 'sell' ? 'short' : 'long',
+      volume: num(p.volume), open_time: num(p.open_time),
+      requested_price: num(p.requested_price), entry_price: num(p.entry_price),
+      sl_initial: num(p.sl_initial) || null, tp_initial: num(p.tp_initial) || null,
+      balance_at_entry: num(p.balance), risk_money: num(p.risk_money),
+      spread_points: num(p.spread_points), digits: num(p.digits), point: num(p.point),
+      tick_size: num(p.tick_size), tick_value: num(p.tick_value),
+      mae_price: num(p.mae_price), mfe_price: num(p.mfe_price),
+      comment: p.comment ?? null, magic: num(p.magic),
+    };
+  }
+
+  onOpen(accountId, p) {
+    const existing = this.store.tradeByPosition(accountId, p.id);
+    const f = this.baseFields(p);
+    if (existing) {
+      // EA restarted and re-announced an open position: refresh raw fields only.
+      const patch = {};
+      for (const [k, v] of Object.entries(f)) if (v != null && existing[k] == null) patch[k] = v;
+      if (p.sl != null) patch.sl_current = num(p.sl);
+      if (p.tp != null) patch.tp_current = num(p.tp);
+      this.store.updateTrade(existing.id, { ...patch, ...derive({ ...existing, ...patch }) });
+      return { id: existing.id };
+    }
+    const rec = this.recommendation();
+    const now = Date.now();
+    const t = { ...f, account_id: accountId, position_id: String(p.id), source: 'ea', status: 'open',
+      sl_current: num(p.sl), tp_current: num(p.tp),
+      timeframe: p.timeframe || null, chart_timeframes: JSON.stringify(p.chart_timeframes || []),
+      planned_risk_pct: rec.perTrade, context: 'pending', created_at: now, updated_at: now };
+    Object.assign(t, derive(t));
+    const id = this.store.insertTrade(t);
+    if (p.sl || p.tp) this.store.run('INSERT OR IGNORE INTO sltp_changes(trade_id,time,sl,tp) VALUES(?,?,?,?)', [id, t.open_time || now, num(p.sl), num(p.tp)]);
+    this.assignDecision(id);
+    const after = this.store.trade(id);
+    return { id, notify: after.context === 'pending' ? 'opened' : null };
+  }
+
+  onUpdate(accountId, p) {
+    let t = this.store.tradeByPosition(accountId, p.id);
+    if (!t) { this.onOpen(accountId, p); t = this.store.tradeByPosition(accountId, p.id); }
+    const patch = {};
+    if (p.sl !== undefined) patch.sl_current = num(p.sl);
+    if (p.tp !== undefined) patch.tp_current = num(p.tp);
+    if (num(p.sl_initial) && !t.sl_initial) { patch.sl_initial = num(p.sl_initial); patch.risk_money = num(p.risk_money); }
+    if (num(p.tp_initial) && !t.tp_initial) patch.tp_initial = num(p.tp_initial);
+    if (num(p.mae_price) != null) patch.mae_price = num(p.mae_price);
+    if (num(p.mfe_price) != null) patch.mfe_price = num(p.mfe_price);
+    if (p.time && (p.sl !== undefined || p.tp !== undefined)) {
+      this.store.run('INSERT OR IGNORE INTO sltp_changes(trade_id,time,sl,tp) VALUES(?,?,?,?)', [t.id, num(p.time), num(p.sl), num(p.tp)]);
+    }
+    this.store.updateTrade(t.id, { ...patch, ...derive({ ...t, ...patch }) });
+    return { id: t.id };
+  }
+
+  onDeal(accountId, p) {
+    let t = this.store.tradeByPosition(accountId, p.id);
+    if (!t) { this.onOpen(accountId, p); t = this.store.tradeByPosition(accountId, p.id); }
+    if (p.deal) this.insertDeal(t.id, p.deal);
+    if (p.deal && p.deal.entry === 'out') this.store.updateTrade(t.id, { partials: 1 });
+    return { id: t.id };
+  }
+
+  insertDeal(tradeId, d) {
+    this.store.run(`INSERT OR IGNORE INTO deals(trade_id,ticket,time,entry,volume,price,profit,commission,swap,fee,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      [tradeId, String(d.ticket), num(d.time), d.entry || null, num(d.volume), num(d.price), num(d.profit), num(d.commission), num(d.swap), num(d.fee), d.reason || null]);
+  }
+
+  onClose(accountId, p) {
+    let t = this.store.tradeByPosition(accountId, p.id);
+    let isNew = false;
+    if (!t) {
+      // Close without a recorded open (e.g. the app was installed mid-trade): build the trade from the summary.
+      const now = Date.now();
+      const f = this.baseFields(p);
+      const id = this.store.insertTrade({ ...f, account_id: accountId, position_id: String(p.id), source: 'ea', status: 'open',
+        timeframe: p.timeframe || null, chart_timeframes: JSON.stringify(p.chart_timeframes || []),
+        planned_risk_pct: this.recommendation().perTrade, context: 'pending', created_at: now, updated_at: now });
+      this.assignDecision(id);
+      t = this.store.trade(id); isNew = true;
+    }
+    for (const d of p.deals || []) this.insertDeal(t.id, d);
+    const outs = (p.deals || []).filter(d => d.entry === 'out' || d.entry === 'out_by' || d.entry === 'inout');
+    const f = this.baseFields(p);
+    const patch = { status: 'closed', close_time: num(p.close_time), exit_price: num(p.exit_price),
+      gross_pnl: num(p.gross_profit), commission: num(p.commission), swap: num(p.swap), fee: num(p.fee),
+      exit_type: exitTypeFromReason(p.exit_reason), partials: outs.length > 1 ? 1 : t.partials,
+      held_status: exitTypeFromReason(p.exit_reason) === 'manual' ? (p.held_tracking ? 'tracking' : 'na') : null };
+    // fill raw fields the open event did not have; never overwrite what is known
+    for (const k of ['entry_price', 'requested_price', 'sl_initial', 'tp_initial', 'risk_money', 'balance_at_entry', 'volume', 'open_time',
+      'digits', 'point', 'tick_size', 'tick_value', 'spread_points']) if (t[k] == null && f[k] != null) patch[k] = f[k];
+    if (f.mae_price != null) patch.mae_price = f.mae_price;
+    if (f.mfe_price != null) patch.mfe_price = f.mfe_price;
+    if (p.volume_total) patch.volume = num(p.volume_total);
+    const merged = { ...t, ...patch };
+    this.store.updateTrade(t.id, { ...patch, ...derive(merged) });
+    return { id: t.id, notify: 'closed', isNew };
+  }
+
+  onHeld(accountId, p) {
+    const t = this.store.tradeByPosition(accountId, p.id);
+    if (!t) return { id: null };
+    const patch = { held_status: p.status, held_price: num(p.price), held_time: num(p.time) };
+    this.store.updateTrade(t.id, { ...patch, ...derive({ ...t, ...patch }) });
+    return { id: t.id };
+  }
+
+  // ---------- user context ----------
+  // Context from the entry prompt applies to every fill in the decision.
+  saveEntryContext({ tradeIds, setupTagId, tagIds, timeframe, notes, fundamental, hr, hrv, screenshots = [] }) {
+    this.store.tx(() => {
+      for (const id of tradeIds) {
+        this.store.updateTrade(id, { setup_tag_id: setupTagId ?? null, timeframe: timeframe || null, notes: notes || null,
+          fundamental: fundamental || null, hr: num(hr), hrv: num(hrv), context: 'complete' });
+        this.store.setTradeTags(id, tagIds);
+        for (const file of screenshots) this.store.addScreenshot(id, file, 'entry');
+      }
+    });
+    this.hooks.onChange?.();
+  }
+
+  saveExitContext({ tradeIds, exitNotes, ruleBreakIds = [], screenshots = [] }) {
+    this.store.tx(() => {
+      for (const id of tradeIds) {
+        this.store.updateTrade(id, { exit_notes: exitNotes || null, rules_followed: ruleBreakIds.length ? 0 : 1, exit_reviewed: 1 });
+        this.store.setRuleBreaks(id, ruleBreakIds);
+        for (const file of screenshots) this.store.addScreenshot(id, file, 'exit');
+      }
+    });
+    this.hooks.onChange?.();
+  }
+
+  // Edit from the review panel. `applyToDecision` mirrors context edits to sibling fills.
+  editTrade(id, patch, { applyToDecision = true } = {}) {
+    const allowed = ['setup_tag_id', 'timeframe', 'notes', 'exit_notes', 'fundamental', 'hr', 'hrv', 'market', 'rules_followed', 'context'];
+    const t = this.store.trade(id);
+    const ids = applyToDecision && t.decision_id ? this.store.decisionTrades(t.decision_id).map(x => x.id) : [id];
+    this.store.tx(() => {
+      for (const tid of ids) {
+        const p = {};
+        for (const k of allowed) if (k in patch) p[k] = patch[k];
+        if (Object.keys(p).length) this.store.updateTrade(tid, p);
+        if (patch.tag_ids) this.store.setTradeTags(tid, patch.tag_ids);
+        if (patch.rule_break_ids) {
+          this.store.setRuleBreaks(tid, patch.rule_break_ids);
+          if (!('rules_followed' in patch)) this.store.updateTrade(tid, { rules_followed: patch.rule_break_ids.length ? 0 : 1 });
+        }
+      }
+    });
+    this.invalidate();
+    this.hooks.onChange?.();
+  }
+}

@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+release/
+out/
+*.map
+
+# Local test data (contains trade/account data)
+sandbox/
+sandbox*/
+Ledger-data/
+data/
+
+# Databases
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Secrets and credentials
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+secrets.json
+credentials*.json
+
+# Caches, logs, editor/OS junk
+.cache/
+.vite/
+coverage/
+.venv/
+venv/
+__pycache__/
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

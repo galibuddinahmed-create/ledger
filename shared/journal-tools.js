@@ -1,0 +1,423 @@
+// Read-only journal tools for AI analysis (spec 2.6). One definition serves both the Claude desktop
+// connector (MCP) and the built-in Ask AI panel, so both see exactly the same figures.
+// Every statistic carries its sample size and confidence range; figures come from shared/stats.js,
+// the same code the app's screens use.
+import { summarize, slices, rolling, sizing, recentVsExpected, orderTests, monteCarlo, mean, quantile, bootMeanCI, sum, riskAdjusted } from './stats.js';
+import { buildDecisions, decisionOutcomes } from './decisions.js';
+import { exposureLegs } from './symbols.js';
+import { analysePatterns, analyseOptional } from './patterns.js';
+
+// Rules every AI client is given (connector instructions and panel system prompt).
+export const AI_RULES = `You are analysing a personal trade journal (momentum trading on higher timeframes, M30 to monthly, multi-timeframe technical analysis, several prop and personal accounts combined).
+Rules:
+- Use the journal's own computed statistics from the tools. Do not recalculate them yourself.
+- Always state the sample size (n) and the confidence range for any statistic you mention.
+- Below the minimum sample (the "min_sample" field, flagged "insufficient": true), say "not enough data" instead of naming a pattern.
+- Separate what the data shows (certain) from your interpretation (inference), and label which is which.
+- Edge and variance questions count trade decisions, not fills: one idea placed on several accounts is one decision.
+- R multiples are the common unit across accounts. Dollar figures only make sense per account.
+- Analysis and review only: never give trade signals, market calls or predictions about instruments.
+- Be concise. Lead with the answer, then the supporting numbers.`;
+
+const r3 = v => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : v === Infinity ? 'infinite' : null);
+const iso = ms => (ms ? new Date(ms).toISOString().replace('.000Z', 'Z') : null);
+const ci = (lo, hi) => (Number.isFinite(lo) && Number.isFinite(hi) ? [r3(lo), r3(hi)] : null);
+
+// ---------- filters ----------
+const FILTER_SCHEMA = {
+  type: 'object',
+  description: 'Optional filters. Omit for all accounts and markets combined (the default view).',
+  properties: {
+    accounts: { type: 'array', items: { type: 'string' }, description: 'Account display names or login numbers' },
+    markets: { type: 'array', items: { type: 'string' }, description: 'FX, Indices, Metals, Energy, Crypto, Stocks, Commodities, Other' },
+    symbols: { type: 'array', items: { type: 'string' }, description: 'Normalised instruments, e.g. EURUSD, XAUUSD, NAS100' },
+    setups: { type: 'array', items: { type: 'string' }, description: 'Setup tag names' },
+    confirmations: { type: 'array', items: { type: 'string' }, description: 'Confirmation tag names; a trade must have all of them' },
+    timeframes: { type: 'array', items: { type: 'string' }, description: 'Entry timeframes, e.g. M3, M5, M15, H1' },
+    from: { type: 'string', description: 'Start date YYYY-MM-DD (by open time)' },
+    to: { type: 'string', description: 'End date YYYY-MM-DD inclusive' },
+    last_n_decisions: { type: 'integer', description: 'Keep only the most recent N trade decisions' },
+  },
+  additionalProperties: false,
+};
+
+const lc = s => String(s ?? '').trim().toLowerCase();
+
+function applyFilters(j, f = {}) {
+  f = f || {};
+  const tagIds = (kind, names) => (names || []).map(n => j.tags.find(t => t.kind === kind && lc(t.name) === lc(n))?.id ?? -1);
+  const acctIds = (f.accounts || []).map(n => j.accounts.find(a => lc(a.name) === lc(n) || lc(a.login) === lc(n) || lc(`${a.broker || ''} ${a.login}`).includes(lc(n)))?.id ?? -1);
+  const setupIds = tagIds('setup', f.setups), confIds = tagIds('confirmation', f.confirmations);
+  const from = f.from ? Date.parse(f.from + 'T00:00:00') : null, to = f.to ? Date.parse(f.to + 'T23:59:59') : null;
+  let out = j.trades.filter(t =>
+    (!acctIds.length || acctIds.includes(t.account_id)) &&
+    (!f.markets?.length || f.markets.some(m => lc(m) === lc(t.market))) &&
+    (!f.symbols?.length || f.symbols.some(s => lc(s) === lc(t.symbol_norm) || lc(s) === lc(t.symbol))) &&
+    (!setupIds.length || setupIds.includes(t.setup_tag_id)) &&
+    (!confIds.length || confIds.every(id => t.tag_ids.includes(id))) &&
+    (!f.timeframes?.length || f.timeframes.some(x => lc(x) === lc(t.timeframe))) &&
+    (from == null || t.open_time >= from) && (to == null || t.open_time <= to));
+  if (f.last_n_decisions > 0) {
+    const keep = new Set(decisionOutcomes(out.filter(t => t.status === 'closed')).slice(-f.last_n_decisions).map(d => d.key));
+    out = out.filter(t => t.status !== 'closed' || keep.has(t.decision_id ?? `t${t.id}`));
+  }
+  return out;
+}
+
+const describeFilter = f => (f && Object.keys(f).length ? f : 'none: all accounts and markets combined');
+const acctName = (j, id) => { const a = j.accounts.find(x => x.id === id); return a ? a.name || `${(a.broker || '').split(' ')[0] || 'Account'} ${a.login}` : '?'; };
+const tagName = (j, id) => j.tags.find(t => t.id === id)?.name ?? '?';
+
+function sliceOut(rows, minN, label = k => k) {
+  return rows.map(r => ({ group: label(r.key), n: r.n, expectancy_r: r3(r.exp), ci95_r: ci(r.lo, r.hi), insufficient: r.n < minN }));
+}
+
+function summaryOf(rs, minN) {
+  const s = summarize(rs);
+  return {
+    decisions: s.n, wins: s.wins, losses: s.losses, min_sample: minN, insufficient: s.n < minN,
+    win_rate_pct: r3(s.winRate), win_rate_ci95_pct: ci(s.winLo, s.winHi),
+    expectancy_r: r3(s.exp), expectancy_ci95_r: ci(s.expLo, s.expHi),
+    verdict: { confirmed: 'edge confirmed (whole 95% range above zero)', unclear: 'not yet distinguishable from zero', negative: 'negative edge (whole 95% range below zero)', none: 'not enough trades' }[s.verdict],
+    avg_win_r: r3(s.avgWin), avg_loss_r: r3(s.avgLoss), payoff_ratio: r3(s.payoff), profit_factor: r3(s.pf),
+    net_r: r3(s.netR), std_dev_r: r3(s.sd), sqn_100: r3(s.sqn),
+    max_drawdown_r: r3(s.maxDD), current_drawdown_r: r3(s.curDD), longest_win_streak: s.maxWin, longest_loss_streak: s.maxLoss,
+    decisions_needed_to_confirm: Number.isFinite(s.needed) ? s.needed : null, more_needed: Number.isFinite(s.needed) ? s.more : null,
+  };
+}
+
+function concurrency(trades) {
+  const out = new Map(), by = new Map();
+  for (const t of trades) { if (t.open_time == null) continue; if (!by.has(t.account_id)) by.set(t.account_id, []); by.get(t.account_id).push(t); }
+  for (const list of by.values()) {
+    list.sort((a, b) => a.open_time - b.open_time);
+    let active = [];
+    for (const t of list) {
+      active = active.filter(o => (o.close_time ?? Infinity) > t.open_time);
+      active.push(t);
+      out.set(t.id, { count: active.length, risk: sum(active.map(o => o.risk_pct || 0)) });
+    }
+  }
+  return out;
+}
+
+// ---------- tool definitions ----------
+const filterOnly = { type: 'object', properties: { filters: FILTER_SCHEMA }, additionalProperties: false };
+
+export const TOOL_DEFS = [
+  { name: 'get_summary_stats', description: 'Core statistics in R for the filtered trade decisions: win rate, expectancy with 95% bootstrap range, profit factor, net R, drawdown, streaks, plus counts of open and incomplete trades.', input_schema: filterOnly },
+  { name: 'list_trades', description: 'List individual fills (one row per account), newest first, with instrument, times, exit type, R, risk, MAE/MFE, setup, timeframe, confirmations and rule breaks. Use get_trade for full detail of one trade.',
+    input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA, limit: { type: 'integer', description: 'Max rows, default 40, max 200' }, status: { type: 'string', enum: ['closed', 'open', 'all'], description: 'Default all' } }, additionalProperties: false } },
+  { name: 'get_trade', description: 'Full detail of one trade by id: prices, stop/target and their changes, costs, R, MAE/MFE, held-to-plan result, confirmations, rule checklist, notes (if sharing is on) and the other accounts in the same decision.',
+    input_schema: { type: 'object', properties: { trade_id: { type: 'integer' } }, required: ['trade_id'], additionalProperties: false } },
+  { name: 'get_edge_verification', description: 'Answer "Do I have an edge?": verdict, expectancy and win rate with 95% ranges, decisions needed to confirm, rolling expectancy (last 30/50/100) vs lifetime, and expectancy by setup, timeframe, confirmation tag, instrument, account and market, each with n and a 95% range.', input_schema: filterOnly },
+  { name: 'get_variance_check', description: 'Answer "Is my equity curve normal?": recent K decisions vs the range expected from earlier decisions (out-of-sample, percentile), drawdown and losing-streak percentiles from reshuffled histories, and a Monte Carlo range of outcomes at the recommended risk.', input_schema: filterOnly },
+  { name: 'get_sizing', description: 'Answer "Am I using my edge efficiently?": Kelly with its 90% range, cautious Kelly, half-Kelly budget, recommended risk per trade (budget / N, or the test size while the edge is unconfirmed), change since last month, measured actual risk, current open exposure per account, stacked currency exposure and history of exceeding N. Uses every closed decision.',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'get_consistency', description: 'Account and market consistency: expectancy per account (fills) and per market (decisions) side by side with n and 95% ranges, plus costs and slippage per account. A large gap with separated ranges points to execution or broker differences.', input_schema: filterOnly },
+  { name: 'get_execution', description: 'Answer "How is my execution?": exit efficiency, heat taken by winners, losers that were +1R first, manual exits vs holding to plan, expectancy by exit type, risk on plan, rules followed vs broken with the discipline cost. Counted per fill.', input_schema: filterOnly },
+  { name: 'get_pattern_scan', description: 'Phase 3 pattern scan (verification only): expectancy by time of day, day of week, number of confirmations, confirmation pairs and exact combinations. Each slice has n, a 95% range and a Bonferroni-adjusted range across its family, plus whether it differs from the rest after adjustment. Report a slice as different only if differs_from_rest is "better" or "worse".',
+    input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA, time_mode: { type: 'string', enum: ['hour2', 'session', 'hour'], description: '2-hour local blocks (default), market sessions in UTC, or hourly' } }, additionalProperties: false } },
+  { name: 'get_fundamental_and_physiology', description: 'Optional analyses: expectancy of fundamentally aligned vs neutral/against trades with the difference and its 95% range (to judge whether raising size on aligned trades is supported), and heart rate / HRV vs results (thirds of the reading and a rank correlation with its range), only when enough trades carry a reading.', input_schema: filterOnly },
+  { name: 'get_diary', description: 'Daily session review notes (diary) with a 1-5 rating of how well the plan was traded, plus the closed decisions and net R for that day. Only available when note sharing is on.',
+    input_schema: { type: 'object', properties: { from: { type: 'string', description: 'YYYY-MM-DD' }, to: { type: 'string', description: 'YYYY-MM-DD inclusive' } }, additionalProperties: false } },
+];
+
+export const SCREENSHOT_TOOL = {
+  name: 'get_trade_screenshot',
+  description: 'Return a chart screenshot attached to a trade (entry or exit). Use list_trades or get_trade first; their "screenshots" field gives how many exist.',
+  input_schema: { type: 'object', properties: { trade_id: { type: 'integer' }, index: { type: 'integer', description: '0-based, default 0' } }, required: ['trade_id'], additionalProperties: false },
+};
+
+export function toolDefs({ screenshots = false } = {}) {
+  return screenshots ? [...TOOL_DEFS, SCREENSHOT_TOOL] : TOOL_DEFS;
+}
+
+// ---------- handlers ----------
+// journal: { trades, accounts, tags, settings }. opts: { shareNotes, shareScreenshots, extras(id) -> {deals, sltp} }.
+// Returns a plain JSON-serialisable object, or for screenshots { screenshot: { file, phase } }.
+export function runTool(journal, name, input = {}, opts = {}) {
+  const j = journal, S = j.settings, minN = S.minSample;
+  const filters = input?.filters || {};
+  const notesOn = !!opts.shareNotes;
+
+  switch (name) {
+    case 'get_summary_stats': {
+      const ft = applyFilters(j, filters);
+      const closed = ft.filter(t => t.status === 'closed');
+      const decs = buildDecisions(closed.filter(t => t.r_multiple != null));
+      const times = decs.map(d => d.open_time);
+      return {
+        filters: describeFilter(filters), counted_by: 'trade decision',
+        ...summaryOf(decs.map(d => d.r), minN),
+        fills_with_r: closed.filter(t => t.r_multiple != null).length,
+        closed_without_r: closed.filter(t => t.r_multiple == null).length,
+        open_trades: ft.filter(t => t.status === 'open').length,
+        incomplete_context: ft.filter(t => t.context === 'pending').length,
+        imported_without_context: ft.filter(t => t.context === 'none').length,
+        first_decision: iso(times[0]), last_decision: iso(times[times.length - 1]),
+        risk_adjusted: (() => {
+          const ra = riskAdjusted(decs.map(d => d.r), { firstTime: times[0], lastTime: times[times.length - 1], times: decs.map(d => d.close_time || d.open_time) });
+          return {
+            unit: 'per trade decision, in R; 95% bootstrap ranges',
+            sharpe_per_trade: r3(ra.sharpe), sharpe_ci95: ci(...(ra.ranges.sharpe || [])),
+            sharpe_annualised: r3(ra.sharpeAnnual), sharpe_annualised_ci95: ci(...(ra.ranges.sharpeAnnual || [])),
+            sortino_per_trade: r3(ra.sortino), sortino_ci95: ci(...(ra.ranges.sortino || [])),
+            sortino_annualised: r3(ra.sortinoAnnual), sortino_annualised_ci95: ci(...(ra.ranges.sortinoAnnual || [])),
+            decisions_per_year: r3(ra.perYear),
+            annualising_note: 'standard daily method: R summed per trading day (by close date), daily mean / sd (or downside deviation) × √252; needs 30+ days and 20+ decisions', trading_days: ra.tradingDays,
+            calmar: Number.isFinite(ra.calmar) ? r3(ra.calmar) : 'needs 3+ months of history', calmar_ci95: ci(...(ra.ranges.calmar || [])), net_r_per_year: r3(ra.netRPerYear),
+            sqn_100: r3(ra.sqn), sqn_ci95: ci(...(ra.ranges.sqn || [])), sqn_full_sample: r3(ra.sqnFull), sqn_rating_van_tharp: ra.sqnRating,
+          };
+        })(),
+      };
+    }
+
+    case 'list_trades': {
+      const limit = Math.min(200, Math.max(1, input.limit || 40));
+      let ft = applyFilters(j, filters);
+      if (input.status === 'closed') ft = ft.filter(t => t.status === 'closed');
+      if (input.status === 'open') ft = ft.filter(t => t.status === 'open');
+      const rows = [...ft].sort((a, b) => b.open_time - a.open_time).slice(0, limit).map(t => ({
+        id: t.id, decision_id: t.decision_id, account: acctName(j, t.account_id), symbol: t.symbol_norm, market: t.market, direction: t.direction,
+        opened: iso(t.open_time), closed: iso(t.close_time), status: t.status, exit_type: t.exit_type,
+        r: r3(t.r_multiple), net_pnl: r3(t.net_pnl), currency: t.account_currency, risk_pct: r3(t.risk_pct), planned_risk_pct: r3(t.planned_risk_pct),
+        mae_r: r3(t.mae_r), mfe_r: r3(t.mfe_r), held_to_plan_r: r3(t.held_r),
+        setup: t.setup, timeframe: t.timeframe, confirmations: t.tag_ids.map(id => tagName(j, id)),
+        rules_followed: t.rules_followed == null ? null : !!t.rules_followed, rules_broken: t.rule_break_ids.map(id => tagName(j, id)),
+        context: t.context, screenshots: t.screenshots.length,
+        ...(notesOn && t.notes ? { notes: t.notes.slice(0, 240) } : {}),
+      }));
+      return { filters: describeFilter(filters), total_matching: ft.length, returned: rows.length, notes_shared: notesOn, trades: rows };
+    }
+
+    case 'get_trade': {
+      const t = j.trades.find(x => x.id === input.trade_id);
+      if (!t) return { error: `No trade with id ${input.trade_id}` };
+      const ex = opts.extras ? opts.extras(t.id) : {};
+      const siblings = t.decision_id ? j.trades.filter(x => x.decision_id === t.decision_id && x.id !== t.id) : [];
+      return {
+        id: t.id, decision_id: t.decision_id, account: acctName(j, t.account_id), broker: t.account_broker, source: t.source,
+        symbol: t.symbol, symbol_normalised: t.symbol_norm, market: t.market, direction: t.direction, volume: t.volume, status: t.status,
+        opened: iso(t.open_time), closed: iso(t.close_time),
+        requested_price: t.requested_price, entry_price: t.entry_price, exit_price: t.exit_price, exit_type: t.exit_type, partial_closes: !!t.partials,
+        initial_stop: t.sl_initial, initial_target: t.tp_initial, stop_target_changes: ex.sltp,
+        balance_at_entry: t.balance_at_entry, risk_money: r3(t.risk_money), risk_pct: r3(t.risk_pct), planned_risk_pct: r3(t.planned_risk_pct),
+        gross_pnl: t.gross_pnl, commission: t.commission, swap: t.swap, net_pnl: r3(t.net_pnl), currency: t.account_currency, r: r3(t.r_multiple),
+        spread_points: t.spread_points, slippage_pips: r3(t.slippage_pips), slippage_r: r3(t.slippage_r),
+        mae_r: r3(t.mae_r), mfe_r: r3(t.mfe_r), held_to_plan: t.exit_type === 'manual' ? { status: t.held_status, r: r3(t.held_r) } : 'not a manual exit',
+        setup: t.setup, timeframe: t.timeframe, confirmations: t.tag_ids.map(id => tagName(j, id)),
+        rules_followed: t.rules_followed == null ? 'not reviewed' : !!t.rules_followed, rules_broken: t.rule_break_ids.map(id => tagName(j, id)),
+        fundamental_alignment: t.fundamental, hr: t.hr, hrv: t.hrv, context: t.context,
+        screenshots: t.screenshots.map((s, i) => ({ index: i, phase: s.phase })),
+        notes: notesOn ? t.notes : 'not shared (turned off in Ledger settings)', exit_notes: notesOn ? t.exit_notes : undefined,
+        same_decision_on_other_accounts: siblings.map(x => ({ id: x.id, account: acctName(j, x.account_id), status: x.status, r: r3(x.r_multiple) })),
+        deals: ex.deals,
+      };
+    }
+
+    case 'get_edge_verification': {
+      const ft = applyFilters(j, filters).filter(t => t.status === 'closed' && t.r_multiple != null);
+      const decs = buildDecisions(ft);
+      const rs = decs.map(d => d.r);
+      const ctx = decs.filter(d => d.context === 'complete');
+      return {
+        filters: describeFilter(filters), counted_by: 'trade decision',
+        ...summaryOf(rs, minN),
+        rolling_expectancy: rolling(rs).map(r => ({ last_n: r.w, available: r.available, expectancy_r: r3(r.exp), ci95_r: ci(r.lo, r.hi) })),
+        tag_slices_note: `Setup, timeframe and confirmation slices use the ${ctx.length} decisions with context; ${decs.length - ctx.length} imported or incomplete decisions are excluded from them.`,
+        by_setup: sliceOut(slices(ctx, d => d.setup, d => d.r, { minN }), minN),
+        by_timeframe: sliceOut(slices(ctx, d => d.timeframe, d => d.r, { minN }), minN),
+        by_confirmation: sliceOut(slices(ctx, d => d.tag_ids, d => d.r, { minN }), minN, k => tagName(j, k)),
+        by_instrument: sliceOut(slices(decs, d => d.symbol, d => d.r, { minN }), minN),
+        by_account_fills: sliceOut(slices(ft, t => t.account_id, t => t.r_multiple, { minN }), minN, k => acctName(j, k)),
+        by_market: sliceOut(slices(decs, d => d.market, d => d.r, { minN }), minN),
+        multiple_comparisons_warning: 'With many slices some will differ by chance alone. Treat a slice as different only if its 95% range is clearly separated and n is at least min_sample.',
+      };
+    }
+
+    case 'get_variance_check': {
+      const ft = applyFilters(j, filters).filter(t => t.status === 'closed' && t.r_multiple != null);
+      const rs = buildDecisions(ft).map(d => d.r);
+      const K = S.recentK;
+      const norm = recentVsExpected(rs, K);
+      const ord = orderTests(rs);
+      const allRs = decisionOutcomes(j.trades.filter(t => t.status === 'closed')).map(d => d.r);
+      const rec = sizing(allRs, { N: S.N, testSize: S.testSize });
+      const mc = monteCarlo(rs, { riskPct: rec.perTrade, trades: 100, sims: 1000 });
+      return {
+        filters: describeFilter(filters), counted_by: 'trade decision', decisions: rs.length,
+        recent_window: norm ? {
+          k: K, built_from_earlier_decisions: norm.baseN, actual_cumulative_r: r3(norm.actual[K]), percentile: r3(norm.pct),
+          expected_median_r: r3(norm.p50[K]), expected_90pct_range_r: [r3(norm.p5[K]), r3(norm.p95[K])], expected_50pct_range_r: [r3(norm.p25[K]), r3(norm.p75[K])],
+          verdict: { below: 'below the expected range (worse than 95% of expected outcomes): recent performance is unusually poor relative to the prior distribution and warrants investigation for possible edge decay, execution deterioration, or a change in market conditions', above: 'above the expected range (better than 95%): do not raise size on a hot streak', normal: 'within the expected range: consistent with chance' }[norm.verdict],
+        } : `needs at least ${K + 20} decisions (has ${rs.length})`,
+        order_tests: ord ? {
+          note: 'Compared with 2,000 reshuffled versions of the full history. Above the 95th percentile: losses are clustering unusually strongly relative to the prior trade distribution. This is a warning signal for possible edge decay or execution deterioration, not proof of either.',
+          max_drawdown_r: r3(ord.maxDD), max_drawdown_percentile: r3(ord.ddPct), expected_max_drawdown_5_95_r: [r3(ord.dd5), r3(ord.dd95)],
+          current_drawdown_r: r3(ord.curDD), current_drawdown_percentile: r3(ord.curPct),
+          longest_losing_streak: ord.maxLoss, streak_percentile: r3(ord.stPct), expected_streak_5_95: [r3(ord.st5), r3(ord.st95)],
+        } : 'needs at least 20 decisions',
+        monte_carlo: mc ? {
+          risk_per_trade_pct: r3(rec.perTrade), trades_per_run: 100, runs: 1000,
+          probability_of_profit_pct: r3(mc.probProfit), median_return_pct: r3((mc.median / mc.capital - 1) * 100),
+          return_5_95_pct: [r3((mc.p5 / mc.capital - 1) * 100), r3((mc.p95 / mc.capital - 1) * 100)],
+          max_drawdown_median_pct: r3(mc.ddMedian * 100), max_drawdown_95th_pct: r3(mc.dd95 * 100), max_drawdown_worst_pct: r3(mc.ddWorst * 100),
+          return_over_drawdown_median_and_90pct: [r3(mc.retDD[1]), [r3(mc.retDD[0]), r3(mc.retDD[2])]], runs_ending_at_loss_pct: r3(mc.pLoss),
+        } : 'needs at least 5 decisions',
+      };
+    }
+
+    case 'get_sizing': {
+      const closedAll = j.trades.filter(t => t.status === 'closed');
+      const allRs = decisionOutcomes(closedAll).map(d => d.r);
+      const rec = sizing(allRs, { N: S.N, testSize: S.testSize });
+      const prevRs = decisionOutcomes(closedAll.filter(t => (t.close_time || t.open_time) < Date.now() - 30 * 86400000)).map(d => d.r);
+      const prev = sizing(prevRs, { N: S.N, testSize: S.testSize });
+      const measured = j.trades.filter(t => t.risk_pct != null && t.source === 'ea').slice(-50);
+      const open = j.trades.filter(t => t.status === 'open');
+      const conc = concurrency(j.trades);
+      const overN = j.trades.filter(t => t.status === 'closed' && t.r_multiple != null && (conc.get(t.id)?.count || 0) > S.N);
+      const legs = new Map();
+      const openDecs = new Map();
+      for (const t of open) { const k = t.decision_id ?? `t${t.id}`; if (!openDecs.has(k)) openDecs.set(k, []); openDecs.get(k).push(t); }
+      for (const fills of openDecs.values()) {
+        const t = fills[0], risk = Math.max(...fills.map(f => f.risk_pct || 0));
+        for (const [c, sign] of exposureLegs(t.symbol_norm, t.direction)) { const k = `${sign > 0 ? 'long' : 'short'} ${c}`; const e = legs.get(k) || { exposure: k, from: [], risk_pct: 0 }; e.from.push(`${t.direction} ${t.symbol_norm}`); e.risk_pct += risk; legs.set(k, e); }
+      }
+      return {
+        decisions_used: allRs.length, n_max_concurrent_per_account: S.N,
+        full_kelly_pct: r3(rec.kPoint), kelly_90pct_range_pct: [r3(rec.kLo), r3(rec.kHi)], cautious_kelly_pct: r3(rec.kLo),
+        edge_confirmed_for_sizing: rec.confirmed, half_kelly_budget_pct: r3(rec.budget),
+        recommended_risk_per_trade_pct: r3(rec.perTrade),
+        basis: rec.confirmed ? `half of cautious Kelly divided by N=${S.N}` : `fixed test size: the low end of the Kelly range is zero, so the edge is not confirmed for sizing`,
+        last_month_recommendation_pct: r3(prev.perTrade),
+        measured_avg_risk_pct: measured.length ? r3(mean(measured.map(t => t.risk_pct))) : null, measured_from_last_n_ea_trades: measured.length,
+        open_exposure_per_account: j.accounts.filter(a => a.active).map(a => {
+          const o = open.filter(t => t.account_id === a.id);
+          return { account: acctName(j, a.id), open_trades: o.length, open_risk_pct: r3(sum(o.map(t => t.risk_pct || 0))), over_n: o.length > S.N, over_budget: sum(o.map(t => t.risk_pct || 0)) > rec.budget };
+        }).filter(x => x.open_trades > 0),
+        stacked_currency_exposure: [...legs.values()].map(e => ({ ...e, risk_pct: r3(e.risk_pct) })),
+        history: {
+          most_open_at_once_one_account: Math.max(0, ...[...conc.values()].map(v => v.count)),
+          peak_open_risk_pct: r3(Math.max(0, ...[...conc.values()].map(v => v.risk))),
+          trades_taken_over_n: overN.length, their_avg_r: overN.length ? r3(mean(overN.map(t => t.r_multiple))) : null,
+        },
+      };
+    }
+
+    case 'get_consistency': {
+      const ft = applyFilters(j, filters).filter(t => t.status === 'closed' && t.r_multiple != null);
+      const decs = buildDecisions(ft);
+      return {
+        filters: describeFilter(filters),
+        by_account_fills: sliceOut(slices(ft, t => t.account_id, t => t.r_multiple, { minN }), minN, k => acctName(j, k)),
+        by_market_decisions: sliceOut(slices(decs, d => d.market, d => d.r, { minN }), minN),
+        costs_per_account: j.accounts.map(a => {
+          const ts = ft.filter(t => t.account_id === a.id);
+          if (!ts.length) return null;
+          const sl = ts.filter(t => t.slippage_pips != null);
+          const costsR = ts.filter(t => t.risk_money > 0).map(t => ((t.commission || 0) + (t.swap || 0) + (t.fee || 0)) / t.risk_money);
+          return { account: acctName(j, a.id), broker: a.broker, fills: ts.length, avg_slippage_pips: sl.length ? r3(mean(sl.map(t => t.slippage_pips))) : null,
+            slippage_n: sl.length, avg_cost_per_trade_r: r3(mean(costsR)), total_costs_r: r3(sum(costsR)) };
+        }).filter(Boolean),
+      };
+    }
+
+    case 'get_execution': {
+      const T = applyFilters(j, filters).filter(t => t.status === 'closed' && t.r_multiple != null);
+      const wins = T.filter(t => t.r_multiple > 0), losses = T.filter(t => t.r_multiple <= 0);
+      const eff = wins.filter(t => t.mfe_r > 0).map(t => Math.min(1, t.r_multiple / t.mfe_r) * 100);
+      const heat = wins.filter(t => t.mae_r != null).map(t => Math.abs(t.mae_r));
+      const gave = losses.filter(t => t.mfe_r != null && t.mfe_r >= 1);
+      const manual = T.filter(t => t.exit_type === 'manual'), md = manual.filter(t => t.held_r != null);
+      const diff = md.map(t => t.r_multiple - t.held_r);
+      const planned = T.filter(t => t.planned_risk_pct > 0 && t.risk_pct > 0);
+      const dev = planned.map(t => (t.risk_pct - t.planned_risk_pct) / t.planned_risk_pct);
+      const fol = T.filter(t => t.rules_followed === 1).map(t => t.r_multiple), brk = T.filter(t => t.rules_followed === 0).map(t => t.r_multiple);
+      const c = (rs, seed) => (rs.length >= 2 ? ci(...bootMeanCI(rs, { B: 2000, seed })) : null);
+      const exits = {};
+      for (const t of T) (exits[t.exit_type || 'unknown'] = exits[t.exit_type || 'unknown'] || []).push(t.r_multiple);
+      return {
+        filters: describeFilter(filters), counted_by: 'fill', fills: T.length, min_sample: minN,
+        exit_efficiency_winners_pct: { value: r3(mean(eff)), ci95: c(eff, 101), n: eff.length, meaning: 'share of the best point (MFE) winners captured' },
+        heat_taken_by_winners_r: { p90: r3(quantile(heat, 0.9)), n: heat.length, meaning: '90% of winners went no further against you than this (inference for stop placement, never applied automatically)' },
+        losers_that_were_plus_1r_first: { count: gave.length, of_losers: losses.length, open_profit_given_back_r: r3(sum(gave.map(t => t.mfe_r - t.r_multiple))) },
+        manual_exits_vs_holding: { n: md.length, still_tracking: manual.length - md.length, avg_actual_r: r3(mean(md.map(t => t.r_multiple))), avg_held_to_plan_r: r3(mean(md.map(t => t.held_r))),
+          difference_per_exit_r: r3(mean(diff)), ci95: c(diff, 102), insufficient: md.length < minN },
+        expectancy_by_exit_type: Object.entries(exits).map(([k, rs], i) => ({ exit_type: k, n: rs.length, expectancy_r: r3(mean(rs)), ci95_r: c(rs, 300 + i), insufficient: rs.length < minN })),
+        risk_on_plan: { n: planned.length, within_10pct: dev.filter(d => Math.abs(d) <= 0.1).length, oversized_over_10pct: dev.filter(d => d > 0.1).length },
+        rules: { followed: { n: fol.length, expectancy_r: r3(mean(fol)), ci95_r: c(fol, 103) }, broken: { n: brk.length, expectancy_r: r3(mean(brk)), ci95_r: c(brk, 104) },
+          discipline_cost_r: fol.length && brk.length ? r3((mean(fol) - mean(brk)) * brk.length) : null,
+          label: brk.length < minN ? 'inference only: rule-break sample below min_sample' : 'based on sufficient sample' },
+      };
+    }
+
+    case 'get_pattern_scan': {
+      const ft = applyFilters(j, filters).filter(t => t.status === 'closed' && t.r_multiple != null);
+      const a = analysePatterns(buildDecisions(ft), { minN, tagName: id => tagName(j, id), timeMode: input.time_mode || 'hour2' });
+      const fam = f => ({
+        slices_tested: f.tested, expected_to_look_different_by_chance: r3(f.expectedChance), differ_after_adjustment: f.flagged,
+        // full detail for testable slices; small ones only show n (largest 25 per family)
+        slices: [...f.rows].sort((x, y) => (y.enough - x.enough) || (y.n - x.n)).slice(0, 25).map(r => r.enough
+          ? { slice: r.label, n: r.n, expectancy_r: r3(r.exp), ci95_r: ci(r.lo, r.hi), adjusted_ci_r: ci(r.adjLo, r.adjHi),
+            verdict: r.verdict, differs_from_rest: r.vsRest, difference_vs_rest_r: r3(r.diff), adjusted_difference_ci_r: ci(r.dLo, r.dHi) }
+          : { slice: r.label, n: r.n, expectancy_r: r3(r.exp), verdict: 'insufficient data' }),
+        slices_not_shown: Math.max(0, f.rows.length - 25),
+      });
+      return {
+        filters: describeFilter(filters), counted_by: 'trade decision', min_sample: minN, decisions: a.decisions, context_rich_decisions: a.contextRich,
+        note: 'Verification only, not a search for new edges. Tag slices use context-rich decisions. Adjusted ranges are Bonferroni across each family. A few hundred context-rich decisions are needed before most slices are informative.',
+        time_mode: input.time_mode || 'hour2', time_of_day: fam(a.timeOfDay), day_of_week: fam(a.dayOfWeek),
+        confirmation_count: fam(a.confirmationCount), confirmation_pairs: fam(a.confirmationPairs), confirmation_combinations: fam(a.confirmationCombos),
+      };
+    }
+
+    case 'get_fundamental_and_physiology': {
+      const ft = applyFilters(j, filters).filter(t => t.status === 'closed' && t.r_multiple != null);
+      const o = analyseOptional(buildDecisions(ft), { minN });
+      const f = o.fundamental;
+      const physio = p => p.enough ? {
+        decisions_with_reading: p.logged, thirds_cut_points: p.cuts.map(r3),
+        rank_correlation_with_r: { rho: r3(p.corr.rho), ci95: ci(p.corr.lo, p.corr.hi), n: p.corr.n },
+        by_third: p.thirds.rows.map(r => ({ third: r.key, n: r.n, expectancy_r: r3(r.exp), ci95_r: ci(r.lo, r.hi) })),
+      } : `not enough data: ${p.logged} decisions have a reading, ${minN} needed`;
+      const cmp = c => ({ n_aligned: c.nA, n_other: c.nB, difference_r: r3(c.diff), ci95_r: ci(c.lo, c.hi) });
+      return {
+        filters: describeFilter(filters), counted_by: 'trade decision', min_sample: minN,
+        fundamental_alignment: {
+          tagged_decisions: f.tagged, context_rich_decisions: f.contextRich,
+          groups: f.groups.rows.map(r => ({ group: r.key, n: r.n, expectancy_r: r3(r.exp), ci95_r: ci(r.lo, r.hi), insufficient: !r.enough })),
+          aligned_vs_neutral_and_against: cmp(f.alignedVsOtherTagged), aligned_vs_all_others: cmp(f.alignedVsAllOthers),
+          verdict: { higher: 'aligned trades earn more (difference range above zero)', lower: 'aligned trades earn less', unclear: 'no difference shown', insufficient: `not enough data (${minN}+ needed in both groups)` }[f.verdict],
+          sizing_note: 'Do not raise size on aligned trades unless the verdict shows they earn more.',
+        },
+        heart_rate: physio(o.hr), hrv: physio(o.hrv),
+      };
+    }
+
+    case 'get_diary': {
+      if (!notesOn) return { error: 'Diary notes are not shared (note sharing is turned off in Ledger settings).' };
+      const from = input.from || '0000-00-00', to = input.to || '9999-99-99';
+      const ymd = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+      const entries = (j.diary || []).filter(e => e.date >= from && e.date <= to).slice(-60).map(e => {
+        const day = decisionOutcomes(j.trades.filter(t => t.status === 'closed' && ymd(t.open_time) === e.date));
+        return { date: e.date, rating_1_to_5: e.rating, notes: e.notes, closed_decisions: day.length, net_r: r3(sum(day.map(d => d.r))) };
+      });
+      return { entries, count: entries.length };
+    }
+
+    case 'get_trade_screenshot': {
+      if (!opts.shareScreenshots) return { error: 'Screenshot sharing is turned off in Ledger settings.' };
+      const t = j.trades.find(x => x.id === input.trade_id);
+      if (!t) return { error: `No trade with id ${input.trade_id}` };
+      const s = t.screenshots[input.index || 0];
+      if (!s) return { error: `Trade ${t.id} has ${t.screenshots.length} screenshot(s).` };
+      return { screenshot: { file: s.file, phase: s.phase }, trade_id: t.id, symbol: t.symbol_norm };
+    }
+
+    default:
+      return { error: `Unknown tool ${name}` };
+  }
+}
+

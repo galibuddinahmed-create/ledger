@@ -1,0 +1,19 @@
+// Default settings, shared by the app and the read-only MCP connector.
+export const DEFAULT_SETTINGS = {
+  N: 5,                     // max concurrent trades per account
+  groupWindowMin: 5,        // trade decision grouping window
+  minSample: 30,            // minimum n before a sliced statistic is shown
+  testSize: 0.25,           // % risk per trade while the edge is unconfirmed
+  recentK: 30,              // recent window for the equity-curve check
+  heldLimitHours: 168,      // post-exit tracking limit for held-to-plan results (7 days; higher-timeframe trades)
+  startWithWindows: true,
+  notifyInBackground: true,
+  theme: 'system',          // 'system' | 'dark' | 'light'
+  // AI analysis (spec 2.6)
+  aiProvider: 'anthropic',  // 'anthropic' | 'openai'
+  aiModelAnthropic: 'claude-opus-5-5',
+  aiModelOpenAI: 'gpt-5',
+  aiShareNotes: false,      // send trade notes / exit notes to the AI
+  aiShareScreenshots: false,// send screenshots to the AI (Claude only)
+  aiConnector: false,       // Claude desktop connector switched on
+};

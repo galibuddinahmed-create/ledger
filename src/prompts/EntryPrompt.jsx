@@ -1,0 +1,109 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { api, fPct, fPrice, fTime, accountLabel } from '../lib.js';
+import { Chips, ShotDrop } from '../components/ui.jsx';
+import { JOURNAL_TIMEFRAMES } from '../../shared/symbols.js';
+
+// Quick-entry prompt: one prompt per trade decision, covering every account's fill.
+// Target: under 15 seconds — click confirmations, paste a screenshot, save.
+export default function EntryPrompt({ m, decisionId, queued, onClose, toast }) {
+  const fills = useMemo(() => m.trades.filter(t => t.decision_id === decisionId), [m.trades, decisionId]);
+  const first = fills[0];
+  const [setup, setSetup] = useState(first?.setup_tag_id ?? null);
+  const [tags, setTags] = useState(first?.tag_ids ?? []);
+  const [tf, setTf] = useState(first?.timeframe ?? null);
+  const [note, setNote] = useState(first?.notes ?? '');
+  const [shots, setShots] = useState([]);
+  const [more, setMore] = useState(false);
+  const [fund, setFund] = useState(first?.fundamental ?? null);
+  const [hr, setHr] = useState(first?.hr ?? '');
+  const [hrv, setHrv] = useState(first?.hrv ?? '');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const k = e => {
+      if (e.key === 'Escape') onClose();
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save();
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  });
+
+  if (!first) return null;
+
+  const { N } = m.settings;
+  const rec = m.rec;
+  // Exposure warnings, per account: open trades vs N, open risk vs budget, this trade's risk vs per-trade amount.
+  const warnings = [];
+  for (const f of fills) {
+    const openOnAcct = m.open.filter(t => t.account_id === f.account_id);
+    const openRisk = openOnAcct.reduce((a, t) => a + (t.risk_pct || 0), 0);
+    const name = accountLabel(m.acctById.get(f.account_id));
+    if (openOnAcct.length > N) warnings.push(<><b>{name}:</b> {openOnAcct.length} trades open, above your maximum of {N}.</>);
+    if (openRisk > rec.budget * 1.0001) warnings.push(<><b>{name}:</b> total open risk {fPct(openRisk, 2)} is above the budget of {fPct(rec.budget, 2)}.</>);
+    if (f.risk_pct != null && f.risk_pct > rec.perTrade * 1.1) warnings.push(<><b>{name}:</b> this trade risks {fPct(f.risk_pct, 2)}, above the recommended {fPct(rec.perTrade, 2)} per trade.</>);
+    if (f.sl_initial == null) warnings.push(<><b>{name}:</b> no stop loss yet, so risk and R can't be measured. Set a stop in MT5.</>);
+  }
+
+  const setupOpts = m.tags.filter(t => t.kind === 'setup' && !t.archived).map(t => ({ value: t.id, label: t.name }));
+  const confOpts = m.tags.filter(t => t.kind === 'confirmation' && !t.archived).map(t => ({ value: t.id, label: t.name }));
+  const tfList = [...new Set([...JOURNAL_TIMEFRAMES, ...(first.timeframe && !JOURNAL_TIMEFRAMES.includes(first.timeframe) ? [first.timeframe] : [])])];
+
+  async function save() {
+    if (saving) return;
+    setSaving(true);
+    await api.saveEntry({ tradeIds: fills.map(f => f.id), setupTagId: setup, tagIds: tags, timeframe: tf, notes: note.trim(),
+      fundamental: fund, hr: hr === '' ? null : hr, hrv: hrv === '' ? null : hrv, screenshots: shots });
+    toast(`Saved ${first.symbol_norm} to the journal`);
+    onClose();
+  }
+
+  return (
+    <div className="overlay">
+      <div className="modal">
+        <h4>{first.symbol_norm} <span className={'dir ' + first.direction}>{first.direction === 'long' ? 'Long' : 'Short'}</span>
+          {queued > 0 && <span className="flag ghost" style={{ marginLeft: 'auto' }}>+{queued} more waiting</span>}</h4>
+        <div className="sub2">
+          Opened {fTime(first.open_time)} · entry {fPrice(first.entry_price, first.digits)}
+          {first.sl_initial ? ` · stop ${fPrice(first.sl_initial, first.digits)}` : ''}
+          {first.tp_initial ? ` · target ${fPrice(first.tp_initial, first.digits)}` : ''} · recommended risk {fPct(rec.perTrade, 2)}{rec.confirmed ? '' : ' (test size)'}
+        </div>
+        {fills.length > 1 || m.accounts.length > 1 ? (
+          <div className="fills">
+            {fills.map(f => (
+              <div key={f.id}><span>{accountLabel(m.acctById.get(f.account_id))}</span><span>{f.volume} lots · risk {fPct(f.risk_pct, 2)}</span></div>
+            ))}
+            {fills.length > 1 && <div className="muted" style={{ fontSize: 11 }}>One idea on {fills.length} accounts: everything below applies to every fill.</div>}
+          </div>
+        ) : null}
+        {fills.every(f => f.status === 'closed') && <div className="note" style={{ marginBottom: 12 }}>This trade has already closed ({fills.map(f => (f.r_multiple != null ? (f.r_multiple > 0 ? '+' : '') + f.r_multiple.toFixed(2) + 'R' : '—')).join(', ')}). Add its entry context now; the exit review follows.</div>}
+        {warnings.length > 0 && <div className="warnbox">{warnings.map((w, i) => <div key={i}>{w}</div>)}</div>}
+
+        <div className="sect"><div className="subhead">Confirmations</div><Chips options={confOpts} value={tags} onChange={setTags} /></div>
+        <div className="sect"><div className="subhead">Setup</div><Chips options={setupOpts} value={setup} onChange={setSetup} multi={false} /></div>
+        <div className="sect"><div className="subhead">Setup timeframe{first.timeframe ? ` · EA saw ${first.chart_timeframes?.join(', ') || first.timeframe} open` : ''}</div>
+          <Chips options={tfList.map(x => ({ value: x, label: x }))} value={tf} onChange={setTf} multi={false} /></div>
+        <div className="sect"><div className="subhead">Screenshot</div><ShotDrop files={shots} onChange={setShots} /></div>
+        <div className="sect"><div className="subhead">Note (optional)</div>
+          <textarea className="input" rows={2} value={note} onChange={e => setNote(e.target.value)} placeholder="Quick thesis: what you're seeing right now…" /></div>
+        {more ? (
+          <div className="sect">
+            <div className="subhead">Fundamental alignment (optional)</div>
+            <Chips multi={false} value={fund} onChange={setFund} options={[{ value: 'aligned', label: 'Aligned' }, { value: 'neutral', label: 'Neutral' }, { value: 'against', label: 'Against' }]} />
+            <div className="controls" style={{ marginTop: 12, marginBottom: 0 }}>
+              <div className="field"><label>HR (bpm)</label><input type="number" value={hr} onChange={e => setHr(e.target.value)} /></div>
+              <div className="field"><label>HRV (ms)</label><input type="number" value={hrv} onChange={e => setHrv(e.target.value)} /></div>
+            </div>
+          </div>
+        ) : <button className="link" style={{ paddingLeft: 0 }} onClick={() => setMore(true)}>+ fundamental alignment, HR / HRV</button>}
+
+        <div className="modal-actions">
+          <span className="note"><span className="kbd">Ctrl</span> + <span className="kbd">Enter</span> saves</span>
+          <div className="right">
+            <button className="btn ghost" onClick={onClose} title="The trade stays flagged as incomplete in the log">Later</button>
+            <button className="btn" onClick={save} disabled={saving}>Save to journal</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

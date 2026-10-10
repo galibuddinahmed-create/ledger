@@ -1,0 +1,214 @@
+import React, { useEffect, useRef, useState, useCallback } from 'react';
+import Chart from 'chart.js/auto';
+import { fR, isNum, api, fileToShot, shotUrl } from '../lib.js';
+
+// ---------- theme colours for charts ----------
+export function useColors() {
+  const read = () => {
+    const s = getComputedStyle(document.documentElement);
+    const v = n => s.getPropertyValue(n).trim();
+    return { text: v('--text'), muted: v('--muted'), line: v('--line'), gold: v('--gold'), pos: v('--pos'), neg: v('--neg'), surface: v('--surface'), surface2: v('--surface2') };
+  };
+  const [c, setC] = useState(read);
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    const on = () => setTimeout(() => setC(read()), 0);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return c;
+}
+
+export function axis(c, extra = {}) {
+  return { ticks: { color: c.muted, font: { family: 'IBM Plex Mono', size: 10 }, ...(extra.ticks || {}) }, grid: { color: c.line, ...(extra.grid || {}) },
+    border: { color: c.line }, ...(extra.title ? { title: { display: true, text: extra.title, color: c.muted, font: { family: 'IBM Plex Mono', size: 10 } } } : {}),
+    ...Object.fromEntries(Object.entries(extra).filter(([k]) => !['ticks', 'grid', 'title'].includes(k))) };
+}
+export const legend = c => ({ labels: { color: c.muted, boxWidth: 12, font: { family: 'IBM Plex Mono', size: 10 } } });
+
+// Chart.js wrapper: rebuilds when `config` changes.
+export function ChartView({ config, height = 260 }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!ref.current || !config) return;
+    const ch = new Chart(ref.current, { ...config, options: { responsive: true, maintainAspectRatio: false, animation: false, ...config.options } });
+    return () => ch.destroy();
+  }, [config]);
+  return <div className="chart-box" style={{ height }}><canvas ref={ref} /></div>;
+}
+
+// ---------- tiles ----------
+export const Tile = ({ l, v, d, c = '', title }) => (
+  <div className="tile" title={title}><div className="l">{l}</div><div className={'v ' + c}>{v}</div>{d ? <div className="d">{d}</div> : null}</div>
+);
+export const Tiles = ({ children, big }) => <div className={'tiles' + (big ? ' big' : '')}>{children}</div>;
+
+export const Card = ({ title, sub, children, className = '' }) => (
+  <div className={'card ' + className}>
+    {title ? <h3>{title}{sub ? <small>{sub}</small> : null}</h3> : null}
+    {children}
+  </div>
+);
+
+export const Certain = () => <span className="tagline cert">certain</span>;
+export const Inference = () => <span className="tagline inf">inference</span>;
+
+export const PageHead = ({ title, children, right }) => (
+  <div className="page-head"><div><h1>{title}</h1>{children ? <p>{children}</p> : null}</div>{right}</div>
+);
+
+export const Empty = ({ children }) => <div className="empty">{children}</div>;
+
+// ---------- expectancy slices: each group drawn as its 95% range against a zero line ----------
+export function Slices({ rows, minN, label = r => r.key, unit = fR, emptyText = 'No data in this slice yet.' }) {
+  if (!rows.length) return <div className="note">{emptyText}</div>;
+  const vals = rows.flatMap(r => [r.lo, r.hi, r.exp]).filter(isNum);
+  const lim = Math.max(1, ...vals.map(Math.abs)) * 1.05;
+  const x = v => ((Math.max(-lim, Math.min(lim, v)) + lim) / (2 * lim)) * 100;
+  return (
+    <div className="slices">
+      {rows.map(r => {
+        const ok = r.n >= minN;
+        const hasCI = isNum(r.lo) && isNum(r.hi);
+        const col = !hasCI ? 'var(--muted)' : r.lo > 0 ? 'var(--pos)' : r.hi < 0 ? 'var(--neg)' : 'var(--gold)';
+        return (
+          <div key={String(r.key)} className={'slice' + (ok ? '' : ' insuff')}
+            title={`${label(r)}: n=${r.n}, expectancy ${unit(r.exp)}${hasCI ? `, 95% range ${unit(r.lo)} to ${unit(r.hi)}` : ''}`}>
+            <div className="k">{label(r)} <span>({r.n})</span></div>
+            <div className="bar-bg">
+              <div className="zero" style={{ left: x(0) + '%' }} />
+              {hasCI && <div className="bar" style={{ left: x(r.lo) + '%', width: Math.max(0.5, x(r.hi) - x(r.lo)) + '%', background: col, opacity: 0.75 }} />}
+              {isNum(r.exp) && <div className="pt" style={{ left: `calc(${x(r.exp)}% - 1px)` }} />}
+            </div>
+            <div className={'r ' + (ok ? (r.exp > 0 ? 'pos' : 'neg') : '')}>
+              {ok ? <>{unit(r.exp)} <span className="muted">{hasCI ? `${unit(r.lo, 1)}…${unit(r.hi, 1)}` : ''}</span></> : 'insufficient data'}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ---------- multi-select dropdown for the filter bar ----------
+export function MultiSelect({ label, options, value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const h = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', h);
+    return () => document.removeEventListener('mousedown', h);
+  }, [open]);
+  const toggle = v => onChange(value.includes(v) ? value.filter(x => x !== v) : [...value, v]);
+  const text = value.length === 0 ? label : value.length === 1 ? (options.find(o => o.value === value[0])?.label ?? label) : `${label} · ${value.length}`;
+  return (
+    <div className="fsel" ref={ref}>
+      <button className={value.length ? 'set' : ''} onClick={() => setOpen(!open)}>{text} ▾</button>
+      {open && (
+        <div className="fsel-pop">
+          {options.length === 0 && <div className="note" style={{ padding: 8 }}>Nothing yet</div>}
+          {options.map(o => (
+            <label key={String(o.value)}><input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} />{o.label}</label>
+          ))}
+          {value.length > 0 && <button className="link" onClick={() => onChange([])}>clear</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- chips ----------
+export function Chips({ options, value, onChange, multi = true, negative = false }) {
+  const sel = v => (multi ? value.includes(v) : value === v);
+  const click = v => {
+    if (multi) onChange(value.includes(v) ? value.filter(x => x !== v) : [...value, v]);
+    else onChange(value === v ? null : v);
+  };
+  return (
+    <div className="chips">
+      {options.map(o => (
+        <span key={String(o.value)} className={'chip' + (sel(o.value) ? (negative ? ' sel-neg' : ' sel') : '')} onClick={() => click(o.value)}>{o.label}</span>
+      ))}
+    </div>
+  );
+}
+
+// ---------- screenshot drop zone: click, drag-drop or paste (Ctrl+V) ----------
+export function ShotDrop({ files, onChange, pasteTarget = true, label = 'Click, drop or paste (Ctrl+V) a chart screenshot' }) {
+  const [over, setOver] = useState(false);
+  const input = useRef(null);
+  const add = useCallback(async list => {
+    const imgs = [...list].filter(f => f.type.startsWith('image/'));
+    const names = [];
+    for (const f of imgs) names.push(await fileToShot(f));
+    if (names.length) onChange(prev => [...prev, ...names]);
+  }, [onChange]);
+  useEffect(() => {
+    if (!pasteTarget) return;
+    const onPaste = async e => {
+      const items = [...(e.clipboardData?.items || [])].filter(i => i.type.startsWith('image/'));
+      if (items.length) { e.preventDefault(); await add(items.map(i => i.getAsFile()).filter(Boolean)); }
+      else if (!(e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement)) {
+        const name = await api.shotFromClipboard();
+        if (name) onChange(prev => [...prev, name]);
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [add, onChange, pasteTarget]);
+  return (
+    <div>
+      <div className={'drop' + (over ? ' over' : '')} onClick={() => input.current?.click()}
+        onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+        onDrop={e => { e.preventDefault(); setOver(false); add(e.dataTransfer.files); }}>
+        {label}
+        <input ref={input} type="file" accept="image/*" multiple hidden onChange={e => { add(e.target.files); e.target.value = ''; }} />
+      </div>
+      {files.length > 0 && (
+        <div className="drop-shots">
+          {files.map(f => (
+            <div className="th" key={f}><img src={shotUrl(f)} alt="" /><button onClick={() => onChange(prev => prev.filter(x => x !== f))}>✕</button></div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Lightbox({ src, onClose }) {
+  useEffect(() => {
+    const k = e => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
+  return <div className="lightbox" onClick={onClose}><img src={src} alt="" /></div>;
+}
+
+export function Toast({ text, onDone }) {
+  useEffect(() => { const t = setTimeout(onDone, 3200); return () => clearTimeout(t); }, [text, onDone]);
+  return <div className="toast">{text}</div>;
+}
+
+// Number input that commits on blur / Enter.
+export function NumField({ label, value, onCommit, step = 1, min, max, width = 110, suffix }) {
+  const [v, setV] = useState(String(value ?? ''));
+  useEffect(() => setV(String(value ?? '')), [value]);
+  const commit = () => {
+    let n = Number(v);
+    if (!Number.isFinite(n)) { setV(String(value)); return; }
+    if (min != null) n = Math.max(min, n);
+    if (max != null) n = Math.min(max, n);
+    setV(String(n));
+    if (n !== value) onCommit(n);
+  };
+  return (
+    <div className="field">
+      {label && <label>{label}</label>}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <input type="number" value={v} step={step} min={min} max={max} style={{ width }} onChange={e => setV(e.target.value)} onBlur={commit} onKeyDown={e => e.key === 'Enter' && commit()} />
+        {suffix != null && <span className="muted" style={{ fontSize: 12, minWidth: 38 }}>{suffix}</span>}
+      </div>
+    </div>
+  );
+}

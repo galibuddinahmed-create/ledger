@@ -1,0 +1,48 @@
+// Bridge between the UI (renderer) and the main process. Only these calls are exposed.
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+const invoke = (ch, ...a) => ipcRenderer.invoke(ch, ...a);
+const on = (ch, fn) => { const l = (_e, p) => fn(p); ipcRenderer.on(ch, l); return () => ipcRenderer.removeListener(ch, l); };
+
+contextBridge.exposeInMainWorld('ledger', {
+  info: () => invoke('app:info'),
+  all: () => invoke('data:all'),
+  tradeDetail: id => invoke('trade:detail', id),
+  editTrade: (id, patch) => invoke('trade:edit', id, patch),
+  setDecision: (id, decisionId) => invoke('trade:setDecision', id, decisionId),
+  decisionTrades: decisionId => invoke('trade:decisionTrades', decisionId),
+  saveEntry: p => invoke('prompt:saveEntry', p),
+  saveExit: p => invoke('prompt:saveExit', p),
+  setSettings: patch => invoke('settings:set', patch),
+  saveTag: t => invoke('tags:save', t),
+  reorderTags: ids => invoke('tags:reorder', ids),
+  updateAccount: a => invoke('account:update', a),
+  saveShot: (data, ext) => invoke('shot:save', { data, ext }),
+  shotFromClipboard: () => invoke('shot:fromClipboard'),
+  attachShot: (tradeIds, file, phase) => invoke('shot:attach', { tradeIds, file, phase }),
+  removeShot: id => invoke('shot:remove', id),
+  openShot: file => invoke('shot:open', file),
+  pickImport: () => invoke('import:pick'),
+  runImport: (files, tz) => invoke('import:run', files, tz),
+  pathForFile: f => webUtils.getPathForFile(f),
+  backup: () => invoke('backup:create'),
+  restore: () => invoke('backup:restore'),
+  restoreFolder: () => invoke('backup:restoreFolder'),
+  exportCsv: () => invoke('export:csv'),
+  changeDataDir: () => invoke('datadir:change'),
+  openFolder: which => invoke('folder:open', which),
+  eaTerminals: () => invoke('ea:terminals'),
+  installEa: ids => invoke('ea:install', ids),
+  openEaSource: () => invoke('ea:openSource'),
+  recentEvents: () => invoke('events:recent'),
+  aiModels: () => invoke('ai:models'),
+  aiKeys: () => invoke('ai:keys'),
+  aiSetKey: (provider, key) => invoke('ai:setKey', provider, key),
+  aiAsk: (conversationId, question) => invoke('ai:ask', { conversationId, question }),
+  aiReview: (conversationId, kind) => invoke('ai:review', { conversationId, kind }),
+  aiReset: id => invoke('ai:reset', id),
+  connectorStatus: () => invoke('connector:status'),
+  setConnector: enabled => invoke('connector:set', enabled),
+  saveDiary: entry => invoke('diary:save', entry),
+  on,
+});

@@ -1,0 +1,241 @@
+import React, { useEffect, useState } from 'react';
+import { api, accountLabel, fDateTime, eaStatus } from '../lib.js';
+import { Card, PageHead, NumField } from '../components/ui.jsx';
+import AiSettings from './AiSettings.jsx';
+
+export default function Settings({ m, reload, toast, now }) {
+  const s = m.settings;
+  const [info, setInfo] = useState(null);
+  useEffect(() => { api.info().then(setInfo); }, []);
+  const save = async patch => { await api.setSettings(patch); reload(); };
+
+  return (
+    <>
+      <PageHead title="Settings" />
+      <div className="stack">
+        <Card title="Sizing and statistics">
+          <Row t="Max concurrent trades per account (N)" h="Divides the half-Kelly budget into the risk per trade.">
+            <NumField value={s.N} min={1} step={1} width={90} suffix="" onCommit={v => save({ N: Math.round(v) })} /></Row>
+          <Row t="Test size while the edge is unconfirmed" h="Risk per trade used until the low end of the Kelly range is above zero.">
+            <NumField value={s.testSize} min={0.01} step={0.05} width={90} suffix="%" onCommit={v => save({ testSize: v })} /></Row>
+          <Row t="Minimum sample for a sliced statistic" h="Slices with fewer trades are greyed out as insufficient data.">
+            <NumField value={s.minSample} min={5} step={5} width={90} suffix="trades" onCommit={v => save({ minSample: Math.round(v) })} /></Row>
+          <Row t="Recent window K" h="Number of most recent decisions tested in the equity-curve check.">
+            <NumField value={s.recentK} min={10} step={5} width={90} suffix="trades" onCommit={v => save({ recentK: Math.round(v) })} /></Row>
+          <Row t="Trade decision grouping window" h="Same instrument and direction on different accounts within this window counts as one decision. Applies to new trades.">
+            <NumField value={s.groupWindowMin} min={0} step={1} width={90} suffix="min" onCommit={v => save({ groupWindowMin: v })} /></Row>
+          <Row t="Post-exit tracking limit" h="After a manual exit the EA keeps watching price until the original stop or target would have hit, or this limit. Higher-timeframe stops and targets can take days or weeks to be reached.">
+            <NumField value={+(s.heldLimitHours / 24).toFixed(2)} min={0.5} max={90} step={1} width={90} suffix="days" onCommit={v => save({ heldLimitHours: Math.round(v * 24) })} /></Row>
+        </Card>
+
+        <TagEditor m={m} reload={reload} />
+
+        <Card title="Accounts" sub="registered automatically by the EA or an import">
+          {m.accounts.length === 0 && <div className="note">No accounts yet.</div>}
+          {m.accounts.map(a => <AccountRow key={a.id} a={a} reload={reload} />)}
+        </Card>
+
+        <MT5 m={m} info={info} now={now} toast={toast} />
+
+        <AiSettings m={m} save={save} toast={toast} />
+
+        <Card title="App">
+          <Row t="Start with Windows" h="Ledger starts minimised in the system tray so it's always ready to catch trades.">
+            <label className="toggle"><input type="checkbox" checked={!!s.startWithWindows} onChange={e => save({ startWithWindows: e.target.checked })} />{s.startWithWindows ? 'On' : 'Off'}</label></Row>
+          <Row t="Notifications when Ledger is in the background" h="A Windows notification on each new trade; click it to open the entry prompt.">
+            <label className="toggle"><input type="checkbox" checked={!!s.notifyInBackground} onChange={e => save({ notifyInBackground: e.target.checked })} />{s.notifyInBackground ? 'On' : 'Off'}</label></Row>
+          <Row t="Theme" h="System follows the Windows light/dark setting.">
+            <div className="seg">{[['system', 'System'], ['dark', 'Dark'], ['light', 'Light']].map(([v, l]) =>
+              <button key={v} className={(s.theme || 'system') === v ? 'on' : ''} onClick={() => save({ theme: v })}>{l}</button>)}</div></Row>
+          <Row t="Data folder" h={info ? info.dataDir : '…'}>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="btn ghost small" onClick={() => api.openFolder('data')}>Open</button>
+              <button className="btn ghost small" onClick={async () => { if (confirm('Move the journal to a new folder? Ledger will restart.')) await api.changeDataDir(); }}>Change…</button>
+            </div></Row>
+          <Row t="Backup" h="Saves the database and every screenshot into one .zip file wherever you choose: another drive, a USB stick or a cloud folder.">
+            <button className="btn small" onClick={async () => { const d = await api.backup(); if (d) toast(`Backup saved (${d.size}, ${d.trades} trades): ${d.path}`); }}>Back up now</button></Row>
+          <Row t="Restore from a backup" h={<>Replaces the current journal with a backup .zip. Your current journal is saved first as a .zip in the data folder’s “backups” folder, so a restore can be undone. Ledger restarts afterwards.{' '}
+            <a className="link" style={{ paddingLeft: 0 }} onClick={async () => { const r = await api.restoreFolder(); if (r?.error) toast(r.error); }}>Restore an older folder backup…</a></>}>
+            <button className="btn ghost small" onClick={async () => { const r = await api.restore(); if (r?.error) toast(r.error); }}>Restore…</button></Row>
+          <Row t="Export trades" h="Every fill as a CSV file, for spreadsheets or other tools.">
+            <button className="btn ghost small" onClick={async () => { const f = await api.exportCsv(); if (f) toast('Exported to ' + f); }}>Export CSV</button></Row>
+          {info && <div className="note" style={{ marginTop: 8 }}>Ledger {info.version}</div>}
+        </Card>
+      </div>
+    </>
+  );
+}
+
+const Row = ({ t, h, children }) => (
+  <div className="set-row"><div><div className="t">{t}</div>{h && <div className="h">{h}</div>}</div><div>{children}</div></div>
+);
+
+const KINDS = [
+  { kind: 'confirmation', label: 'Confirmations', single: 'confirmation', hint: 'Click-to-select buttons in the entry prompt. A trade can have several.' },
+  { kind: 'setup', label: 'Setups', single: 'setup', hint: 'One per trade, picked in the entry prompt.' },
+  { kind: 'rule', label: 'Rules', single: 'rule', hint: 'Your exit checklist. In the exit prompt you flag the ones broken on that trade.' },
+];
+
+const Icon = ({ d, size = 15 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>
+);
+const UP = <path d="M12 19V5M5 12l7-7 7 7" />;
+const DOWN = <path d="M12 5v14M19 12l-7 7-7-7" />;
+const ARCHIVE = <><rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" /></>;
+const RESTORE = <><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></>;
+
+function TagEditor({ m, reload }) {
+  const [kind, setKind] = useState('confirmation');
+  const [name, setName] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
+  const all = m.tags.filter(t => t.kind === kind);
+  const active = all.filter(t => !t.archived), archived = all.filter(t => t.archived);
+  const meta = KINDS.find(k => k.kind === kind);
+
+  const move = async (i, d) => {
+    const ids = active.map(t => t.id);
+    if (i + d < 0 || i + d >= ids.length) return;
+    [ids[i], ids[i + d]] = [ids[i + d], ids[i]];
+    await api.reorderTags([...ids, ...archived.map(t => t.id)]); reload();
+  };
+  const rename = async (t, v) => { v = v.trim(); if (v && v !== t.name) { await api.saveTag({ id: t.id, name: v }); reload(); } };
+  const setArchived = async (t, a) => { await api.saveTag({ id: t.id, archived: a }); reload(); };
+  const add = async () => {
+    const v = name.trim();
+    if (!v) return;
+    if (all.some(t => t.name.toLowerCase() === v.toLowerCase())) { setName(''); return; }
+    await api.saveTag({ kind, name: v }); setName(''); reload();
+  };
+
+  return (
+    <Card title="Tags and rules" sub="used in the entry and exit prompts">
+      <div className="seg" style={{ marginBottom: 10 }}>
+        {KINDS.map(k => (
+          <button key={k.kind} className={kind === k.kind ? 'on' : ''} onClick={() => { setKind(k.kind); setShowArchived(false); setName(''); }}>
+            {k.label} · {m.tags.filter(t => t.kind === k.kind && !t.archived).length}
+          </button>
+        ))}
+      </div>
+      <div className="tag-hint">{meta.hint} Archived items stay on past trades but no longer appear in the prompts.</div>
+
+      <div className="taglist">
+        {active.length === 0 && <div className="note">Nothing here yet. Add the first one below.</div>}
+        {active.map((t, i) => (
+          <div key={t.id} className="tagrow">
+            <span className="tag-n">{i + 1}</span>
+            <input key={t.name} defaultValue={t.name} title="Click to rename"
+              onBlur={e => rename(t, e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') { e.target.value = t.name; e.target.blur(); } }} />
+            <div className="tag-actions">
+              <button className="icon-btn" title="Move up" disabled={i === 0} onClick={() => move(i, -1)}><Icon d={UP} /></button>
+              <button className="icon-btn" title="Move down" disabled={i === active.length - 1} onClick={() => move(i, 1)}><Icon d={DOWN} /></button>
+              <button className="icon-btn" title="Archive" onClick={() => setArchived(t, true)}><Icon d={ARCHIVE} /></button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="tag-add">
+        <input className="input wide" placeholder={`Add a ${meta.single}…`} value={name}
+          onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()} />
+        <button className="btn small" onClick={add} disabled={!name.trim()}>Add</button>
+      </div>
+
+      {archived.length > 0 && (
+        <div style={{ marginTop: 14 }}>
+          <button className="link" style={{ paddingLeft: 0 }} onClick={() => setShowArchived(!showArchived)}>
+            {showArchived ? '▾' : '▸'} Archived ({archived.length})
+          </button>
+          {showArchived && (
+            <div className="taglist" style={{ marginTop: 6 }}>
+              {archived.map(t => (
+                <div key={t.id} className="tagrow archived">
+                  <span className="tag-n" />
+                  <span className="tag-name">{t.name}</span>
+                  <div className="tag-actions">
+                    <button className="btn ghost small" onClick={() => setArchived(t, false)}><Icon d={RESTORE} size={13} /> Restore</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function AccountRow({ a, reload }) {
+  return (
+    <div className="set-row">
+      <div>
+        <div className="t">{accountLabel(a)}</div>
+        <div className="h">{a.broker || 'Unknown broker'} · login {a.login}{a.server ? ` · ${a.server}` : ''} · {a.currency || '?'} · {a.trade_mode || 'type unknown'} · {a.trade_count} trades</div>
+      </div>
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+        <input className="input" style={{ width: 220, fontFamily: 'var(--sans)' }} placeholder="Display name, e.g. Fusion personal" defaultValue={a.name || ''}
+          onBlur={async e => { if (e.target.value !== (a.name || '')) { await api.updateAccount({ id: a.id, name: e.target.value.trim() }); reload(); } }} />
+        <label className="toggle"><input type="checkbox" checked={!!a.active} onChange={async e => { await api.updateAccount({ id: a.id, active: e.target.checked }); reload(); }} />active</label>
+      </div>
+    </div>
+  );
+}
+
+function MT5({ m, info, now, toast }) {
+  const [terms, setTerms] = useState(null);
+  const [events, setEvents] = useState([]);
+  const [showLog, setShowLog] = useState(false);
+  const refresh = () => { api.eaTerminals().then(setTerms); api.recentEvents().then(setEvents); };
+  useEffect(refresh, [m.trades.length]);
+  const status = eaStatus(m.terminals, now);
+  const install = async ids => {
+    const r = await api.installEa(ids);
+    const ok = r.filter(x => x.ok).length;
+    toast(ok ? `EA installed in ${ok} terminal${ok > 1 ? 's' : ''}. Restart MT5 or refresh its Navigator.` : 'Install failed: ' + (r[0]?.error || 'unknown error'));
+    refresh();
+  };
+  return (
+    <Card title="MT5 connection" sub="shared Common Files folder · no MT5 settings to change">
+      <ol style={{ margin: '0 0 14px', paddingLeft: 20, lineHeight: 1.8, fontSize: 13.5 }}>
+        <li>Install the bridge EA into your terminals below.</li>
+        <li>In each MT5 terminal: Navigator → Expert Advisors → right-click → <b>Refresh</b>, then drag <b>TradeJournalBridge</b> onto <b>one</b> chart (any symbol). Click OK.</li>
+        <li>The terminal shows up here as connected within 30 seconds. Keep that chart open; it works with Algo Trading on or off, and never trades.</li>
+      </ol>
+      <div className="two">
+        <div>
+          <div className="subhead">Terminals on this computer</div>
+          {terms == null ? <div className="note">Looking…</div> : terms.length === 0 ? <div className="note">No MT5 terminals found in %APPDATA%\MetaQuotes\Terminal.</div> : (
+            <>
+              <table><tbody>{terms.map(t => (
+                <tr key={t.id}><td style={{ whiteSpace: 'normal' }}>{t.name}</td><td>{t.installed ? <span className="pos">installed</span> : <span className="muted">not installed</span>}</td>
+                  <td className="num"><button className="btn ghost small" onClick={() => install([t.id])}>{t.installed ? 'Update' : 'Install'}</button></td></tr>
+              ))}</tbody></table>
+              <button className="btn small" style={{ marginTop: 10 }} onClick={() => install(terms.map(t => t.id))}>Install into all</button>
+            </>
+          )}
+        </div>
+        <div>
+          <div className="subhead">EA status</div>
+          {status.length === 0 ? <div className="note">No EA has checked in yet.</div> : (
+            <table><tbody>{status.map(t => (
+              <tr key={t.id}><td><span className="conn"><span className={'dot ' + (t.connected ? 'on' : 'off')} />{t.account_name || `${(t.broker || '').split(' ')[0]} ${t.login}`}</span></td>
+                <td className="muted">{t.connected ? `${t.open_positions ?? 0} open` : 'last seen ' + fDateTime(t.last_seen)}</td><td className="muted">v{t.ea_version}</td></tr>
+            ))}</tbody></table>
+          )}
+          <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+            <button className="btn ghost small" onClick={() => api.openFolder('bridge')}>Open bridge folder</button>
+            <button className="btn ghost small" onClick={() => api.openEaSource()}>Show EA source</button>
+            <button className="btn ghost small" onClick={() => setShowLog(!showLog)}>{showLog ? 'Hide' : 'Show'} event log</button>
+          </div>
+        </div>
+      </div>
+      {info && <div className="note" style={{ marginTop: 12 }}>Bridge folder: {info.bridgeDir}</div>}
+      {showLog && (
+        <div className="scroll" style={{ marginTop: 12, maxHeight: 260, overflowY: 'auto' }}>
+          <table><thead><tr><th>Time</th><th>Event</th><th>File</th><th>Result</th></tr></thead>
+            <tbody>{events.map(e => <tr key={e.id}><td>{fDateTime(e.created_at)}</td><td>{e.type}</td><td className="muted">{e.file}</td><td className={e.ok ? 'pos' : 'neg'}>{e.ok ? (e.message || 'ok') : e.message}</td></tr>)}</tbody></table>
+        </div>
+      )}
+    </Card>
+  );
+}

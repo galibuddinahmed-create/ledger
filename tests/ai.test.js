@@ -1,0 +1,134 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Store } from '../electron/db.js';
+import { Ingestor } from '../electron/ingest.js';
+import { AiService } from '../electron/ai.js';
+import { runTool, toolDefs } from '../shared/journal-tools.js';
+import { loadJournal } from '../shared/journal-read.js';
+
+const T0 = Date.UTC(2026, 6, 1, 9);
+function journalWithTrades(n = 60) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ledger-ai-'));
+  const store = new Store(dir);
+  const ing = new Ingestor(store);
+  for (let i = 0; i < n; i++) {
+    const acct = { login: String(100 + (i % 2)), server: 'S', company: 'B', currency: 'USD', balance: 10000 };
+    const win = i % 5 < 2;
+    const p = { id: String(1000 + i), symbol: i % 3 ? 'EURUSD' : 'XAUUSD', direction: 'long', volume: 1, open_time: T0 + i * 3600000 * 5, entry_price: 1.1,
+      sl_initial: 1.099, tp_initial: 1.102, risk_money: 100, balance: 10000, digits: 5, point: 0.00001, timeframe: i % 2 ? 'M5' : 'M15' };
+    ing.handle({ type: 'open', account: acct, position: p });
+    ing.handle({ type: 'close', account: acct, position: { ...p, close_time: p.open_time + 3600000, exit_price: win ? 1.102 : 1.099,
+      gross_profit: win ? 200 : -100, commission: -5, swap: 0, fee: 0, exit_reason: win ? 'tp' : 'sl', mae_price: 1.0995, mfe_price: 1.1015 } });
+  }
+  store.addScreenshot(1, 'shot.png', 'entry');
+  fs.writeFileSync(path.join(dir, 'screenshots', 'shot.png'), Buffer.from([137, 80, 78, 71]));
+  return { store, dir };
+}
+
+test('journal tools return n and ranges, respect filters and privacy', () => {
+  const { store } = journalWithTrades();
+  const j = loadJournal(store.db);
+  const s = runTool(j, 'get_summary_stats', {});
+  assert.equal(s.decisions, 60);
+  assert.equal(s.counted_by, 'trade decision');
+  assert.equal(s.expectancy_ci95_r.length, 2);
+  const m5 = runTool(j, 'get_summary_stats', { filters: { timeframes: ['M5'] } });
+  assert.equal(m5.decisions, 30);
+  const last = runTool(j, 'get_summary_stats', { filters: { last_n_decisions: 10 } });
+  assert.equal(last.decisions, 10);
+  const edge = runTool(j, 'get_edge_verification', {});
+  assert.ok(edge.by_instrument.every(x => 'n' in x && 'insufficient' in x));
+  store.updateTrade(1, { notes: 'secret thesis' });
+  const j2 = loadJournal(store.db);
+  assert.match(runTool(j2, 'get_trade', { trade_id: 1 }).notes, /not shared/);
+  assert.equal(runTool(j2, 'get_trade', { trade_id: 1 }, { shareNotes: true }).notes, 'secret thesis');
+  assert.ok(runTool(j2, 'get_trade_screenshot', { trade_id: 1 }).error, 'screenshots blocked unless shared');
+  assert.equal(toolDefs().some(t => t.name === 'get_trade_screenshot'), false);
+  for (const name of ['get_variance_check', 'get_sizing', 'get_consistency', 'get_execution', 'list_trades']) {
+    const out = runTool(j2, name, {});
+    assert.ok(!out.error, name);
+    assert.ok(JSON.stringify(out).length < 20000, name + ' stays compact');
+  }
+});
+
+function fakeAnthropic(script, calls) {
+  return () => ({ beta: { messages: { stream(params) {
+    calls.push(JSON.parse(JSON.stringify(params)));
+    const msg = script.shift();
+    const handlers = [];
+    return { on(ev, fn) { if (ev === 'text') handlers.push(fn); return this; },
+      async finalMessage() { for (const b of msg.content) if (b.type === 'text') handlers.forEach(h => h(b.text)); return msg; } };
+  } } } });
+}
+
+test('Claude loop: tools, streaming, fallbacks, append-only history, cost', async () => {
+  const { store, dir } = journalWithTrades();
+  store.setSettings({ aiShareScreenshots: true });
+  const calls = [], events = [];
+  const script = [
+    { stop_reason: 'tool_use', content: [{ type: 'thinking', thinking: '', signature: 'sig' }, { type: 'tool_use', id: 'tu1', name: 'get_summary_stats', input: { filters: { timeframes: ['M5'] } } },
+      { type: 'tool_use', id: 'tu2', name: 'get_trade_screenshot', input: { trade_id: 1 } }], usage: { input_tokens: 1000, output_tokens: 100 } },
+    { stop_reason: 'end_turn', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Expectancy is positive (n=30).' }], usage: { input_tokens: 2000, output_tokens: 200, cache_read_input_tokens: 1000 } },
+  ];
+  const ai = new AiService({ getJournal: () => loadJournal(store.db), extras: () => ({}), dataDir: () => dir, getKey: () => 'sk-test', makeAnthropic: fakeAnthropic(script, calls) });
+  const r = await ai.ask({ conversationId: 'c1', question: 'How is M5?' }, e => events.push(e));
+  assert.equal(r.text, 'Expectancy is positive (n=30).');
+  assert.equal(r.toolCalls, 2);
+  assert.equal(calls[0].model, 'claude-opus-5-5');
+  assert.deepEqual(calls[0].betas, ['server-side-fallback-2026-07-01']);
+  assert.equal(calls[0].fallbacks, 'default');
+  assert.equal(calls[0].output_config.effort, 'medium');
+  assert.equal(calls[0].thinking, undefined, 'adaptive thinking is the default on Opus 5.5');
+  assert.ok(calls[0].tools.some(t => t.name === 'get_trade_screenshot'));
+  const second = calls[1].messages;
+  assert.equal(second.length, 3);
+  assert.equal(second[1].content[0].type, 'thinking', 'assistant turn kept exactly as returned');
+  const results = second[2].content;
+  assert.equal(results.length, 2, 'both tool results in one user message');
+  assert.equal(JSON.parse(results[0].content).decisions, 30);
+  assert.equal(results[1].content[0].type, 'image');
+  assert.ok(events.some(e => e.type === 'tool' && e.name === 'get_summary_stats'));
+  assert.ok(events.some(e => e.type === 'text'));
+  const expected = (1000 * 4 + 100 * 20 + 2000 * 4 + 200 * 20 + 1000 * 0.2) / 1e6;
+  assert.ok(Math.abs(r.cost - expected) < 1e-9);
+  assert.equal(ai.conversations.get('c1').messages.length, 4);
+});
+
+test('Claude loop: cut-off tool call and refusal roll the conversation back', async () => {
+  const { store, dir } = journalWithTrades(10);
+  const calls = [];
+  const script = [
+    { stop_reason: 'max_tokens', content: [{ type: 'tool_use', id: 'x', name: 'get_sizing', input: {} }], usage: {} },
+    { stop_reason: 'refusal', stop_details: { category: 'cyber' }, content: [], usage: {} },
+  ];
+  const ai = new AiService({ getJournal: () => loadJournal(store.db), extras: () => ({}), dataDir: () => dir, getKey: () => 'k', makeAnthropic: fakeAnthropic(script, calls) });
+  const a = await ai.ask({ conversationId: 'c', question: 'q1' });
+  assert.match(a.error, /cut off/);
+  assert.equal(ai.conversations.get('c').messages.length, 0);
+  const b = await ai.ask({ conversationId: 'c', question: 'q2' });
+  assert.match(b.error, /declined.*cyber/);
+  assert.equal(ai.conversations.get('c').messages.length, 0);
+});
+
+test('no key gives a clear message; OpenAI path runs tools via function calling', async () => {
+  const { store, dir } = journalWithTrades(10);
+  const none = new AiService({ getJournal: () => loadJournal(store.db), extras: () => ({}), dataDir: () => dir, getKey: () => null });
+  assert.match((await none.ask({ conversationId: 'x', question: 'hi' })).error, /No Anthropic API key/);
+
+  store.setSettings({ aiProvider: 'openai' });
+  const bodies = [];
+  const replies = [
+    { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_sizing', arguments: '{}' } }] } }] },
+    { choices: [{ message: { role: 'assistant', content: 'Risk per trade is 0.25% (test size).' } }] },
+  ];
+  const fetchImpl = async (url, opts) => { bodies.push(JSON.parse(opts.body)); return { ok: true, status: 200, json: async () => replies.shift() }; };
+  const ai = new AiService({ getJournal: () => loadJournal(store.db), extras: () => ({}), dataDir: () => dir, getKey: () => 'sk-oa', fetchImpl });
+  const r = await ai.ask({ conversationId: 'o', question: 'Sizing?' });
+  assert.equal(r.text, 'Risk per trade is 0.25% (test size).');
+  assert.equal(bodies[0].model, 'gpt-5');
+  assert.equal(bodies[1].messages.at(-1).role, 'tool');
+  assert.ok(!bodies[0].tools.some(t => t.function.name === 'get_trade_screenshot'));
+});
