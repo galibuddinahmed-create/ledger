@@ -1,0 +1,48 @@
+# Changelog
+
+## 1.3.2 — 2026-10-10
+- Entry timeframes widened to every MT5 timeframe from M5 to monthly (M5, M6, M10, M12, M15, M20, M30, H1, H2,
+  H3, H4, H6, H8, H12, D1, W1, MN1). The EA pre-selects the lowest open M5–MN1 chart of the symbol.
+- Repo made self-contained: spec, user guide and design mockup in `docs/`, setup and release steps in `README.md`,
+  working notes in `CLAUDE.md`.
+
+## 1.3.1 — 2026-10-10
+- R calculations fixed for scaling in: several fills of one idea on one account combine as total P/L ÷ total risk;
+  ideas on several accounts are then averaged. Netting positions that are added to and stopped out give −1R.
+- Import no longer guesses an initial stop when the opening order had none; the original stop can be entered by hand.
+
+## 1.3.0 — 2026-10-08
+- Switched the journal to higher-timeframe trading: entry timeframes M30 to monthly.
+- Post-exit (held-to-plan) tracking default raised from 24 hours to 7 days (up to 90), set in days.
+- EA reads tick history in 6-hour chunks (long trades, catching up after downtime) and skips weekend gaps.
+
+## 1.2.4 — 2026-10-07
+- Backup and restore use a single `.zip` (database, screenshots, manifest). Restore checks the file first and
+  saves the current journal as a safety `.zip`. Older folder backups can still be restored.
+
+## 1.2.3
+- Annualised Sharpe and Sortino added, computed from daily R × √252 with 95% ranges.
+
+## 1.2.2
+- Overview: risk-adjusted returns (Sharpe, Sortino, Calmar, SQN with ranges) and a plain-language
+  "What these numbers say" section.
+
+## 1.2.1
+- Equity-curve wording: below the expected range "warrants investigation for possible edge decay, execution
+  deterioration, or a change in market conditions"; loss clustering above the 95th percentile is "a warning
+  signal… not proof of either".
+
+## 1.2.0
+- Phase 3: pattern scan (time of day, day of week, confirmation combinations, Bonferroni-adjusted), fundamental
+  alignment, HR/HRV analysis, diary. AI tools for all of them.
+
+## 1.1.0
+- AI analysis (spec 2.6): Claude desktop connector (local MCP server, read-only) and Ask AI panel with the user's
+  own Anthropic or OpenAI key; weekly/monthly reviews.
+
+## 1.0.1
+- Tags and rules editor redesigned; restore from backup added.
+
+## 1.0.0 — 2026-10-07
+- Phase 1 and the four-question screens (spec 2.1–2.5): MT5 EA bridge, shared-folder import, SQLite journal,
+  entry/exit prompts, trade review, core statistics, history import, settings, tray, start with Windows.

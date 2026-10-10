@@ -1,0 +1,70 @@
+# Working on Ledger
+
+Ledger is a Windows desktop trade journal (Electron + React + SQLite) with an MT5 Expert Advisor bridge.
+The owner has no coding background and maintains it entirely through Claude, so explain changes in plain
+language, verify before claiming something works, and say plainly what was not tested.
+
+- **What to build:** `docs/trade-journal-spec.md` is the source of truth. Every feature must serve one of its
+  four questions (edge, sizing efficiency, execution, equity-curve normality). When the spec changes, update
+  `docs/trade-journal-spec.md` and also the owner's reading copy in the OneDrive project folder
+  (`%USERPROFILE%\OneDrive\Desktop\trade journal project\trade-journal-spec.md`).
+- **Layout, commands, setup, releases:** see `README.md`. History: `CHANGELOG.md`.
+
+## Rules
+
+- **Never put trading account numbers (MT5 logins) in the repo, commits, tests, fixtures or any external service.**
+  Use placeholders such as `10000001`. Before every commit, scan the staged diff for 6–10 digit numbers.
+- Commit and push only when the owner asks. End commit messages with the Co-Authored-By line the session gives.
+- The owner's real journal never goes into git: data lives outside the repo, and `sandbox*/`, `*.db` are ignored.
+- Don't enable the Claude desktop connector from a sandbox run (it would point Claude at sample data).
+
+## Design principles (from the spec — keep them in every new screen or statistic)
+
+- Every statistic built from a sample shows its sample size and a confidence range. Never a bare number.
+- Below the minimum sample (setting, default 30) show "insufficient data", not a verdict.
+- Label what the data shows as *certain* and interpretation as *inference* (`<Certain />`, `<Inference />`).
+- R multiples are the common unit across accounts; dollars only in per-account views.
+- Edge and variance statistics count **trade decisions** (one idea on several accounts = one), not fills.
+  Execution statistics count fills. See `shared/decisions.js`.
+- Statistics live in `shared/` as pure, seeded functions used by the UI, the AI tools and the tests alike.
+  Add a test in `tests/` for every new calculation.
+- Many slices tested at once → adjusted (Bonferroni) ranges, as in `shared/patterns.js`.
+
+## Testing safely
+
+- `npm test` runs the whole suite (Node's built-in test runner; no Electron needed). Keep it green.
+- Never test against the owner's real journal. Use a sandbox: set `LEDGER_DATA_DIR` and `LEDGER_BRIDGE_DIR`
+  to folders under `sandbox*/`. That also gives the run its own profile, so it never collides with the
+  installed Ledger. Add `LEDGER_NO_NOTIFY=1` so no real Windows notifications fire.
+- Fill a sandbox: `node tools/simulate-ea.js --history 260 --dir sandbox3/bridge`, then start the app on it.
+  `--live --hold 30` simulates a trade opening on two accounts and closing 30 s later (entry/exit prompts).
+- See screens without clicking: `LEDGER_SHOTS=<folder>` saves a screenshot of every page
+  (`LEDGER_SHOTS_STEP=<px>` scroll step, `LEDGER_SHOTS_LIVE=<n>` extra shots after the pages,
+  `LEDGER_SHOTS_QUIT=1` exits afterwards, `LEDGER_EVAL=<js>` runs a snippet on each page and prints the result).
+- `LEDGER_AI_FAKE=1` replaces the Claude API with a scripted stand-in (no key, no cost).
+- `node tools/test-mcp.mjs <ledger.db> [exe] [server.js]` drives the Claude desktop connector over stdio.
+- Compile the EA after any change to `ea/TradeJournalBridge.mq5` and commit the `.ex5` too (README has the command).
+
+## Windows gotchas met while building this
+
+- When Claude Code runs inside the Claude desktop app, `ELECTRON_RUN_AS_NODE` may be set; launching
+  `electron.exe` then runs it as plain Node. Use `env -u ELECTRON_RUN_AS_NODE` (Bash) or remove the
+  variable (PowerShell) before starting the app.
+- Node may not be on PATH in the Bash tool: prepend `/c/Program Files/nodejs`.
+- Python is available as `py -3` (the `python` alias may point at the Microsoft Store stub).
+- Windows PowerShell 5.1 `Set-Content -Encoding utf8` writes a BOM, which breaks `package.json` for npm.
+  Write files with `[System.IO.File]::WriteAllText($f, $t, (New-Object System.Text.UTF8Encoding $false))`.
+- Heredocs containing apostrophes break in the Bash tool; put longer edit scripts in a file and run that.
+- npm 11 blocks install scripts unless approved; `electron` and `electron-winstaller` are pre-approved in
+  `package.json` → `allowScripts`. If `node_modules/electron/dist/electron.exe` is missing, run
+  `node node_modules/electron/install.js`.
+- SQLite is Electron's built-in `node:sqlite` (not better-sqlite3), so there is no native compile step.
+- The installer is unsigned; Windows SmartScreen shows "More info → Run anyway".
+
+## Where the owner's things live (not in the repo)
+
+- Installed app: `%LOCALAPPDATA%\Programs\Ledger`. Profile/config: `%APPDATA%\Ledger` (`ledger-config.json`
+  holds the data-folder path; `ai-keys.json` holds encrypted API keys).
+- Journal data folder: chosen in Settings (the database `ledger.db`, `screenshots/`, `backups/`).
+- EA bridge folder: `%APPDATA%\MetaQuotes\Terminal\Common\Files\TradeJournal\`.
+- Release installers are copied to the OneDrive project folder for the owner, replacing the previous one.

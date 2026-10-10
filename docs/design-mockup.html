@@ -1,0 +1,814 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#faf9f5;color:#141413}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ledger — Trade Journal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
+<style>
+:root{
+  --bg:#0B1210; --surface:#121C18; --surface2:#182420; --line:#243530;
+  --text:#E9E7DE; --muted:#8B978E; --gold:#C9A24B;
+  --pos:#4FAE7E; --pos-dim:#4FAE7E33; --neg:#D9705F; --neg-dim:#D9705F33;
+  --mono:'IBM Plex Mono',monospace; --sans:'IBM Plex Sans',sans-serif;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+  box-sizing:border-box;
+}
+@media (prefers-color-scheme:light){
+  :root:not([data-theme="dark"]){ --bg:#F3F1EA; --surface:#FFFFFF; --surface2:#F7F5EE; --line:#DEDBCF; --text:#1B1F1C; --muted:#6B7269; }
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);min-height:100%;}
+.wrap{max-width:1180px;margin:0 auto;padding:28px 20px 60px;}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap;margin-bottom:22px;border-bottom:1px solid var(--line);padding-bottom:18px;}
+.brand{font-size:20px;font-weight:700;letter-spacing:.2px;}
+.brand span{color:var(--gold);}
+.sub{color:var(--muted);font-size:13px;margin-top:4px;font-family:var(--mono);}
+.acct{display:flex;gap:18px;font-family:var(--mono);font-size:13px;color:var(--muted);}
+.acct b{color:var(--text);font-weight:500;}
+
+.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:22px;}
+.stat{background:var(--surface);padding:16px 14px;}
+.stat .l{font-size:11.5px;color:var(--muted);margin-bottom:8px;}
+.stat .v{font-family:var(--mono);font-size:22px;font-weight:500;}
+.stat .v.pos{color:var(--pos);} .stat .v.neg{color:var(--neg);}
+.stat .d{font-size:11px;color:var(--muted);margin-top:4px;font-family:var(--mono);}
+
+.grid{display:grid;grid-template-columns:1.5fr 1fr;gap:16px;margin-bottom:16px;}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px 20px;}
+.card h3{margin:0 0 14px;font-size:14px;font-weight:600;display:flex;justify-content:space-between;align-items:center;}
+.card h3 small{color:var(--muted);font-weight:400;font-family:var(--mono);font-size:11.5px;}
+canvas{max-width:100%;}
+
+.pairs{display:flex;flex-direction:column;gap:9px;}
+.pair-row{display:grid;grid-template-columns:56px 1fr 52px;gap:10px;align-items:center;font-family:var(--mono);font-size:12.5px;}
+.pair-row .bar-bg{height:7px;background:var(--surface2);border-radius:4px;overflow:hidden;}
+.pair-row .bar{height:100%;border-radius:4px;}
+.pair-row .bar.pos{background:var(--pos);} .pair-row .bar.neg{background:var(--neg);}
+.pair-row .r{text-align:right;}
+.pair-row .r.pos{color:var(--pos);} .pair-row .r.neg{color:var(--neg);}
+.pair-row.setup-row{grid-template-columns:150px 1fr 52px;}
+
+.stats2{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden;}
+.stats2 .stat .v{font-size:18px;}
+.subhead{color:var(--muted);font-size:11.5px;font-family:var(--mono);margin:16px 0 8px;}
+
+.controls{display:flex;gap:14px;flex-wrap:wrap;align-items:end;margin:16px 0 18px;}
+.field{display:flex;flex-direction:column;gap:5px;}
+.field label{font-size:11px;color:var(--muted);font-family:var(--mono);}
+.field input{background:var(--surface2);border:1px solid var(--line);color:var(--text);font-family:var(--mono);font-size:13px;padding:7px 9px;border-radius:6px;width:104px;}
+.btn{background:var(--gold);color:#141008;border:none;font-family:var(--sans);font-weight:600;font-size:13px;padding:10px 18px;border-radius:6px;cursor:pointer;height:34px;}
+.btn:hover{opacity:.88;}
+.risklist{display:flex;flex-direction:column;gap:10px;justify-content:center;}
+.risklist .row{display:flex;justify-content:space-between;gap:10px;font-family:var(--mono);font-size:12.5px;border-bottom:1px dashed var(--line);padding-bottom:8px;}
+.risklist .row span:first-child{color:var(--muted);}
+.risklist .row b{font-weight:500;}
+.risklist .row b.pos{color:var(--pos);}
+.risklist .row b.neg{color:var(--neg);}
+
+.chip{display:inline-block;padding:6px 13px;border:1px solid var(--line);border-radius:6px;font-family:var(--mono);font-size:12px;cursor:pointer;color:var(--muted);background:var(--surface2);}
+.chip.active{background:var(--gold);color:#141008;border-color:var(--gold);}
+.implic{font-size:13px;line-height:1.6;color:var(--text);margin-top:14px;padding-top:14px;border-top:1px solid var(--line);}
+.implic b{color:var(--gold);font-weight:600;}
+
+.review-grid{display:grid;grid-template-columns:1.3fr 1fr;gap:20px;}
+.review-badges{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;}
+.badge{font-family:var(--mono);font-size:11px;padding:4px 10px;border-radius:5px;background:var(--surface2);color:var(--muted);border:1px solid var(--line);}
+.shot{border-radius:8px;overflow:hidden;border:1px solid var(--line);background:var(--surface2);}
+.shot svg{width:100%;height:100%;display:block;}
+.review-detail-grid{display:grid;grid-template-columns:112px 1fr;gap:8px 10px;font-family:var(--mono);font-size:12.5px;margin-bottom:16px;}
+.review-detail-grid .k{color:var(--muted);}
+.checklist{display:flex;flex-direction:column;gap:7px;margin-bottom:16px;}
+.checklist .item{display:flex;gap:9px;align-items:center;font-size:12.5px;}
+.checklist .dot{width:8px;height:8px;min-width:8px;border-radius:50%;}
+.checklist .dot.ok{background:var(--pos);} .checklist .dot.bad{background:var(--neg);}
+.rationale{font-size:13px;line-height:1.6;background:var(--surface2);padding:12px 14px;border-radius:8px;border:1px solid var(--line);}
+.log-row-clickable{cursor:pointer;}
+.log-row-clickable:hover td{background:var(--surface2);}
+.active-row td{background:var(--surface2);}
+@media (max-width:760px){ .review-grid{grid-template-columns:1fr;} }
+
+.modal-overlay{position:fixed;inset:0;background:#06090788;display:none;align-items:center;justify-content:center;z-index:50;padding:20px;}
+.modal-overlay.open{display:flex;}
+.modal{background:var(--surface);border:1px solid var(--line);border-radius:12px;max-width:460px;width:100%;padding:22px;max-height:88vh;overflow-y:auto;}
+.modal h4{margin:0 0 4px;font-size:16px;}
+.modal .sub2{color:var(--muted);font-size:12px;font-family:var(--mono);margin-bottom:16px;}
+.tagpick{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px;}
+.tagpick .opt{padding:7px 12px;border-radius:6px;border:1px solid var(--line);background:var(--surface2);font-size:12px;font-family:var(--mono);cursor:pointer;color:var(--muted);}
+.tagpick .opt.sel{background:var(--gold);color:#141008;border-color:var(--gold);}
+.dropzone{border:1.5px dashed var(--line);border-radius:8px;padding:18px;text-align:center;color:var(--muted);font-size:12.5px;cursor:pointer;margin-bottom:16px;position:relative;}
+.dropzone img{max-width:100%;border-radius:6px;margin-top:10px;display:block;}
+.modal textarea{width:100%;background:var(--surface2);border:1px solid var(--line);border-radius:6px;color:var(--text);font-family:var(--sans);font-size:13px;padding:10px;resize:vertical;min-height:58px;box-sizing:border-box;}
+.modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px;}
+.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--text);}
+
+.cal{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;}
+.cal .cell{aspect-ratio:1;border-radius:3px;background:var(--surface2);}
+.cal .lbl{font-family:var(--mono);font-size:10px;color:var(--muted);margin-top:10px;display:flex;justify-content:space-between;}
+
+table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12.5px;}
+th{text-align:left;color:var(--muted);font-weight:500;font-size:11px;padding:8px 10px;border-bottom:1px solid var(--line);}
+td{padding:9px 10px;border-bottom:1px solid var(--line);}
+tr:last-child td{border-bottom:none;}
+.tag{display:inline-block;padding:2px 7px;border-radius:4px;font-size:11px;}
+.tag.long{background:var(--pos-dim);color:var(--pos);}
+.tag.short{background:var(--neg-dim);color:var(--neg);}
+.pl.pos{color:var(--pos);} .pl.neg{color:var(--neg);}
+.scroll{overflow-x:auto;}
+.note{color:var(--muted);font-size:12px;margin-top:18px;font-family:var(--mono);}
+
+@media (max-width:760px){
+  .stats{grid-template-columns:repeat(2,1fr);}
+  .grid{grid-template-columns:1fr;}
+  .cal{grid-template-columns:repeat(7,1fr);}
+}
+
+.section-head{margin:40px 0 16px;}
+.section-head h2{font-size:20px;font-weight:600;margin:0 0 6px;letter-spacing:.1px;}
+.section-head p{color:var(--muted);font-size:13.5px;margin:0;max-width:72ch;line-height:1.55;}
+.stack{display:flex;flex-direction:column;gap:16px;}
+.verdict{font-family:var(--sans);font-size:15px;font-weight:600;}
+.verdict.pos{color:var(--pos);} .verdict.neg{color:var(--neg);} .verdict.mid{color:var(--gold);}
+.insuff{opacity:.42;}
+.slice-row{display:grid;grid-template-columns:170px 1fr 150px;gap:10px;align-items:center;font-family:var(--mono);font-size:12px;}
+.slice-row .bar-bg{height:7px;background:var(--surface2);border-radius:4px;position:relative;overflow:hidden;}
+.slice-row .bar{position:absolute;top:0;height:100%;border-radius:4px;}
+.slice-row .zero{position:absolute;top:-3px;bottom:-3px;width:1px;background:var(--muted);}
+.slice-row .r{text-align:right;}
+.slice-list{display:flex;flex-direction:column;gap:9px;}
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
+.mini-table td,.mini-table th{padding:7px 8px;}
+@media (max-width:760px){ .two-col{grid-template-columns:1fr;} .slice-row{grid-template-columns:110px 1fr 110px;} }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="top">
+    <div>
+      <div class="brand">Ledger<span>.</span></div>
+      <div class="sub">Momentum · M3–H1 · all accounts combined · last 60 days</div>
+    </div>
+    <div class="acct" style="align-items:center;">
+      <div>Accounts <b>3</b></div>
+      <div>Trade decisions <b id="hdrN">–</b></div>
+      <div>Risk/trade <b id="hdrRisk">–</b></div>
+      <button class="btn" id="simTradeBtn" style="padding:8px 14px;font-size:12px;">⚡ Simulate trade detected</button>
+    </div>
+  </div>
+
+  <div class="stats" id="statRow"></div>
+
+  <!-- ============ 1. EDGE ============ -->
+  <div class="section-head">
+    <h2>Do I have an edge?</h2>
+    <p>Expectancy with its uncertainty. An edge is confirmed only when the whole 95% range sits above zero. Every slice shows how many trades it rests on, and slices under the minimum sample are greyed out.</p>
+  </div>
+  <div class="stack">
+    <div class="card">
+      <h3>Edge verdict <small>bootstrap, 5,000 resamples</small></h3>
+      <div class="stats2" id="edgeVerdict"></div>
+      <div class="implic" id="edgeImplic"></div>
+    </div>
+    <div class="card">
+      <h3>Edge ratios <small>all trades combined, in R</small></h3>
+      <div class="stats2" id="edgeStats"></div>
+    </div>
+    <div class="card">
+      <h3>Expectancy by slice <small>bar = 95% range · line = zero · min sample 30</small></h3>
+      <div class="two-col">
+        <div><div class="subhead" style="margin-top:0">By setup</div><div class="slice-list" id="sliceSetup"></div></div>
+        <div><div class="subhead" style="margin-top:0">By entry timeframe</div><div class="slice-list" id="sliceTf"></div></div>
+      </div>
+      <div class="subhead">By pair</div>
+      <div class="slice-list" id="slicePair"></div>
+    </div>
+    <div class="grid">
+      <div class="card"><h3>Equity curve <small>cumulative R</small></h3><canvas id="equityChart" width="600" height="300"></canvas></div>
+      <div class="card"><h3>R distribution <small>trades per outcome bucket</small></h3><canvas id="distChart" width="600" height="300"></canvas></div>
+    </div>
+  </div>
+
+  <!-- ============ 2. SIZING ============ -->
+  <div class="section-head">
+    <h2>Am I using my edge efficiently?</h2>
+    <p>Sizing from the cautious end of the Kelly range: half Kelly is the total budget, divided by N, the most trades you hold at once. The charts show what each risk level buys in growth and costs in drawdown.</p>
+  </div>
+  <div class="stack">
+    <div class="card">
+      <h3>Position sizing <small>half Kelly ÷ N</small></h3>
+      <div class="controls" style="margin-top:0">
+        <div class="field"><label>Max concurrent trades (N)</label><input id="sizeN" type="number" value="5" min="1" step="1"></div>
+      </div>
+      <div class="stats2" id="sizeStats"></div>
+      <div class="two-col" style="margin-top:16px;">
+        <div class="card" style="padding:14px;"><div class="subhead" style="margin:0 0 10px;">Expected growth per 100 trades (%)</div><canvas id="growthChart" width="520" height="300"></canvas></div>
+        <div class="card" style="padding:14px;"><div class="subhead" style="margin:0 0 10px;">Median max drawdown per 100 trades (%)</div><canvas id="ddRiskChart" width="520" height="300"></canvas></div>
+      </div>
+      <div class="implic" id="sizeImplic"></div>
+    </div>
+    <div class="card">
+      <h3>Concurrent exposure <small>per account · Kelly assumes one bet at a time</small></h3>
+      <div class="stats2" id="concStats"></div>
+      <div class="subhead">Most trades open at once, per day — red where N was exceeded</div>
+      <canvas id="concChart" width="1100" height="190"></canvas>
+      <div class="implic" id="concImplic"></div>
+    </div>
+  </div>
+
+  <!-- ============ 3. EXECUTION ============ -->
+  <div class="section-head">
+    <h2>How is my execution?</h2>
+    <p>Whether the trades you take are executed the way the method intends: how much of each move you capture, how much heat your winners take, whether size matches the plan, and what breaking your rules costs.</p>
+  </div>
+  <div class="stack">
+    <div class="card">
+      <h3>Execution quality <small>from EA data: MAE, MFE, fills, risk at entry</small></h3>
+      <div class="stats2" id="execStats"></div>
+      <div class="grid" style="margin-top:16px;grid-template-columns:1.3fr 1fr;">
+        <div class="card" style="padding:14px;"><div class="subhead" style="margin:0 0 10px;">Best point reached (MFE) vs. result, in R — the diagonal is a perfect exit</div><canvas id="mfeChart" width="640" height="420"></canvas></div>
+        <div>
+          <div class="subhead" style="margin-top:0">By exit type</div>
+          <table class="mini-table"><thead><tr><th>Exit</th><th>Trades</th><th>Expectancy</th></tr></thead><tbody id="exitTable"></tbody></table>
+          <div class="subhead">Rules followed vs. broken</div>
+          <table class="mini-table"><thead><tr><th></th><th>Trades</th><th>Expectancy (95% range)</th></tr></thead><tbody id="ruleTable"></tbody></table>
+        </div>
+      </div>
+      <div class="implic" id="execImplic"></div>
+    </div>
+  </div>
+
+  <!-- ============ 4. NORMAL? ============ -->
+  <div class="section-head">
+    <h2>Is my equity curve normal?</h2>
+    <p>Your recent trades are tested against what your earlier trades say should happen, so recent results can't vouch for themselves. Drawdown depth and losing streaks are tested against thousands of reshuffled versions of your history.</p>
+  </div>
+  <div class="stack">
+    <div class="card">
+      <h3>Recent results vs. expected range</h3>
+      <div class="controls" style="margin-top:0">
+        <div class="field"><label>Recent window (trades)</label><input id="normK" type="number" value="30" min="10" step="5"></div>
+      </div>
+      <div class="stats2" id="normStats"></div>
+      <div class="subhead">Your last trades (line) against 2,000 simulated paths built from the trades before them (bands)</div>
+      <canvas id="normChart" width="1100" height="380"></canvas>
+      <div class="implic" id="normImplic"></div>
+    </div>
+
+    <div class="card">
+      <h3>Range of outcomes for this edge <small>Monte Carlo, bootstrapped from all your R outcomes</small></h3>
+      <div class="controls" style="margin-top:0">
+        <div class="field"><label>Starting capital ($)</label><input id="mcCapital" type="number" value="100000" step="1000"></div>
+        <div class="field"><label>Risk per trade (%)</label><input id="mcBet" type="number" value="0.5" step="0.05"></div>
+        <div class="field"><label>Trades / run</label><input id="mcTrades" type="number" value="150" step="10"></div>
+        <div class="field"><label>Simulations</label><input id="mcSims" type="number" value="1000" step="100"></div>
+        <button class="btn" id="mcRun">Run simulation</button>
+      </div>
+      <div class="grid" style="grid-template-columns:1.4fr 1fr;">
+        <div class="card" style="padding:14px;"><div class="subhead" style="margin:0 0 10px;">40 sample paths, with <span style="color:#4FAE7E">best</span>, <span style="color:#C9A24B">median</span> and <span style="color:#D9705F">worst</span> of all runs</div><canvas id="mcEquity" width="640" height="380"></canvas></div>
+        <div class="risklist" id="mcRisk"></div>
+      </div>
+      <div class="subhead">Final capital distribution</div>
+      <canvas id="mcDist" width="1100" height="200"></canvas>
+      <div class="subhead" style="margin-top:22px;">Stability of returns — risk-adjusted comparison across all runs</div>
+      <div class="stats2" id="mcStabTiles"></div>
+      <div class="scroll" style="margin-top:14px;">
+        <table>
+          <thead><tr><th>Metric</th><th style="color:var(--neg)">Worst path</th><th>5th pct</th><th style="color:var(--gold)">Median</th><th>95th pct</th><th style="color:var(--pos)">Best path</th></tr></thead>
+          <tbody id="mcStabTable"></tbody>
+        </table>
+      </div>
+      <div class="implic" id="mcStabImplic"></div>
+      <div class="note" style="margin-top:12px;">Resamples your actual R outcomes with replacement, so streakiness and fat tails in your results carry into the simulation. Runs are ranked by final equity; Sharpe and Sortino are per trade, not annualised. Simulated as one trade at a time.</div>
+    </div>
+  </div>
+
+  <!-- ============ REVIEW ============ -->
+  <div class="section-head">
+    <h2>Review</h2>
+    <p>Every trade with its screenshot, confirmations and notes. Click a row in the log to open it.</p>
+  </div>
+  <div class="stack">
+    <div class="card">
+      <h3>Trade review</h3>
+      <div class="review-badges" id="reviewBadges"></div>
+      <div class="review-grid">
+        <div class="shot" id="reviewShot"></div>
+        <div>
+          <div class="review-detail-grid" id="reviewDetails"></div>
+          <div class="subhead" style="margin:0 0 8px;">Rule checklist</div>
+          <div class="checklist" id="reviewChecklist"></div>
+          <div class="subhead" style="margin:0 0 8px;">Rationale / notes</div>
+          <div class="rationale" id="reviewRationale"></div>
+        </div>
+      </div>
+    </div>
+    <div class="grid">
+      <div class="card">
+        <h3>Trade log <small id="logCount"></small></h3>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Date</th><th>Pair</th><th>Dir</th><th>TF</th><th>Setup</th><th>Exit</th><th>R</th></tr></thead>
+            <tbody id="logBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Trade calendar <small>green = net win day</small></h3>
+        <div class="cal" id="calGrid"></div>
+        <div class="lbl"><span>60 days ago</span><span>today</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="note">Mockup — figures are illustrative sample data, not live account results.</div>
+</div>
+
+<div class="modal-overlay" id="tradeModalOverlay">
+  <div class="modal">
+    <h4 id="modalPair">EURUSD — Short</h4>
+    <div class="sub2" id="modalMeta">Detected just now</div>
+    <div class="subhead" style="margin:0 0 8px;">Confirmations used</div>
+    <div class="tagpick" id="modalTags"></div>
+    <div class="subhead" style="margin:0 0 8px;">Screenshot</div>
+    <div class="dropzone" id="dropzone">
+      <input type="file" id="shotInput" accept="image/*" style="position:absolute;inset:0;opacity:0;cursor:pointer;">
+      <div id="dropzoneText">Click or drag a chart screenshot here</div>
+    </div>
+    <div class="subhead" style="margin:0 0 8px;">Note</div>
+    <textarea id="modalNote" placeholder="Quick thesis — what you're seeing right now..."></textarea>
+    <div class="modal-actions">
+      <button class="btn ghost" id="modalCancel">Discard</button>
+      <button class="btn" id="modalSave">Save to journal</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ---------- constants & helpers ----------
+const PAIRS = ['EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','NZDUSD','USDCHF','EURJPY','GBPJPY','XAUUSD'];
+const SETUPS = ['Momentum continuation','Pullback in trend','Breakout','Break of structure'];
+const ENTRY_TFS = ['M3','M4','M5','M6','M10','M15','M30','H1'];
+const CONFIRM_TAGS = ['Higher-TF momentum aligned','Lower-TF momentum trigger','Pullback entry','Break of structure','Session timing'];
+const MIN_N = 30, PLANNED_RISK = 0.5;
+const AX = {color:'#8B978E', font:{family:'IBM Plex Mono', size:10}};
+const GRID = '#243530', POS='#4FAE7E', NEG='#D9705F', GOLD='#C9A24B', INK='#E9E7DE';
+
+function seeded(seed){ let s=seed; return ()=>{ s=(s*9301+49297)%233280; return s/233280; }; }
+const rnd = seeded(202);
+const sum = a => a.reduce((x,y)=>x+y,0);
+const mean = a => a.length ? sum(a)/a.length : 0;
+const sdev = a => { const m=mean(a); return a.length>1 ? Math.sqrt(sum(a.map(v=>(v-m)**2))/(a.length-1)) : 0; };
+const quant = (arr,p) => { const s=[...arr].sort((a,b)=>a-b); return s[Math.min(s.length-1, Math.max(0, Math.floor(p*(s.length-1))))]; };
+const pick = a => a[Math.floor(Math.random()*a.length)];
+const fR = (v,d=2) => (v>0?'+':'')+v.toFixed(d)+'R';
+const tile = s => `<div class="stat"><div class="l">${s.l}</div><div class="v ${s.cls||''}">${s.v}</div>${s.d?`<div class="d">${s.d}</div>`:''}</div>`;
+function bootMeanCI(rs, B=5000){ const ms=[]; for(let b=0;b<B;b++){ let t=0; for(let i=0;i<rs.length;i++) t+=pick(rs); ms.push(t/rs.length); } return [quant(ms,0.025), quant(ms,0.975)]; }
+function kellyOf(rs){ const w=rs.filter(r=>r>0), l=rs.filter(r=>r<=0); if(!w.length||!l.length) return w.length?100:0;
+  const p=w.length/rs.length, b=mean(w)/Math.abs(mean(l)); return (p-(1-p)/b)*100; }
+function wilson(k,n){ const z=1.96, p=k/n, d=1+z*z/n, c=(p+z*z/(2*n))/d, h=z*Math.sqrt(p*(1-p)/n+z*z/(4*n*n))/d; return [(c-h)*100,(c+h)*100]; }
+function maxDDofR(rs){ let e=0,pk=0,dd=0; rs.forEach(r=>{ e+=r; pk=Math.max(pk,e); dd=Math.max(dd,pk-e); }); return dd; }
+function longestLoss(rs){ let run=0,mx=0; rs.forEach(r=>{ if(r<=0){run++; mx=Math.max(mx,run);} else run=0; }); return mx; }
+
+// ---------- mock trade decisions (all accounts combined) ----------
+const trades = [];
+let cursor = new Date(); cursor.setDate(cursor.getDate()-59);
+for(let i=0;i<120;i++){
+  // momentum trades cluster: ~40% open within half an hour of the previous one
+  cursor = new Date(cursor.getTime() + (rnd()<0.4 ? rnd()*0.02 : 0.2+rnd()*0.65)*86400000);
+  const pair = PAIRS[Math.floor(rnd()*PAIRS.length)];
+  const dir = rnd()>0.5?'Long':'Short';
+  const tf = ENTRY_TFS[Math.floor(rnd()*ENTRY_TFS.length)];
+  const followed = rnd() < 0.82;
+  const win = rnd() < (followed ? 0.52 : 0.30);
+  const r = win ? +(0.8+rnd()*1.8).toFixed(2) : -(+(0.75+rnd()*0.35).toFixed(2));
+  const mfe = win ? r + rnd()*0.9 : rnd()*1.3;
+  const mae = win ? -rnd()*0.7 : r - rnd()*0.15;
+  const exitReason = win ? (rnd()<0.5?'Target':'Manual') : (rnd()<0.72?'Stop':'Manual');
+  // for manual exits, the EA keeps watching price to record what holding to stop/target would have produced
+  const heldR = exitReason==='Manual' ? (rnd()<0.42 ? +(1.6+rnd()*1.2).toFixed(2) : -1) : r;
+  const actualRisk = +(PLANNED_RISK*(0.92+rnd()*0.24)).toFixed(3);
+  const slip = +((rnd()-0.3)*0.6).toFixed(2);
+  const entry = (1+rnd()).toFixed(4);
+  const exit = (parseFloat(entry) + (win?1:-1)*rnd()*0.004*(dir==='Long'?1:-1)).toFixed(4);
+  const openTime = new Date(cursor), closeTime = new Date(openTime.getTime() + (0.3+rnd()*5)*3600000);
+  trades.push({date:openTime, closeTime, pair, dir, tf, setup:SETUPS[Math.floor(rnd()*SETUPS.length)], followed,
+    entry, exit, r, pl:r*500, mfe, mae, exitReason, heldR, actualRisk, slip});
+}
+trades.sort((a,b)=>a.date-b.date);
+trades.forEach((t,i)=>{ t.idx=i; });
+const allR = trades.map(t=>t.r), N_TR = allR.length;
+const wins = trades.filter(t=>t.r>0), losses = trades.filter(t=>t.r<=0);
+
+// ---------- headline stats ----------
+const expR = mean(allR), sdR = sdev(allR);
+const grossWin = sum(wins.map(t=>t.r)), grossLoss = Math.abs(sum(losses.map(t=>t.r)));
+const pf = grossWin/grossLoss;
+let eq=0, pk=0, maxDDR=0; const running=[];
+allR.forEach(r=>{ eq+=r; pk=Math.max(pk,eq); maxDDR=Math.max(maxDDR,pk-eq); running.push(eq); });
+const curDDR = pk-eq;
+document.getElementById('hdrN').textContent = N_TR;
+document.getElementById('statRow').innerHTML = [
+  {l:'Trade decisions', v:N_TR, d:`${wins.length}W / ${losses.length}L`},
+  {l:'Win rate', v:(wins.length/N_TR*100).toFixed(1)+'%'},
+  {l:'Expectancy', v:fR(expR), cls:expR>0?'pos':'neg', d:'per trade'},
+  {l:'Profit factor', v:pf.toFixed(2), cls:pf>=1?'pos':'neg'},
+  {l:'Max drawdown', v:'-'+maxDDR.toFixed(1)+'R', cls:'neg', d:'current: -'+curDDR.toFixed(1)+'R'},
+].map(tile).join('');
+
+// ---------- 1. EDGE ----------
+const [eLo, eHi] = bootMeanCI(allR);
+const [wLo, wHi] = wilson(wins.length, N_TR);
+const verdict = eLo>0 ? ['Edge confirmed','pos'] : eHi<0 ? ['Negative edge','neg'] : ['Not yet distinguishable from zero','mid'];
+const nNeeded = expR>0 ? Math.ceil((1.96*sdR/expR)**2) : Infinity;
+const moreNeeded = Math.max(0, nNeeded - N_TR);
+document.getElementById('edgeVerdict').innerHTML = [
+  {l:'Verdict', v:`<span class="verdict ${verdict[1]}">${verdict[0]}</span>`},
+  {l:'Expectancy', v:fR(expR), d:`95% range ${fR(eLo)} to ${fR(eHi)}`},
+  {l:'Win rate', v:(wins.length/N_TR*100).toFixed(1)+'%', d:`95% range ${wLo.toFixed(0)}–${wHi.toFixed(0)}%`},
+  {l:'Sample', v:N_TR+' trades', d: isFinite(nNeeded) ? `~${nNeeded} needed to confirm at this edge` : 'no positive edge to confirm'},
+].map(tile).join('');
+document.getElementById('edgeImplic').innerHTML = eLo>0
+  ? `The whole 95% range for expectancy is above zero, so the data supports a real positive edge <b>(certain, at this confidence level)</b>. How big it is remains uncertain: the true figure could plausibly be anywhere from <b>${fR(eLo)}</b> to <b>${fR(eHi)}</b> per trade. Size from the low end, not the middle.`
+  : `The 95% range for expectancy still includes zero, so these ${N_TR} trades can't yet separate an edge from luck. At the current average and spread, about <b>${isFinite(nNeeded)?nNeeded:'—'}</b> trades are needed (${moreNeeded} more). Until then, keep risk small.`;
+
+const wR = wins.map(t=>t.r), lR = losses.map(t=>Math.abs(t.r));
+const payoff = mean(wR)/mean(lR);
+const sqn = expR/sdR*Math.sqrt(N_TR);
+let mxW=0,mxL=0,ru=0,rl=0; allR.forEach(r=>{ if(r>0){ru++;rl=0;mxW=Math.max(mxW,ru);} else {rl++;ru=0;mxL=Math.max(mxL,rl);} });
+document.getElementById('edgeStats').innerHTML = [
+  {l:'Avg win', v:'+'+mean(wR).toFixed(2)+'R'}, {l:'Avg loss', v:'-'+mean(lR).toFixed(2)+'R'},
+  {l:'Payoff ratio', v:payoff.toFixed(2)+' : 1'}, {l:'Std dev of R', v:sdR.toFixed(2)},
+  {l:'SQN', v:sqn.toFixed(2)}, {l:'Max win streak', v:mxW}, {l:'Max loss streak', v:mxL},
+].map(tile).join('');
+
+function renderSlices(elId, key){
+  const groups = {};
+  trades.forEach(t=>{ (groups[t[key]] = groups[t[key]] || []).push(t.r); });
+  const rows = Object.entries(groups).map(([k,rs])=>{ const m=mean(rs), h=1.96*sdev(rs)/Math.sqrt(rs.length); return {k, n:rs.length, m, lo:m-h, hi:m+h}; })
+    .sort((a,b)=>b.m-a.m);
+  const lim = Math.max(1.5, ...rows.map(r=>Math.max(Math.abs(r.lo),Math.abs(r.hi))));
+  const x = v => (v+lim)/(2*lim)*100;
+  document.getElementById(elId).innerHTML = rows.map(r=>{
+    const ok = r.n>=MIN_N, cls = r.m>=0?'pos':'neg';
+    return `<div class="slice-row ${ok?'':'insuff'}" title="${r.k}: n=${r.n}, ${fR(r.m)} (95% ${fR(r.lo)} to ${fR(r.hi)})">
+      <div>${r.k} <span style="color:var(--muted)">(${r.n})</span></div>
+      <div class="bar-bg"><div class="bar" style="left:${x(r.lo)}%;width:${x(r.hi)-x(r.lo)}%;background:${r.m>=0?POS:NEG}"></div><div class="zero" style="left:${x(0)}%"></div></div>
+      <div class="r ${cls}">${ok ? fR(r.m) : 'insufficient data'}</div></div>`;
+  }).join('');
+}
+renderSlices('sliceSetup','setup'); renderSlices('sliceTf','tf'); renderSlices('slicePair','pair');
+
+new Chart(document.getElementById('equityChart'), { type:'line',
+  data:{ labels:trades.map((t,i)=>i+1), datasets:[{ data:running, borderColor:GOLD, backgroundColor:GOLD+'22', fill:true, tension:.2, pointRadius:0, borderWidth:2 }]},
+  options:{ plugins:{legend:{display:false}}, interaction:{mode:'index',intersect:false},
+    scales:{ x:{ticks:{...AX,maxTicksLimit:8},grid:{display:false}}, y:{ticks:AX,grid:{color:GRID}} } } });
+const buckets = {'≤ -1R':0,'-1R to 0':0,'0 to 1R':0,'1 to 2R':0,'2 to 3R':0,'> 3R':0};
+allR.forEach(r=>{ if(r<=-1) buckets['≤ -1R']++; else if(r<=0) buckets['-1R to 0']++; else if(r<1) buckets['0 to 1R']++; else if(r<2) buckets['1 to 2R']++; else if(r<3) buckets['2 to 3R']++; else buckets['> 3R']++; });
+new Chart(document.getElementById('distChart'), { type:'bar',
+  data:{ labels:Object.keys(buckets), datasets:[{ data:Object.values(buckets), backgroundColor:Object.keys(buckets).map(k=>k.startsWith('≤')||k.startsWith('-')?NEG:POS), borderRadius:4 }]},
+  options:{ plugins:{legend:{display:false}}, scales:{ x:{ticks:AX,grid:{display:false}}, y:{ticks:AX,grid:{color:GRID}} } } });
+
+// ---------- 2. SIZING ----------
+const kPoint = kellyOf(allR);
+const kBoot = []; for(let b=0;b<2000;b++){ const s=[]; for(let i=0;i<N_TR;i++) s.push(pick(allR)); kBoot.push(kellyOf(s)); }
+const kLo = Math.max(0, quant(kBoot,0.05)), kHi = quant(kBoot,0.95);
+let perTrade = 0, halfK = 0, growthChart, ddRiskChart;
+
+function growthAt(fPct){ let g=0; for(const r of allR){ const x=1+fPct/100*r; if(x<=0) return -Infinity; g+=Math.log(x); } return g/N_TR; }
+function medDDAt(fPct, sims=300, n=100){ const dds=[]; for(let s=0;s<sims;s++){ let c=1,p=1,d=0; for(let t=0;t<n;t++){ c*=Math.max(0,1+fPct/100*pick(allR)); p=Math.max(p,c); d=Math.max(d,(p-c)/p); } dds.push(d*100); } return quant(dds,0.5); }
+
+function runSizing(){
+  const N = Math.max(1, parseInt(document.getElementById('sizeN').value)||5);
+  const noEdge = kLo <= 0;
+  halfK = noEdge ? 0 : kLo/2;
+  perTrade = noEdge ? 0.25 : halfK/N;   // no confirmed edge → fixed small test size
+  const avgActual = mean(trades.map(t=>t.actualRisk));
+  document.getElementById('hdrRisk').textContent = perTrade.toFixed(2)+'%';
+  document.getElementById('mcBet').value = perTrade.toFixed(2);
+  document.getElementById('sizeStats').innerHTML = [
+    {l:'Full Kelly (point)', v:kPoint.toFixed(1)+'%', d:`90% range ${kLo.toFixed(1)}–${kHi.toFixed(1)}%`},
+    {l:'Cautious Kelly', v:kLo.toFixed(1)+'%', d:'low end of the range'},
+    {l:'Half-Kelly budget', v:halfK.toFixed(2)+'%', d:'total open risk, per account'},
+    {l:'Risk per trade', v:perTrade.toFixed(2)+'%', d: noEdge ? 'test size — edge not confirmed' : `budget ÷ ${N}`},
+    {l:'Your average actual risk', v:avgActual.toFixed(2)+'%', cls: avgActual>perTrade*1.1?'neg':'', d:'measured by the EA'},
+  ].map(tile).join('');
+
+  const maxF = Math.max(kPoint*1.3, perTrade*4, 1);
+  const fs = []; for(let i=1;i<=28;i++) fs.push(maxF*i/28);
+  const gPts = fs.map(f=>({x:f, y:(Math.exp(100*growthAt(f))-1)*100})).filter(p=>isFinite(p.y));
+  const dPts = fs.map(f=>({x:f, y:medDDAt(f)}));
+  const gMax = Math.max(...gPts.map(p=>p.y)), dMax = Math.max(...dPts.map(p=>p.y));
+  const vline = (x,top,col,label,dash) => ({label, data:[{x,y:0},{x,y:top}], borderColor:col, borderWidth:1.5, borderDash:dash, pointRadius:0, showLine:true});
+  const mk = (canvas, pts, top, label) => new Chart(document.getElementById(canvas), { type:'scatter',
+    data:{ datasets:[ {label, data:pts, borderColor:INK, borderWidth:2, pointRadius:0, showLine:true},
+      vline(perTrade, top, GOLD, 'Your risk per trade', [5,4]), vline(kPoint, top, NEG, 'Full Kelly', [2,3]) ] },
+    options:{ animation:false, plugins:{ legend:{labels:{color:'#8B978E', boxWidth:14, font:{family:'IBM Plex Mono',size:10}}},
+        tooltip:{callbacks:{label:c=>`${c.dataset.label}: risk ${c.parsed.x.toFixed(2)}% → ${c.parsed.y.toFixed(1)}%`}} },
+      scales:{ x:{type:'linear', title:{display:true,text:'Risk per trade (%)',color:'#8B978E',font:{family:'IBM Plex Mono',size:10}}, ticks:AX, grid:{display:false}},
+               y:{min:0, ticks:AX, grid:{color:GRID}} } } });
+  if(growthChart) growthChart.destroy(); if(ddRiskChart) ddRiskChart.destroy();
+  growthChart = mk('growthChart', gPts, gMax*1.05, 'Expected growth');
+  ddRiskChart = mk('ddRiskChart', dPts, dMax*1.05, 'Median max drawdown');
+
+  const gYou = growthAt(perTrade), gHalfK = growthAt(halfK), gK = growthAt(kPoint);
+  const ddYou = medDDAt(perTrade), ddHalf = medDDAt(halfK);
+  if(noEdge){
+    document.getElementById('sizeImplic').innerHTML =
+      `The low end of your Kelly range is zero, because the edge isn't confirmed yet (see the verdict above). Kelly can't size a bet that might have no edge, so the journal falls back to a fixed small <b>test size of ${perTrade.toFixed(2)}%</b> per trade until the edge is confirmed. The curves show what each risk level would do <i>if</i> the current average held <b>(inference)</b>.`;
+    runConcurrency(N); return;
+  }
+  document.getElementById('sizeImplic').innerHTML =
+    `Holding one trade at <b>${perTrade.toFixed(2)}%</b>, you'd capture about <b>${(gYou/gK*100).toFixed(0)}%</b> of the growth rate full Kelly would give, with a median max drawdown of about <b>${ddYou.toFixed(1)}%</b> per 100 trades. With all ${N} slots filled, your exposure is the full half-Kelly budget of ${halfK.toFixed(2)}%: about <b>${(gHalfK/gK*100).toFixed(0)}%</b> of full-Kelly growth, median drawdown about ${ddHalf.toFixed(1)}%. ` +
+    `Both charts assume trades are independent <b>(inference)</b>; correlated trades held together behave more like one larger bet, which is why N divides the budget. ` +
+    (mean(trades.map(t=>t.actualRisk)) > perTrade*1.1 ? `Your measured risk per trade is above the recommended amount, so actual drawdowns will run deeper than shown.` : '');
+  runConcurrency(N);
+}
+
+let concChart;
+function runConcurrency(N){
+  const open = t => trades.filter(o=>o.date<=t && o.closeTime>t).length;
+  let maxConc=0; trades.forEach(t=>{ maxConc=Math.max(maxConc, open(t.date)); });
+  const dayMax=[]; let overDays=0;
+  for(let i=59;i>=0;i--){ const d0=new Date(); d0.setHours(0,0,0,0); d0.setDate(d0.getDate()-i); const d1=new Date(d0.getTime()+86400000);
+    const m = Math.max(0, ...trades.filter(t=>t.date>=d0 && t.date<d1).map(t=>open(t.date))); dayMax.push(m); if(m>N) overDays++; }
+  const overTrades = trades.filter(t=>open(t.date)>N);
+  document.getElementById('concStats').innerHTML = [
+    {l:'N (max concurrent)', v:N}, {l:'Half-Kelly budget', v:halfK.toFixed(2)+'%'},
+    {l:'Most trades open at once', v:maxConc, cls:maxConc>N?'neg':'pos'},
+    {l:'Peak open risk', v:(maxConc*perTrade).toFixed(2)+'%', cls:maxConc>N?'neg':'pos', d:'at recommended size'},
+    {l:'Days over N', v:overDays},
+    {l:'Result of trades taken over N', v: overTrades.length ? fR(mean(overTrades.map(t=>t.r))) : '—', d: overTrades.length+' trades'},
+  ].map(tile).join('');
+  if(concChart) concChart.destroy();
+  concChart = new Chart(document.getElementById('concChart'), {
+    data:{ labels:dayMax.map(()=>''), datasets:[
+      { type:'bar', label:'Most open at once', data:dayMax, backgroundColor:dayMax.map(c=>c>N?NEG:POS), borderRadius:2 },
+      { type:'line', label:'N', data:dayMax.map(()=>N), borderColor:GOLD, borderWidth:1.5, borderDash:[5,4], pointRadius:0 } ]},
+    options:{ animation:false, plugins:{legend:{display:false}}, scales:{ x:{ticks:{display:false},grid:{display:false}}, y:{min:0, ticks:{...AX,stepSize:1}, grid:{color:GRID}} } } });
+  document.getElementById('concImplic').innerHTML = maxConc>N
+    ? `You exceeded <b>${N}</b> open trades on ${overDays} day${overDays===1?'':'s'}. Over that limit, total open risk is above the half-Kelly budget. The journal warns you in the trade entry prompt before this happens.`
+    : `You never held more than <b>${N}</b> trades at once, so total open risk stayed within the half-Kelly budget.`;
+}
+document.getElementById('sizeN').addEventListener('change', runSizing);
+
+// ---------- 3. EXECUTION ----------
+const exitEff = mean(wins.filter(t=>t.mfe>0).map(t=>Math.min(1,t.r/t.mfe)))*100;
+const winHeat90 = quant(wins.map(t=>Math.abs(t.mae)),0.9);
+const gaveBack = losses.filter(t=>t.mfe>=1);
+const riskDev = trades.map(t=>(t.actualRisk-PLANNED_RISK)/PLANNED_RISK);
+const onSize = riskDev.filter(d=>Math.abs(d)<=0.1).length/N_TR*100;
+const overSize = riskDev.filter(d=>d>0.1).length;
+const avgSlip = mean(trades.map(t=>t.slip));
+document.getElementById('execStats').innerHTML = [
+  {l:'Exit efficiency (winners)', v:exitEff.toFixed(0)+'%', d:'share of best point captured'},
+  {l:'Heat taken by winners', v:'-'+winHeat90.toFixed(2)+'R', d:'90% of winners stayed above this'},
+  {l:'Losers that were +1R first', v:gaveBack.length, cls:gaveBack.length?'neg':'', d:`${(gaveBack.length/losses.length*100).toFixed(0)}% of losers`},
+  {l:'Risk on plan (±10%)', v:onSize.toFixed(0)+'%', d:`${overSize} trades oversized`},
+  {l:'Average slippage', v:avgSlip.toFixed(2)+' pips', cls:avgSlip>0.1?'neg':'', d:'positive = worse fill'},
+].map(tile).join('');
+{ const me = mean(trades.filter(t=>t.exitReason==='Manual').map(t=>t.r-t.heldR));
+  document.getElementById('execStats').innerHTML += tile({l:'Manual exits vs. holding', v:fR(me), cls:me<0?'neg':'pos', d:'per manual exit, vs. original stop/target'}); }
+
+const byExit = {}; trades.forEach(t=>{ (byExit[t.exitReason]=byExit[t.exitReason]||[]).push(t.r); });
+document.getElementById('exitTable').innerHTML = Object.entries(byExit).map(([k,rs])=>
+  `<tr><td>${k}</td><td>${rs.length}</td><td class="pl ${mean(rs)>=0?'pos':'neg'}">${fR(mean(rs))}</td></tr>`).join('');
+const fol = trades.filter(t=>t.followed).map(t=>t.r), brk = trades.filter(t=>!t.followed).map(t=>t.r);
+const ci = rs => { const m=mean(rs), h=1.96*sdev(rs)/Math.sqrt(rs.length); return `${fR(m)} <span style="color:var(--muted)">(${fR(m-h)} to ${fR(m+h)})</span>`; };
+document.getElementById('ruleTable').innerHTML =
+  `<tr><td>Followed</td><td>${fol.length}</td><td>${ci(fol)}</td></tr><tr><td>Broken</td><td>${brk.length}</td><td>${ci(brk)}</td></tr>`;
+const disciplineCost = (mean(fol)-mean(brk))*brk.length;
+const manualT = trades.filter(t=>t.exitReason==='Manual');
+const manualEdge = manualT.length ? mean(manualT.map(t=>t.r - t.heldR)) : 0;
+document.getElementById('execImplic').innerHTML =
+  `Your winners captured on average <b>${exitEff.toFixed(0)}%</b> of their best point. <b>${gaveBack.length}</b> trades reached +1R and still closed as losses, a combined <b>${fR(-sum(gaveBack.map(t=>t.r)) + sum(gaveBack.map(t=>t.mfe)),1)}</b> of open profit given back. ` +
+  `Breaking rules cost about <b>${disciplineCost.toFixed(1)}R</b> over this period compared with following them${brk.length<MIN_N?` — <b>inference only</b>: ${brk.length} rule-break trades is below the minimum sample`:''}. ` +
+  `On your ${manualT.length} manual exits you averaged <b>${fR(mean(manualT.map(t=>t.r)))}</b>; the same trades held to their original stop or target would have averaged <b>${fR(mean(manualT.map(t=>t.heldR)))}</b>, so stepping in ${manualEdge>=0?'added':'cost'} about <b>${fR(Math.abs(manualEdge))}</b> per manual exit.`;
+
+const winPts = wins.map(t=>({x:t.mfe, y:t.r})), lossPts = losses.map(t=>({x:t.mfe, y:t.r}));
+const mfeMax = Math.max(...trades.map(t=>t.mfe));
+new Chart(document.getElementById('mfeChart'), { type:'scatter',
+  data:{ datasets:[
+    {label:'Winners', data:winPts, backgroundColor:POS, pointRadius:4, pointHoverRadius:6},
+    {label:'Losers', data:lossPts, backgroundColor:NEG, pointRadius:4, pointStyle:'rectRot', pointHoverRadius:6},
+    {label:'Perfect exit', data:[{x:0,y:0},{x:mfeMax,y:mfeMax}], borderColor:'#8B978E', borderDash:[4,4], borderWidth:1, pointRadius:0, showLine:true} ]},
+  options:{ plugins:{ legend:{labels:{color:'#8B978E',boxWidth:12,font:{family:'IBM Plex Mono',size:10}}},
+      tooltip:{callbacks:{label:c=>`${c.dataset.label}: best ${c.parsed.x.toFixed(2)}R → closed ${fR(c.parsed.y)}`}} },
+    scales:{ x:{type:'linear', min:0, title:{display:true,text:'MFE (R)',color:'#8B978E',font:{family:'IBM Plex Mono',size:10}}, ticks:AX, grid:{color:GRID}},
+             y:{title:{display:true,text:'Result (R)',color:'#8B978E',font:{family:'IBM Plex Mono',size:10}}, ticks:AX, grid:{color:GRID}} } } });
+
+// ---------- 4. NORMAL? ----------
+let normChart;
+function runNormality(){
+  const K = Math.min(Math.max(10, parseInt(document.getElementById('normK').value)||30), N_TR-20);
+  const base = allR.slice(0, N_TR-K), recent = allR.slice(N_TR-K);
+  const S=2000, paths=[];
+  for(let s=0;s<S;s++){ let c=0; const p=[0]; for(let t=0;t<K;t++){ c+=pick(base); p.push(c); } paths.push(p); }
+  const band = q => Array.from({length:K+1},(_,i)=>quant(paths.map(p=>p[i]), q));
+  const p5=band(0.05), p25=band(0.25), p50=band(0.5), p75=band(0.75), p95=band(0.95);
+  let c=0; const actual=[0, ...recent.map(r=>(c+=r))];
+  const finalPct = paths.filter(p=>p[K] <= actual[K]).length/S*100;
+
+  // order-based tests on the full history (bootstrap reshuffles)
+  const ddSims=[], streakSims=[];
+  for(let s=0;s<2000;s++){ const rs=[]; for(let i=0;i<N_TR;i++) rs.push(pick(allR)); ddSims.push(maxDDofR(rs)); streakSims.push(longestLoss(rs)); }
+  const ddPct = ddSims.filter(d=>d<=maxDDR).length/ddSims.length*100;
+  const curPct = ddSims.filter(d=>d<=curDDR).length/ddSims.length*100;
+  const stPct = streakSims.filter(v=>v<=mxL).length/streakSims.length*100;
+  const lab = p => p>95 ? ['Unusual (worse)','neg'] : p<5 ? ['Unusually mild','pos'] : ['Normal','pos'];
+  const recLab = finalPct<5 ? ['Below normal range','neg'] : finalPct>95 ? ['Above normal range','mid'] : ['Within normal range','pos'];
+  document.getElementById('normStats').innerHTML = [
+    {l:`Last ${K} trades`, v:`<span class="verdict ${recLab[1]}">${recLab[0]}</span>`, d:`${fR(actual[K],1)} · ${finalPct.toFixed(0)}th percentile`},
+    {l:'Current drawdown', v:'-'+curDDR.toFixed(1)+'R', d:`${(100-curPct).toFixed(0)}% of reshuffled histories went deeper at some point`},
+    {l:'Max drawdown', v:'-'+maxDDR.toFixed(1)+'R', cls:lab(ddPct)[1]==='neg'?'neg':'', d:`${lab(ddPct)[0]} · ${ddPct.toFixed(0)}th pct (expected ${quant(ddSims,0.05).toFixed(1)}–${quant(ddSims,0.95).toFixed(1)}R)`},
+    {l:'Longest losing streak', v:mxL+' trades', cls:lab(stPct)[1]==='neg'?'neg':'', d:`${lab(stPct)[0]} · expected ${quant(streakSims,0.05)}–${quant(streakSims,0.95)}`},
+  ].map(tile).join('');
+
+  const ds = (data, extra) => ({data, pointRadius:0, borderWidth:0, tension:.15, ...extra});
+  if(normChart) normChart.destroy();
+  normChart = new Chart(document.getElementById('normChart'), { type:'line',
+    data:{ labels:actual.map((_,i)=>i), datasets:[
+      ds(p5, {label:'p5', fill:false}), ds(p95, {label:'90% range', fill:'-1', backgroundColor:GOLD+'1F'}),
+      ds(p25, {label:'p25', fill:false}), ds(p75, {label:'50% range', fill:'-1', backgroundColor:GOLD+'3D'}),
+      ds(p50, {label:'Expected (median)', borderColor:GOLD, borderWidth:1.5, borderDash:[5,4]}),
+      {label:'Your recent trades', data:actual, borderColor:INK, borderWidth:2, pointRadius:0, tension:0} ]},
+    options:{ animation:false, interaction:{mode:'index',intersect:false},
+      plugins:{ legend:{labels:{color:'#8B978E',boxWidth:14,font:{family:'IBM Plex Mono',size:10}, filter:i=>!['p5','p25'].includes(i.text)}},
+        tooltip:{filter:i=>!['p5','p25'].includes(i.dataset.label), callbacks:{label:c=>`${c.dataset.label}: ${fR(c.parsed.y,1)}`}} },
+      scales:{ x:{title:{display:true,text:'Trades into the window',color:'#8B978E',font:{family:'IBM Plex Mono',size:10}}, ticks:{...AX,maxTicksLimit:8}, grid:{display:false}},
+               y:{title:{display:true,text:'Cumulative R',color:'#8B978E',font:{family:'IBM Plex Mono',size:10}}, ticks:AX, grid:{color:GRID}} } } });
+
+  document.getElementById('normImplic').innerHTML =
+    (finalPct<5
+      ? `Your last ${K} trades did worse than 95% of what your earlier trades predict. That is unlikely to be luck alone <b>(inference)</b>: check the execution section for rule breaks, oversizing or exits, and whether market conditions have changed for momentum.`
+      : finalPct>95
+      ? `Your last ${K} trades did better than 95% of what your earlier trades predict. Good runs this strong usually fade, so don't raise size because of them.`
+      : `Your last ${K} trades landed at the <b>${finalPct.toFixed(0)}th percentile</b> of what your earlier trades predict, inside the normal range. A result this size is what the edge produces by chance alone, so it's no reason to change the method.`) +
+    ` Your deepest drawdown sits at the ${ddPct.toFixed(0)}th percentile and your longest losing streak at the ${stPct.toFixed(0)}th of reshuffled histories. A result above the 95th percentile would mean losses are bunching together more than chance explains (for example, tilt after losses).`;
+}
+document.getElementById('normK').addEventListener('change', runNormality);
+
+// ---------- Monte Carlo: range & stability ----------
+function pathMetrics(path, rets, capital0, maxDD, ddSq, maxLossRun, maxUnder){
+  const n = rets.length, m = mean(rets);
+  const sd = sdev(rets) || 1e-9;
+  const downside = Math.sqrt(rets.reduce((a,b)=>a+Math.min(0,b)**2,0)/n) || 1e-9;
+  const totalRet = (path[path.length-1]/capital0 - 1)*100;
+  const ys = path.map(v=>Math.log(Math.max(v,1e-9))), xs = path.map((_,i)=>i);
+  const mx = mean(xs), my = mean(ys); let sxy=0,sxx=0,syy=0;
+  for(let i=0;i<xs.length;i++){ sxy+=(xs[i]-mx)*(ys[i]-my); sxx+=(xs[i]-mx)**2; syy+=(ys[i]-my)**2; }
+  const slope = sxx ? sxy/sxx : 0, r2 = (sxx&&syy) ? (sxy*sxy)/(sxx*syy) : 0;
+  return { totalRet, retDD: maxDD>0 ? totalRet/(maxDD*100) : Infinity, sharpe:m/sd, sortino:m/downside,
+    ulcer:Math.sqrt(ddSq/n), stability: slope>0 ? r2 : -r2, maxLossRun, maxUnder };
+}
+function renderStability(runs, nTrades){
+  const ranked = [...runs].sort((a,b)=>a.final-b.final);
+  const at = p => ranked[Math.min(ranked.length-1, Math.floor(p*(ranked.length-1)))];
+  const cols = [ranked[0], at(0.05), at(0.5), at(0.95), ranked[ranked.length-1]];
+  const f1 = v => isFinite(v) ? v.toFixed(1) : '∞', f2 = v => isFinite(v) ? v.toFixed(2) : '∞';
+  const rows = [
+    ['Total return', r=>(r.totalRet>0?'+':'')+r.totalRet.toFixed(1)+'%'], ['Max drawdown', r=>'-'+(r.maxDD*100).toFixed(1)+'%'],
+    ['Return ÷ max drawdown', r=>f2(r.retDD)], ['Sharpe (per trade)', r=>f2(r.sharpe)], ['Sortino (per trade)', r=>f2(r.sortino)],
+    ['Ulcer index', r=>f1(r.ulcer)], ['Stability (R² of equity)', r=>f2(r.stability)],
+    ['Longest losing streak', r=>r.maxLossRun+' trades'], ['Longest time underwater', r=>r.maxUnder+' trades'] ];
+  document.getElementById('mcStabTable').innerHTML = rows.map(([label,fn])=>
+    `<tr><td style="color:var(--muted)">${label}</td>${cols.map(c=>`<td>${fn(c)}</td>`).join('')}</tr>`).join('');
+  const dist = key => { const v = runs.map(r=>r[key]).filter(isFinite); return [quant(v,0.05), quant(v,0.5), quant(v,0.95)]; };
+  const [rd5,rd50,rd95]=dist('retDD'), [st5,st50,st95]=dist('stability'), [sh5,sh50,sh95]=dist('sharpe');
+  const pLoss = runs.filter(r=>r.totalRet<=0).length/runs.length*100;
+  document.getElementById('mcStabTiles').innerHTML = [
+    {l:'Return ÷ DD, median', v:f2(rd50), d:`90% of runs: ${f2(rd5)} to ${f2(rd95)}`},
+    {l:'Stability R², median', v:f2(st50), d:`90% of runs: ${f2(st5)} to ${f2(st95)}`},
+    {l:'Sharpe/trade, median', v:f2(sh50), d:`90% of runs: ${f2(sh5)} to ${f2(sh95)}`},
+    {l:'Runs ending at a loss', v:pLoss.toFixed(1)+'%', d:`over ${nTrades} trades`} ].map(tile).join('');
+  const best = ranked[ranked.length-1], worst = ranked[0];
+  document.getElementById('mcStabImplic').innerHTML =
+    `Same edge, same sizing, different luck: the best run returned <b>${best.totalRet.toFixed(1)}%</b> with a ${(best.maxDD*100).toFixed(1)}% max drawdown, the worst <b>${worst.totalRet.toFixed(1)}%</b> with ${(worst.maxDD*100).toFixed(1)}%. The whole gap comes from the order of the trades. Best and worst are single extreme runs that change every time you re-run, so the 5th–95th percentile columns are the reliable comparison.`;
+}
+let mcEquityChart, mcDistChart;
+function runMonteCarlo(){
+  const capital0 = parseFloat(document.getElementById('mcCapital').value)||100000;
+  const betPct = (parseFloat(document.getElementById('mcBet').value)||0.5)/100;
+  const nTrades = parseInt(document.getElementById('mcTrades').value)||150;
+  const nSims = Math.min(parseInt(document.getElementById('mcSims').value)||1000, 3000);
+  const finals=[], maxDDs=[], samplePaths=[], runs=[];
+  for(let s=0;s<nSims;s++){
+    let cap=capital0, peak=capital0, maxDD=0, lossRun=0, maxLossRun=0, under=0, maxUnder=0, ddSq=0;
+    const path=[capital0], rets=[];
+    for(let t=0;t<nTrades;t++){
+      const r = pick(allR), ret = betPct*r;
+      cap = Math.max(0, cap*(1+ret)); rets.push(ret);
+      peak = Math.max(peak,cap); const dd = peak>0 ? (peak-cap)/peak : 0;
+      maxDD = Math.max(maxDD,dd); ddSq += (dd*100)**2;
+      if(r<=0){ lossRun++; maxLossRun=Math.max(maxLossRun,lossRun); } else lossRun=0;
+      if(dd>0){ under++; maxUnder=Math.max(maxUnder,under); } else under=0;
+      path.push(cap);
+    }
+    finals.push(cap); maxDDs.push(maxDD); if(s<40) samplePaths.push(path);
+    runs.push({path, final:cap, maxDD, ...pathMetrics(path, rets, capital0, maxDD, ddSq, maxLossRun, maxUnder)});
+  }
+  renderStability(runs, nTrades);
+  const median=quant(finals,0.5), p5=quant(finals,0.05), p95=quant(finals,0.95);
+  const probProfit = finals.filter(f=>f>capital0).length/finals.length*100;
+  const fmt = n => '$'+Math.round(n).toLocaleString();
+  document.getElementById('mcRisk').innerHTML = `
+    <div class="row"><span>Probability of profit</span><b class="${probProfit>=50?'pos':'neg'}">${probProfit.toFixed(1)}%</b></div>
+    <div class="row"><span>Median final capital</span><b>${fmt(median)}</b></div>
+    <div class="row"><span>5th – 95th percentile</span><b>${fmt(p5)} – ${fmt(p95)}</b></div>
+    <div class="row"><span>Best / worst run</span><b>${fmt(Math.max(...finals))} / ${fmt(Math.min(...finals))}</b></div>
+    <div class="row"><span>Median max drawdown</span><b>${(quant(maxDDs,0.5)*100).toFixed(1)}%</b></div>
+    <div class="row"><span>95th pct max drawdown</span><b>${(quant(maxDDs,0.95)*100).toFixed(1)}%</b></div>
+    <div class="row"><span>Worst max drawdown</span><b class="neg">${(Math.max(...maxDDs)*100).toFixed(1)}%</b></div>`;
+  const ranked = [...runs].sort((a,b)=>a.final-b.final);
+  const eqDs = samplePaths.map(p=>({data:p, borderColor:'#8B978E22', borderWidth:1, pointRadius:0}));
+  [[ranked[0],NEG],[ranked[Math.floor((ranked.length-1)/2)],GOLD],[ranked[ranked.length-1],POS]].forEach(([r,col])=>eqDs.push({data:r.path, borderColor:col, borderWidth:2, pointRadius:0}));
+  if(mcEquityChart) mcEquityChart.destroy();
+  mcEquityChart = new Chart(document.getElementById('mcEquity'), { type:'line', data:{ labels:Array.from({length:nTrades+1},(_,i)=>i), datasets:eqDs },
+    options:{ animation:false, plugins:{legend:{display:false}, tooltip:{enabled:false}}, scales:{ x:{ticks:{...AX,maxTicksLimit:8},grid:{display:false}}, y:{ticks:AX,grid:{color:GRID}} } } });
+  const sorted=[...finals].sort((a,b)=>a-b), bins=18, mn=sorted[0], mx=sorted[sorted.length-1], w=(mx-mn)/bins||1;
+  const counts=new Array(bins).fill(0); finals.forEach(f=>{ counts[Math.min(bins-1,Math.max(0,Math.floor((f-mn)/w)))]++; });
+  const binLabels = counts.map((_,i)=>'$'+Math.round((mn+i*w)/1000)+'k');
+  if(mcDistChart) mcDistChart.destroy();
+  mcDistChart = new Chart(document.getElementById('mcDist'), { type:'bar',
+    data:{ labels:binLabels, datasets:[{ data:counts, backgroundColor:binLabels.map((_,i)=>(mn+i*w)>=capital0?POS:NEG), borderRadius:3 }] },
+    options:{ animation:false, plugins:{legend:{display:false}}, scales:{ x:{ticks:{...AX,maxRotation:0,autoSkip:true,maxTicksLimit:9},grid:{display:false}}, y:{ticks:AX,grid:{color:GRID}} } } });
+}
+document.getElementById('mcRun').addEventListener('click', runMonteCarlo);
+
+// ---------- Review & log ----------
+function candleSVG(t){
+  const rng = seeded(1000+t.idx), n=24, w=700, h=260, cw=w/n; let price=100; const bars=[];
+  const bias = t.dir==='Long' ? 1 : -1;
+  for(let i=0;i<n;i++){ const drift = i>n-9 ? bias*0.5 : 0; const open=price; price=Math.max(20, price+(rng()-0.5+drift*0.4)*3);
+    bars.push({open, close:price, high:Math.max(open,price)+rng()*1.5, low:Math.min(open,price)-rng()*1.5}); }
+  const vals=bars.flatMap(b=>[b.high,b.low]), mn=Math.min(...vals), mx=Math.max(...vals), y=v=>20+(1-(v-mn)/(mx-mn))*(h-40);
+  let candles=''; bars.forEach((b,i)=>{ const x=i*cw+cw*0.2, bw=cw*0.6, col=b.close>=b.open?POS:NEG;
+    candles+=`<line x1="${x+bw/2}" y1="${y(b.high)}" x2="${x+bw/2}" y2="${y(b.low)}" stroke="${col}" stroke-width="1"/><rect x="${x}" y="${y(Math.max(b.open,b.close))}" width="${bw}" height="${Math.max(2,Math.abs(y(b.open)-y(b.close)))}" fill="${col}"/>`; });
+  const entryX=(n-7)*cw, exitX=(n-2)*cw, exitCol = t.r>=0?POS:NEG;
+  return `<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg">${candles}
+    <line x1="${entryX}" y1="20" x2="${entryX}" y2="${h-20}" stroke="${INK}" stroke-width="1" stroke-dasharray="3,3"/><text x="${entryX+4}" y="30" fill="${INK}" font-family="IBM Plex Mono" font-size="10">Entry</text>
+    <line x1="${exitX}" y1="20" x2="${exitX}" y2="${h-20}" stroke="${exitCol}" stroke-width="1" stroke-dasharray="3,3"/><text x="${exitX+4}" y="30" fill="${exitCol}" font-family="IBM Plex Mono" font-size="10">Exit</text>
+    <text x="${w-8}" y="${h-8}" fill="#8B978E" font-family="IBM Plex Mono" font-size="9" text-anchor="end">illustrative — your screenshot goes here</text></svg>`;
+}
+function loadReview(idx){
+  const t = trades[idx], rng = seeded(2000+idx), badItem = t.followed ? -1 : Math.floor(rng()*4);
+  document.getElementById('reviewBadges').innerHTML = [t.pair, t.dir, t.setup, t.tf, t.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})].map(b=>`<span class="badge">${b}</span>`).join('');
+  document.getElementById('reviewShot').innerHTML = candleSVG(t);
+  document.getElementById('reviewDetails').innerHTML = [
+    ['Entry', t.entry], ['Exit', `${t.exit} · ${t.exitReason}`], ['Result', fR(t.r)], ['MAE / MFE', `${t.mae.toFixed(2)}R / +${t.mfe.toFixed(2)}R`],
+    ['Risk', `${t.actualRisk.toFixed(2)}% (plan ${PLANNED_RISK.toFixed(2)}%)`], ['Slippage', t.slip.toFixed(2)+' pips'],
+  ].map(([k,v])=>`<div class="k">${k}</div><div>${v}</div>`).join('');
+  document.getElementById('reviewChecklist').innerHTML = ['Higher-TF momentum aligned','Entry on lower-TF trigger','Risk at planned amount','No revenge trade after a loss']
+    .map((label,i)=>`<div class="item"><span class="dot ${i===badItem?'bad':'ok'}"></span>${label}</div>`).join('');
+  document.getElementById('reviewRationale').textContent = `${t.pair} ${t.dir.toLowerCase()}: higher-timeframe momentum ${t.dir==='Long'?'up':'down'}, entered on the ${t.tf} ${t.setup.toLowerCase()} trigger. ` +
+    (t.r>0 ? 'Momentum carried; exited ' + (t.exitReason==='Target'?'at target.':'manually as momentum faded.') : (t.exitReason==='Stop'?'Stopped out as planned.':'Closed manually before the stop.'));
+  document.querySelectorAll('.log-row-clickable').forEach(r=>r.classList.toggle('active-row', +r.dataset.idx===idx));
+}
+document.getElementById('logCount').textContent = 'latest 25 of '+N_TR;
+document.getElementById('logBody').innerHTML = [...trades].reverse().slice(0,25).map(t=>
+  `<tr class="log-row-clickable" data-idx="${t.idx}" onclick="loadReview(${t.idx})"><td>${t.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})}</td><td>${t.pair}</td>
+   <td><span class="tag ${t.dir==='Long'?'long':'short'}">${t.dir}</span></td><td>${t.tf}</td><td>${t.setup}</td><td>${t.exitReason}</td>
+   <td class="pl ${t.r>=0?'pos':'neg'}">${fR(t.r)}</td></tr>`).join('');
+const dayMap = {}; trades.forEach(t=>{ const k=t.date.toDateString(); dayMap[k]=(dayMap[k]||0)+t.r; });
+let calHtml=''; for(let i=59;i>=0;i--){ const d=new Date(); d.setDate(d.getDate()-i); const r=dayMap[d.toDateString()];
+  calHtml += `<div class="cell" style="background:${r===undefined?'var(--surface2)':r>0?POS:NEG}" title="${d.toDateString()}${r!==undefined?': '+fR(r,1):''}"></div>`; }
+document.getElementById('calGrid').innerHTML = calHtml;
+
+// ---------- quick-entry modal (simulates the EA's trade-opened event) ----------
+function openTradeModal(){
+  document.getElementById('modalPair').textContent = `${pick(PAIRS)} — ${pick(['Long','Short'])}`;
+  document.getElementById('modalMeta').textContent = `Detected just now · ${pick(ENTRY_TFS)} · entry ${(1+Math.random()).toFixed(4)} · risk ${perTrade.toFixed(2)}% · pushed from EA`;
+  document.getElementById('modalTags').innerHTML = CONFIRM_TAGS.map(t=>`<span class="opt" onclick="this.classList.toggle('sel')">${t}</span>`).join('');
+  document.getElementById('dropzoneText').textContent = 'Click or drag a chart screenshot here';
+  const img = document.querySelector('#dropzone img'); if(img) img.remove();
+  document.getElementById('modalNote').value='';
+  document.getElementById('tradeModalOverlay').classList.add('open');
+}
+const closeModal = ()=>document.getElementById('tradeModalOverlay').classList.remove('open');
+document.getElementById('simTradeBtn').addEventListener('click', openTradeModal);
+document.getElementById('modalCancel').addEventListener('click', closeModal);
+document.getElementById('modalSave').addEventListener('click', closeModal);
+document.getElementById('tradeModalOverlay').addEventListener('click', e=>{ if(e.target.id==='tradeModalOverlay') closeModal(); });
+document.getElementById('shotInput').addEventListener('change', e=>{
+  const f = e.target.files[0]; if(!f) return; const reader = new FileReader();
+  reader.onload = ev=>{ document.getElementById('dropzoneText').textContent = f.name;
+    let img = document.querySelector('#dropzone img'); if(!img){ img=document.createElement('img'); document.getElementById('dropzone').appendChild(img); }
+    img.src = ev.target.result; };
+  reader.readAsDataURL(f);
+});
+
+// ---------- initial render ----------
+runSizing();
+runNormality();
+runMonteCarlo();
+loadReview(trades[trades.length-1].idx);
+</script>
+</body>
+</html>
+
+</body></html>

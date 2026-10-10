@@ -1,0 +1,88 @@
+# Getting started with Ledger
+
+## 1. Install the app
+
+Double-click **Ledger Setup 1.3.2.exe**. The installer isn't code-signed, so Windows may show
+"Windows protected your PC". Click **More info** → **Run anyway**.
+
+Ledger starts with Windows and stays in the system tray (bottom-right, near the clock). Closing the window
+keeps it running so it can catch trades. To quit fully, right-click the tray icon → **Quit**.
+
+Your journal is saved in its data folder (database plus screenshots). You can change the folder in **Settings → App**.
+**Back up now** saves everything as one `.zip` file. **Restore…** puts a backup `.zip` back, after first saving your
+current journal as a `.zip` in the data folder's `backups` folder, so any restore can be undone.
+
+## 2. Connect MT5
+
+1. In Ledger, open **Settings → MT5 connection** and click **Install into all**. This copies the bridge EA
+   into every MT5 terminal on this PC.
+2. In each MT5 terminal you trade from: open the **Navigator** (Ctrl+N), right-click **Expert Advisors** →
+   **Refresh**, then drag **TradeJournalBridge** onto **one** chart. Any symbol and timeframe will do. Click OK.
+3. Within 30 seconds the terminal shows as connected in Ledger (green dot, bottom-left).
+
+Keep that chart open. The EA only reads: it never opens, changes or closes trades, and it works whether
+Algo Trading is on or off. If MT5 or Ledger is closed for a while, nothing is lost. Events wait in the shared
+folder and are imported when both are running again.
+
+## 3. Every trade
+
+- **When a trade opens:** a prompt appears. If Ledger is in the background, a Windows notification appears
+  instead; click it to open the prompt. Click your confirmations and setup, check the timeframe, paste a
+  screenshot (Ctrl+V), and press **Ctrl+Enter** to save. If the same idea opens on several accounts within
+  5 minutes, one prompt covers all of them.
+- **Warnings** appear in the prompt if the trade takes you over N open trades, over your risk budget, or
+  above the recommended risk per trade.
+- **When it closes:** flag any broken rules and add exit notes (optional).
+- Skipped a prompt? Click **Later**. The trade is flagged in **Trade review** (the gold number in the sidebar)
+  so you can finish it whenever you like.
+
+## 4. Past trades
+
+**Import history:** in MT5, open **Toolbox → History**, right-click → **Report → HTML**, then drop the file
+onto Ledger's Import screen. Do this once per account. Re-importing is safe; duplicates are skipped.
+
+## 5. Set up your lists
+
+In **Settings**, edit your confirmation tags, setup tags and rules. Set N (max trades open at once per account)
+and the test size. The defaults come from your mockup and are placeholders.
+
+## Where things are
+
+| Screen | Answers |
+|---|---|
+| Overview | Core stats, open trades, consistency across accounts and markets |
+| 1 Do I have an edge? | Verdict, expectancy with its 95% range, trades needed, slices, rolling expectancy |
+| 2 Using it efficiently? | Kelly range, risk per trade, growth vs drawdown, live and historical exposure |
+| 3 How is my execution? | Exit efficiency, heat, given-back trades, manual exits vs holding, slippage and costs, rule breaks |
+| 4 Is my curve normal? | Recent results vs expected range, drawdown and streak tests, Monte Carlo |
+| Trade review | Screenshot, details, edit, trade log, calendar |
+| Accounts | Dollar P/L and balance per account |
+
+| Pattern scan | Expectancy by time of day, day of week and confirmation combinations (verification only) |
+| Fundamentals & HR | Do fundamentally aligned trades earn more? Heart rate and HRV vs results |
+| Ask AI | Questions and weekly/monthly reviews answered from the journal's statistics |
+| Diary | One session review per day with a 1–5 rating, next to that day's trades |
+
+## 6. AI analysis (optional)
+
+Both options are read-only: the AI can look things up but never changes trades or settings. Set them up in
+**Settings → AI analysis**.
+
+- **Claude desktop connector:** switch it on, then quit and reopen the Claude desktop app. Ledger then appears
+  as a connector, and you can ask in a normal Claude chat, for example "How has my expectancy on H4 entries
+  changed over the last 100 trades?". This uses your existing Claude plan, with no extra cost.
+- **Ask AI panel inside Ledger:** paste your own Anthropic (or OpenAI) API key. Keys are stored encrypted on this
+  PC and never go into backups. Usage is billed by the provider; each answer shows its estimated cost.
+- **What's sent:** statistics and trade records are always sent when you ask. Notes and screenshots are only
+  sent if you tick them.
+
+## 7. Deeper analysis (once you have a few hundred trades)
+
+- **Pattern scan** checks whether the method behaves the same at every time of day, day of week and confirmation
+  combination. It is not a hunt for new edges. With many slices tested at once, a few will look different by
+  chance, so Ledger uses stricter adjusted ranges. A slice is only marked "better/worse than the rest" when it
+  passes that stricter test. Expect "insufficient data" on most slices until you have a few hundred context-rich trades.
+- **Fundamentals & HR** shows whether trades tagged *aligned* actually earn more, before you raise size on them.
+  Heart rate and HRV analysis appears once 30+ trades carry a reading. Log those under
+  "+ fundamental alignment, HR / HRV" in the entry prompt.
+- **Diary**: a short session review and a 1–5 rating each day. It's shared with the AI only if note sharing is on.
