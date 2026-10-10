@@ -16,6 +16,7 @@
     "build:ui": "vite build",
     "start": "npm run build:ui && electron .",
     "test": "node --test tests/*.test.js",
+    "postinstall": "node tools/ensure-electron.cjs",
     "dist": "npm run build:ui && electron-builder --win nsis",
     "simulate": "node tools/simulate-ea.js",
     "icon": "electron tools/make-icon.cjs",

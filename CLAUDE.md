@@ -55,9 +55,8 @@ language, verify before claiming something works, and say plainly what was not t
 - Windows PowerShell 5.1 `Set-Content -Encoding utf8` writes a BOM, which breaks `package.json` for npm.
   Write files with `[System.IO.File]::WriteAllText($f, $t, (New-Object System.Text.UTF8Encoding $false))`.
 - Heredocs containing apostrophes break in the Bash tool; put longer edit scripts in a file and run that.
-- npm 11 blocks install scripts unless approved; `electron` and `electron-winstaller` are pre-approved in
-  `package.json` → `allowScripts`. If `node_modules/electron/dist/electron.exe` is missing, run
-  `node node_modules/electron/install.js`.
+- npm 11 can skip dependencies' install scripts, including Electron's binary download. The repo's own
+  `postinstall` (`tools/ensure-electron.cjs`) downloads `electron.exe` when it is missing, so `npm ci` is enough.
 - SQLite is Electron's built-in `node:sqlite` (not better-sqlite3), so there is no native compile step.
 - The installer is unsigned; Windows SmartScreen shows "More info → Run anyway".
 

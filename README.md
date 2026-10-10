@@ -24,8 +24,7 @@ as a Windows installer. The EA is MQL5.
    cd ledger
    npm ci
    ```
-   `npm ci` installs exactly the versions in `package-lock.json`. If `node_modules\electron\dist\electron.exe`
-   is missing afterwards, run `node node_modules\electron\install.js`.
+   `npm ci` installs exactly the versions in `package-lock.json` and downloads the Electron binary.
 3. Check everything works: `npm test` (all tests should pass), then `npm run dist` to build the installer.
 4. To edit the EA you need MetaTrader 5 (any broker's build includes MetaEditor). See *Compile the EA* below.
 
