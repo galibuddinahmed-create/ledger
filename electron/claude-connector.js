@@ -64,3 +64,30 @@ export function connectorStatus(entry) {
     } catch { return { file, installed: false, current: false, error: 'unreadable config' }; }
   });
 }
+
+// Claude desktop keeps its own preferences in the same config file and writes back the copy it loaded at
+// startup (for example when it quits). If the connector was added while Claude was open, that write erases
+// it. keepConnector watches the config files and puts the entry back within about a second; once Claude
+// has started with the entry present, its own writes keep it. Returns a stop function.
+// entry: () => entry object; isOn: () => boolean; onRepair: called after the entry was re-added.
+export function keepConnector({ entry, isOn = () => true, onRepair = () => {}, delayMs = 300, pollMs = 20000 }) {
+  const fsWatchers = [];
+  let debounce = null;
+  const check = () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(() => {
+      try {
+        if (!isOn()) return;
+        const e = entry();
+        if (connectorStatus(e).some(s => !s.current)) { setConnector(true, e); onRepair(); }
+      } catch { /* a half-written file: the next event or poll retries */ }
+    }, delayMs);
+  };
+  for (const file of configPaths()) {
+    try { fsWatchers.push(fs.watch(path.dirname(file), { persistent: false }, (_ev, name) => { if (!name || name === path.basename(file)) check(); })); }
+    catch { /* folder missing: the poll still covers it */ }
+  }
+  const timer = setInterval(check, pollMs);
+  check();
+  return () => { clearTimeout(debounce); clearInterval(timer); fsWatchers.forEach(w => { try { w.close(); } catch { /* closed */ } }); };
+}

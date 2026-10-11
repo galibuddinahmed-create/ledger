@@ -2,7 +2,7 @@
 
 ## 1. Install the app
 
-Double-click **Ledger Setup 1.3.2.exe**. The installer isn't code-signed, so Windows may show
+Double-click **Ledger Setup 1.3.3.exe**. The installer isn't code-signed, so Windows may show
 "Windows protected your PC". Click **More info** → **Run anyway**.
 
 Ledger starts with Windows and stays in the system tray (bottom-right, near the clock). Closing the window

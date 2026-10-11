@@ -16,6 +16,12 @@ export default function AiSettings({ m, save, toast }) {
   const [busy, setBusy] = useState(false);
   const refreshConn = () => api.connectorStatus().then(setConn);
   useEffect(() => { api.aiKeys().then(setKeys); api.aiModels().then(setModels); refreshConn(); }, []);
+  // keep the connector status live: Ledger re-adds the entry if Claude desktop overwrites its config
+  useEffect(() => {
+    const off = api.on('connector:changed', refreshConn);
+    const t = setInterval(refreshConn, 5000);
+    return () => { off(); clearInterval(t); };
+  }, []);
 
   const saveKey = async () => {
     const k = keyInput.trim();
@@ -29,16 +35,21 @@ export default function AiSettings({ m, save, toast }) {
     setBusy(false);
     refreshConn();
     if (!r.ok) toast(r.error || r.results?.map(x => x.error).join('; ') || 'Could not update the Claude desktop config');
-    else toast(on ? 'Connector added. Quit and reopen the Claude desktop app to load it.' : 'Connector removed from Claude desktop.');
+    else toast(on ? 'Connector added. Now quit Claude desktop completely and start it again.' : 'Connector removed from Claude desktop.');
   };
-  const connOn = !!s.aiConnector && conn?.status?.some(x => x.installed);
+  const connOn = !!s.aiConnector;
+  const inConfig = conn?.status?.length ? conn.status.every(x => x.current) : false;
 
   return (
     <Card title="AI analysis" sub="read-only: AI never changes trades or settings">
       <div className="subhead">A · Claude desktop connector (uses your Claude plan, no extra API cost)</div>
       <Row t="Connect Ledger to the Claude desktop app"
-        h={<>Adds Ledger as a local connector in Claude desktop, so you can ask in a normal Claude chat, e.g. “How has my expectancy on H4 entries changed over the last 100 trades?”. After switching it on, quit and reopen Claude desktop.
-          {conn && (conn.paths.length === 0 ? <><br /><span className="warn">Claude desktop was not found on this computer.</span></> : null)}</>}>
+        h={<>Adds Ledger as a local connector in Claude desktop, so you can ask in a normal Claude chat, e.g. “How has my expectancy on H4 entries changed over the last 100 trades?”.
+          {conn && conn.paths.length === 0 && <><br /><span className="warn">Claude desktop was not found on this computer.</span></>}
+          {connOn && conn && conn.paths.length > 0 && <>
+            <br /><span className={inConfig ? 'pos' : 'warn'}>{inConfig ? '✓ Ledger is in Claude desktop’s config.' : '… Adding Ledger to Claude desktop’s config.'}</span>
+            <br />After switching it on: <b>quit Claude desktop completely</b> (right-click its icon by the clock → Quit, not just closing the window), then start it again.
+            Ledger appears under the <b>+</b> / connectors menu in a chat. If Claude erases the entry when it quits, Ledger puts it back straight away.</>}</>}>
         <label className="toggle"><input type="checkbox" disabled={busy || (conn && conn.paths.length === 0)} checked={connOn} onChange={e => toggleConnector(e.target.checked)} />{connOn ? 'On' : 'Off'}</label>
       </Row>
 

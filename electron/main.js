@@ -12,7 +12,7 @@ import { tradesToCsv } from './export.js';
 import { createBackupZip, extractBackupZip, inspectDb, swapInJournal, backupFileName, fmtSize } from './backup.js';
 import { AiService, ANTHROPIC_MODELS, reviewPrompt } from './ai.js';
 import { setKey, getKey, keyStatus } from './secrets.js';
-import { setConnector, connectorStatus, configPaths } from './claude-connector.js';
+import { setConnector, connectorStatus, configPaths, keepConnector } from './claude-connector.js';
 import { loadJournal, loadTradeExtras } from '../shared/journal-read.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -215,6 +215,15 @@ function refreshConnector() {
   if (connectorStatus(entry).some(s => !s.current)) setConnector(true, entry);
 }
 
+// Claude desktop rewrites its config (keeping only what it loaded at startup) e.g. when it quits; while the
+// switch is on, Ledger puts its entry back straight away. See keepConnector in claude-connector.js.
+let stopKeeping = null;
+function stopConnectorWatch() { stopKeeping?.(); stopKeeping = null; }
+function startConnectorWatch() {
+  stopConnectorWatch();
+  if (process.env.LEDGER_DATA_DIR || !store.getSettings().aiConnector) return; // never from sandbox runs
+  stopKeeping = keepConnector({ entry: connectorEntry, isOn: () => !!store.getSettings().aiConnector, onRepair: () => send('connector:changed') });
+}
 // ---------- screenshots ----------
 function saveScreenshot(buffer, ext = 'png') {
   const name = `${new Date().toISOString().slice(0, 10)}_${crypto.randomBytes(6).toString('hex')}.${ext.replace(/[^a-z0-9]/gi, '') || 'png'}`;
@@ -364,6 +373,7 @@ function registerIpc() {
   h('connector:set', enabled => {
     const r = setConnector(enabled, connectorEntry());
     if (r.ok) store.setSettings({ aiConnector: !!enabled });
+    if (enabled) startConnectorWatch(); else stopConnectorWatch();
     notifyChange();
     return r;
   });
@@ -401,7 +411,7 @@ app.whenReady().then(() => {
     dataDir: () => store.dataDir, getKey,
     ...(process.env.LEDGER_AI_FAKE ? fakeAi() : {}),
   });
-  try { refreshConnector(); } catch (e) { console.error('connector refresh failed', e); }
+  try { refreshConnector(); startConnectorWatch(); } catch (e) { console.error('connector refresh failed', e); }
   // re-evaluate EA connection status regularly
   setInterval(() => send('status:tick'), 15000);
 });

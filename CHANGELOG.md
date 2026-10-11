@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.3 — 2026-10-10
+- Claude desktop connector stays installed: Claude desktop rewrites its config (e.g. on quit) and erased the
+  entry if it was added while Claude was open. While the switch is on, Ledger now watches the config and puts the
+  entry back within a second. Settings shows whether the entry is present, with clearer restart steps.
+
 ## 1.3.2 — 2026-10-10
 - Entry timeframes widened to every MT5 timeframe from M5 to monthly (M5, M6, M10, M12, M15, M20, M30, H1, H2,
   H3, H4, H6, H8, H12, D1, W1, MN1). The EA pre-selects the lowest open M5–MN1 chart of the symbol.
