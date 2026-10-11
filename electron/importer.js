@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { serverToUtc } from '../shared/time.js';
 import { derive, riskFromPnl } from './ingest.js';
-import { normalizeSymbol, classifyMarket } from '../shared/symbols.js';
+import { normalizeSymbol, classifyMarket, timeframeFromComment } from '../shared/symbols.js';
 
 const numOf = s => {
   if (s == null) return null;
@@ -141,14 +141,16 @@ export function positionsFromReport(parsed, tzMode = 'nyclose') {
     iComm = c('commission'), iSwap = c('swap'), iProfit = c('profit');
   if ([iOpen, iId, iSym, iType, iEntry, iProfit].some(i => i < 0)) throw new Error('The Positions table has unexpected columns. Is the terminal language English?');
 
-  // opening orders: the position ID is the ticket of the order that opened it
+  // opening orders: the position ID is the ticket of the order that opened it; its comment can name the
+  // setup timeframe (QuickLot writes e.g. "h4")
   const orders = new Map();
   if (sections.orders?.header) {
     const o = colFinder(sections.orders.header);
-    const oId = o('order'), oType = o('type'), oPrice = o('price'), oSl = o('s/l'), oTp = o('t/p');
+    const oId = o('order'), oType = o('type'), oPrice = o('price'), oSl = o('s/l'), oTp = o('t/p'), oCom = o('comment');
     for (const r of sections.orders.rows) {
       const id = txt(cell(r, oId));
-      if (id) orders.set(String(id), { type: String(txt(cell(r, oType))).toLowerCase(), price: numOf(cell(r, oPrice)), sl: numOf(cell(r, oSl)), tp: numOf(cell(r, oTp)) });
+      if (id) orders.set(String(id), { type: String(txt(cell(r, oType))).toLowerCase(), price: numOf(cell(r, oPrice)), sl: numOf(cell(r, oSl)), tp: numOf(cell(r, oTp)),
+        comment: String(txt(cell(r, oCom)) || '') || null });
     }
   }
   // deals: balance timeline (for risk % at entry) and close comments ("[sl 1.0850]", "[tp ...]", "so: ...")
@@ -199,7 +201,8 @@ export function positionsFromReport(parsed, tzMode = 'nyclose') {
     }
     out.push({ id, symbol: sym, direction, volume: numOf(cell(r, iVol)), open_time, close_time, entry_price: entry, exit_price: exit,
       sl_initial: sl, tp_initial: tp, requested_price: requested, risk_money: risk, balance: open_time != null ? balanceAt(open_time) : null,
-      gross_profit: gross, commission: numOf(cell(r, iComm)) ?? 0, swap: numOf(cell(r, iSwap)) ?? 0, exit_reason: exitReason });
+      gross_profit: gross, commission: numOf(cell(r, iComm)) ?? 0, swap: numOf(cell(r, iSwap)) ?? 0, exit_reason: exitReason,
+      comment: ord?.comment ?? null, timeframe: timeframeFromComment(ord?.comment) });
   }
   return out;
 }
@@ -225,6 +228,7 @@ export function positionsFromCsv(rows, tzMode = 'utc') {
       open_time: serverToUtc(g('open_time'), tzMode), close_time: serverToUtc(g('close_time'), tzMode),
       entry_price: entry, exit_price: exit, sl_initial: sl, tp_initial: numOf(g('tp')) || null, requested_price: null,
       risk_money: risk, balance: numOf(g('balance')), gross_profit: gross, commission: numOf(g('commission')) ?? 0, swap: numOf(g('swap')) ?? 0,
+      comment: g('comment') || null, timeframe: timeframeFromComment(g('timeframe')) || timeframeFromComment(g('comment')),
       exit_reason: exitType.startsWith('stop') || exitType === 'sl' ? 'sl' : exitType.startsWith('target') || exitType === 'tp' ? 'tp' : exitType ? 'client' : null });
   }
   return out;
@@ -266,6 +270,7 @@ export function importPositions(store, ingestor, { info, positions, hash, fileNa
         sl_initial: p.sl_initial, tp_initial: p.tp_initial, balance_at_entry: p.balance, risk_money: p.risk_money,
         gross_pnl: p.gross_profit, commission: p.commission, swap: p.swap, fee: 0,
         exit_type: { sl: 'stop', tp: 'target', so: 'stopout', client: 'manual' }[p.exit_reason] || null,
+        timeframe: p.timeframe || null, comment: p.comment || null,
         context: 'none', created_at: now, updated_at: now,
       };
       Object.assign(t, derive(t));

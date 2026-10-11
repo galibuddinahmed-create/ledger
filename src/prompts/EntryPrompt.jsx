@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api, fPct, fPrice, fTime, accountLabel } from '../lib.js';
 import { Chips, ShotDrop } from '../components/ui.jsx';
-import { JOURNAL_TIMEFRAMES } from '../../shared/symbols.js';
+import { JOURNAL_TIMEFRAMES, timeframeFromComment } from '../../shared/symbols.js';
 import { ideasByAccount } from '../../shared/decisions.js';
 
 // Quick-entry prompt: one prompt per trade decision, covering every account's fill.
@@ -51,6 +51,9 @@ export default function EntryPrompt({ m, decisionId, queued, onClose, toast }) {
   const setupOpts = m.tags.filter(t => t.kind === 'setup' && !t.archived).map(t => ({ value: t.id, label: t.name }));
   const confOpts = m.tags.filter(t => t.kind === 'confirmation' && !t.archived).map(t => ({ value: t.id, label: t.name }));
   const tfList = [...new Set([...JOURNAL_TIMEFRAMES, ...(first.timeframe && !JOURNAL_TIMEFRAMES.includes(first.timeframe) ? [first.timeframe] : [])])];
+  // where the pre-selected timeframe came from: the order comment (e.g. QuickLot's "h4"), else the open charts
+  const tfSource = timeframeFromComment(first.comment) ? ` · from order comment “${first.comment}”`
+    : first.timeframe ? ` · EA saw ${first.chart_timeframes?.join(', ') || first.timeframe} open` : '';
 
   async function save() {
     if (saving) return;
@@ -84,7 +87,7 @@ export default function EntryPrompt({ m, decisionId, queued, onClose, toast }) {
 
         <div className="sect"><div className="subhead">Confirmations</div><Chips options={confOpts} value={tags} onChange={setTags} /></div>
         <div className="sect"><div className="subhead">Setup</div><Chips options={setupOpts} value={setup} onChange={setSetup} multi={false} /></div>
-        <div className="sect"><div className="subhead">Setup timeframe{first.timeframe ? ` · EA saw ${first.chart_timeframes?.join(', ') || first.timeframe} open` : ''}</div>
+        <div className="sect"><div className="subhead">Setup timeframe{tfSource}</div>
           <Chips options={tfList.map(x => ({ value: x, label: x }))} value={tf} onChange={setTf} multi={false} /></div>
         <div className="sect"><div className="subhead">Screenshot</div><ShotDrop files={shots} onChange={setShots} /></div>
         <div className="sect"><div className="subhead">Note (optional)</div>

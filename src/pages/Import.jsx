@@ -70,7 +70,8 @@ export default function Import({ setPage }) {
           <div className="note" style={{ lineHeight: 1.8 }}>
             One row per round-trip trade, with a header row. Required columns:<br />
             <code>account, position_id, symbol, direction, open_time, close_time, entry_price, exit_price, profit</code><br />
-            Optional: <code>sl, tp, volume, commission, swap, balance, risk_money, exit_type, broker, currency</code><br />
+            Optional: <code>sl, tp, volume, commission, swap, balance, risk_money, exit_type, broker, currency, timeframe, comment</code><br />
+            A <code>timeframe</code> such as H4, or a <code>comment</code> that names one (e.g. "h4"), sets the setup timeframe.<br />
             Times as <code>2026-03-02 10:00:00</code> in the time zone chosen above (UTC when "New York close" is selected). direction: long/short or buy/sell. exit_type: stop/target/manual.
           </div>
         </Card>

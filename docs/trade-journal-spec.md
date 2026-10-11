@@ -84,7 +84,8 @@ Goal: capture every trade with full context, and review it. Without this, no lat
 
 - `OnTradeTransaction()` detects opens, partial closes, closes, SL/TP modifications
 - Tick-by-tick floating P/L per open position → MAE/MFE reported at close
-- Reads chart timeframe, account ID, risk at entry (from SL distance and lot size), requested vs. filled price, spread, commission and swap
+- Reads the setup timeframe from the order comment when it names one (the QuickLot position sizer writes e.g. "h4"), otherwise guesses it from the lowest open chart of the symbol; the entry prompt can change it. MT5 report imports read the opening order's comment the same way
+- Reads account ID, risk at entry (from SL distance and lot size), requested vs. filled price, spread, commission and swap
 - Records every stop/target modification
 - **After a manual exit, keeps tracking the price** until the original stop or target would have been hit (or a time limit, default 7 days), and reports the held-to-plan result
 - **Connection method — DECIDED: shared folder.** The EA writes each event as a small file into MT5's shared Common Files folder (`%APPDATA%\MetaQuotes\Terminal\Common\Files\TradeJournal\`). The app watches that folder, picks up each file within a second, imports it, and archives it

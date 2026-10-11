@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.4 — 2026-10-11
+- Setup timeframe from the order comment: when the comment names a timeframe (the QuickLot position sizer writes
+  e.g. "h4" or "m20"), Ledger selects it for the trade instead of guessing from the open charts. The entry prompt
+  shows "from order comment" and the timeframe can still be changed. MT5 report imports read the opening order's
+  comment the same way; CSV imports accept optional `timeframe` and `comment` columns.
+
 ## 1.3.3 — 2026-10-10
 - Claude desktop connector stays installed: Claude desktop rewrites its config (e.g. on quit) and erased the
   entry if it was added while Claude was open. While the switch is on, Ledger now watches the config and puts the

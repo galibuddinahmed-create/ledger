@@ -1,6 +1,7 @@
 // Writes fake EA event files so the app can be tried without MT5.
 //   node tools/simulate-ea.js --history 150        past trades across three accounts
 //   node tools/simulate-ea.js --live               one trade opened now on two accounts, closed after --hold seconds
+//   --comment <text>        order comment on the live trade, e.g. "h4" as the QuickLot position sizer writes it
 //   --dir <bridge folder>   default: ./sandbox/bridge (never your real MT5 folder unless you pass it)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -104,7 +105,7 @@ if (opt('live')) {
   heartbeat();
   const hold = Number(opt('hold', 20)) * 1000;
   const fills = makeTrade(Date.now(), ACCOUNTS.slice(0, 2));
-  for (const f of fills) { f.pos.open_time = Date.now(); write(f.acc, 'open', f.pos); }
+  for (const f of fills) { f.pos.open_time = Date.now(); if (opt('comment')) f.pos.comment = String(opt('comment')); write(f.acc, 'open', f.pos); }
   console.log(`Opened ${fills[0].pos.symbol} ${fills[0].pos.direction} on 2 accounts; closing in ${hold / 1000}s…`);
   setTimeout(() => {
     for (const f of fills) { f.close.open_time = f.pos.open_time; f.close.close_time = Date.now(); f.close.deals[1].time = Date.now(); write(f.acc, 'close', f.close); }

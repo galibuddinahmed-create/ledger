@@ -1,8 +1,12 @@
 // Turns EA events and imported positions into trades: derived figures (R, slippage, MAE/MFE in R),
 // trade-decision grouping across accounts, and context sharing within a decision.
-import { normalizeSymbol, classifyMarket, pipSize } from '../shared/symbols.js';
+import { normalizeSymbol, classifyMarket, pipSize, timeframeFromComment } from '../shared/symbols.js';
 import { sizing } from '../shared/stats.js';
 import { decisionOutcomes } from '../shared/decisions.js';
+
+// Setup timeframe of a new EA trade: the one named in the order comment (QuickLot writes e.g. "h4") wins over
+// the EA's guess from the open charts. The entry prompt can still change it.
+const entryTimeframe = p => timeframeFromComment(p.comment) || p.timeframe || null;
 
 const num = v => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 
@@ -214,7 +218,7 @@ export class Ingestor {
     const now = Date.now();
     const t = { ...f, account_id: accountId, position_id: String(p.id), source: 'ea', status: 'open',
       sl_current: num(p.sl), tp_current: num(p.tp),
-      timeframe: p.timeframe || null, chart_timeframes: JSON.stringify(p.chart_timeframes || []),
+      timeframe: entryTimeframe(p), chart_timeframes: JSON.stringify(p.chart_timeframes || []),
       planned_risk_pct: rec.perTrade, context: 'pending', created_at: now, updated_at: now };
     Object.assign(t, derive(t));
     const id = this.store.insertTrade(t);
@@ -262,7 +266,7 @@ export class Ingestor {
       const now = Date.now();
       const f = this.baseFields(p);
       const id = this.store.insertTrade({ ...f, account_id: accountId, position_id: String(p.id), source: 'ea', status: 'open',
-        timeframe: p.timeframe || null, chart_timeframes: JSON.stringify(p.chart_timeframes || []),
+        timeframe: entryTimeframe(p), chart_timeframes: JSON.stringify(p.chart_timeframes || []),
         planned_risk_pct: this.recommendation().perTrade, context: 'pending', created_at: now, updated_at: now });
       this.assignDecision(id);
       t = this.store.trade(id); isNew = true;

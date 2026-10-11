@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Store } from '../electron/db.js';
 import { Ingestor, derive } from '../electron/ingest.js';
 import { htmlToRows, parseMt5Report, positionsFromReport, importPositions } from '../electron/importer.js';
-import { normalizeSymbol, classifyMarket, exposureLegs } from '../shared/symbols.js';
+import { normalizeSymbol, classifyMarket, exposureLegs, timeframeFromComment } from '../shared/symbols.js';
 import { serverToUtc } from '../shared/time.js';
 import { summarize, kelly, sizing, bootMeanCI, recentVsExpected } from '../shared/stats.js';
 import { buildDecisions } from '../shared/decisions.js';
@@ -106,6 +106,31 @@ test('manual exit and held-to-plan result', () => {
   assert.ok(Math.abs(t.held_r - (2 - 0.07)) < 1e-9, 'held to target = +2R less costs');
 });
 
+test('setup timeframe from the order comment (QuickLot writes e.g. "m20")', () => {
+  assert.equal(timeframeFromComment('m20'), 'M20');
+  assert.equal(timeframeFromComment('h4'), 'H4');
+  assert.equal(timeframeFromComment('H12'), 'H12');
+  assert.equal(timeframeFromComment('mn1'), 'MN1');
+  assert.equal(timeframeFromComment('d'), 'D1');
+  assert.equal(timeframeFromComment('QL h4 #2'), 'H4');
+  assert.equal(timeframeFromComment('tf:h1|0.5%'), 'H1');
+  assert.equal(timeframeFromComment('h4_breakout'), 'H4');
+  assert.equal(timeframeFromComment('h4 entry d1 bias'), 'H4', 'the first timeframe wins');
+  for (const none of [null, '', 'QuickLot', 'breakout', 'h5', 'h44', 'EURM5', '[sl 1.08500]']) assert.equal(timeframeFromComment(none), null, String(none));
+
+  const store = new Store(tmp());
+  const ing = new Ingestor(store);
+  const withComment = (id, comment) => { const e = openEv(111, id, { t: T0 + id * 3600000 }); e.position.comment = comment; return e; };
+  ing.handle(withComment(1, 'm20'));      // EA guessed M5 from the open charts; the comment wins
+  ing.handle(withComment(2, 'QuickLot')); // no timeframe in the comment: keep the EA's guess
+  ing.handle(withComment(3, ''));
+  const tf = id => store.listTrades().find(t => t.position_id === String(id)).timeframe;
+  assert.equal(tf(1), 'M20');
+  assert.equal(tf(2), 'M5');
+  assert.equal(tf(3), 'M5');
+  assert.equal(store.listTrades().find(t => t.position_id === '1').comment, 'm20');
+});
+
 test('stop added after entry becomes the initial stop', () => {
   const store = new Store(tmp());
   const ing = new Ingestor(store);
@@ -133,7 +158,7 @@ const REPORT = `<html><body><table>
 <tr><th colspan="13">Orders</th></tr>
 <tr><td>Open Time</td><td>Order</td><td>Symbol</td><td>Type</td><td>Volume</td><td>Price</td><td>S / L</td><td>T / P</td><td>Time</td><td>State</td><td colspan="3">Comment</td></tr>
 <tr><td>2026.03.02 10:00:00</td><td>900001</td><td>EURUSD</td><td>buy</td><td>1 / 1</td><td>1.10000</td><td>1.09900</td><td>1.10200</td><td>2026.03.02 10:00:00</td><td>filled</td><td colspan="3"></td></tr>
-<tr><td>2026.03.02 12:00:00</td><td>900002</td><td>GBPUSD</td><td>sell</td><td>1 / 1</td><td>1.30000</td><td>1.30100</td><td>1.29800</td><td>2026.03.02 12:00:00</td><td>filled</td><td colspan="3"></td></tr>
+<tr><td>2026.03.02 12:00:00</td><td>900002</td><td>GBPUSD</td><td>sell</td><td>1 / 1</td><td>1.30000</td><td>1.30100</td><td>1.29800</td><td>2026.03.02 12:00:00</td><td>filled</td><td colspan="3">h4</td></tr>
 <tr><td>2026.03.03 09:00:00</td><td>900003</td><td>EURUSD</td><td>buy limit</td><td>1 / 1</td><td>1.09990</td><td>1.09900</td><td></td><td>2026.03.03 09:00:00</td><td>filled</td><td colspan="3"></td></tr>
 <tr><th colspan="13">Deals</th></tr>
 <tr><td>Time</td><td>Deal</td><td>Symbol</td><td>Type</td><td>Direction</td><td>Volume</td><td>Price</td><td>Order</td><td>Commission</td><td>Fee</td><td>Swap</td><td>Profit</td><td>Balance</td><td>Comment</td></tr>
@@ -166,6 +191,8 @@ test('MT5 HTML report import with duplicate protection', () => {
   assert.ok(imported.every(t => t.context === 'none'));
   const gbp = imported.find(t => t.symbol === 'GBPUSD');
   assert.ok(Math.abs(gbp.r_multiple - (-1.07)) < 1e-9);
+  assert.equal(gbp.timeframe, 'H4', 'setup timeframe from the opening order comment');
+  assert.equal(imported.find(t => t.position_id === '900003').timeframe, null, 'no comment: no timeframe');
 });
 
 test('stats: summary, kelly, sizing, decisions', () => {

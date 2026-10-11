@@ -2,7 +2,7 @@
 
 ## 1. Install the app
 
-Double-click **Ledger Setup 1.3.3.exe**. The installer isn't code-signed, so Windows may show
+Double-click **Ledger Setup 1.3.4.exe**. The installer isn't code-signed, so Windows may show
 "Windows protected your PC". Click **More info** → **Run anyway**.
 
 Ledger starts with Windows and stays in the system tray (bottom-right, near the clock). Closing the window
@@ -30,6 +30,9 @@ folder and are imported when both are running again.
   instead; click it to open the prompt. Click your confirmations and setup, check the timeframe, paste a
   screenshot (Ctrl+V), and press **Ctrl+Enter** to save. If the same idea opens on several accounts within
   5 minutes, one prompt covers all of them.
+- **Timeframe from QuickLot:** if the order comment names a timeframe (e.g. "h4" or "m20", as QuickLot writes
+  it), Ledger selects it for you and the prompt says "from order comment". Without one, it guesses from the
+  charts you have open. You can always click a different timeframe.
 - **Warnings** appear in the prompt if the trade takes you over N open trades, over your risk budget, or
   above the recommended risk per trade.
 - **When it closes:** flag any broken rules and add exit notes (optional).

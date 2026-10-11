@@ -83,3 +83,16 @@ export function pipSize(symbol, digits, point) {
 export const MT5_TIMEFRAMES = ['M1','M2','M3','M4','M5','M6','M10','M12','M15','M20','M30','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1'];
 // The trader's entry timeframes: M5 to monthly (every MT5 timeframe in that range).
 export const JOURNAL_TIMEFRAMES = ['M5','M6','M10','M12','M15','M20','M30','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1'];
+
+// Setup timeframe written in the order comment, as the QuickLot position sizer does ("m20", "h4", "D1").
+// A whole word that is an MT5 timeframe name, in any case (plus D, W and MN for D1, W1, MN1); the first one
+// wins, so "h4 entry d1 bias" gives H4. null when the comment names none.
+const TF_ALIASES = { D: 'D1', W: 'W1', MN: 'MN1' };
+export function timeframeFromComment(comment) {
+  if (!comment) return null;
+  for (const word of String(comment).toUpperCase().split(/[^A-Z0-9]+/)) {
+    if (MT5_TIMEFRAMES.includes(word)) return word;
+    if (TF_ALIASES[word]) return TF_ALIASES[word];
+  }
+  return null;
+}
