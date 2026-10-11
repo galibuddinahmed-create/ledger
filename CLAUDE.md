@@ -47,6 +47,19 @@ language, verify before claiming something works, and say plainly what was not t
 
 ## Windows gotchas met while building this
 
+- **The Claude desktop app sandbox.** The Microsoft Store build of Claude desktop runs Claude Code inside a
+  Windows app container. Files a session creates under `%APPDATA%` (and HKCU registry values it writes) land in a
+  private copy under `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\` that only processes inside the sandbox
+  see. The installed Ledger, started by Windows, never sees them. A 2026-10-07 session wrote `ledger-config.json`
+  this way: the real Ledger ignored it and kept using its default folder, while Ledger launched from a session read
+  it and opened a different, empty journal. So:
+  - Never change the owner's setup by writing files under `%APPDATA%`. Ask the owner to use Ledger's Settings
+    (e.g. *Data folder → Change…*, which copies the journal, writes the real config and restarts).
+  - Don't start the installed Ledger, or `release\win-unpacked\Ledger.exe` without `LEDGER_DATA_DIR`, from a
+    session: it runs inside the sandbox, sees the private copies, and writes its start-with-Windows entry there.
+  - To see what Windows really uses: look for a private copy under `LocalCache\Roaming`; for startup entries,
+    `Get-CimInstance Win32_StartupCommand` reads them from outside the sandbox.
+  - `electron/claude-connector.js` already writes both the real and the sandboxed `claude_desktop_config.json`.
 - When Claude Code runs inside the Claude desktop app, `ELECTRON_RUN_AS_NODE` may be set; launching
   `electron.exe` then runs it as plain Node. Use `env -u ELECTRON_RUN_AS_NODE` (Bash) or remove the
   variable (PowerShell) before starting the app.
@@ -64,6 +77,7 @@ language, verify before claiming something works, and say plainly what was not t
 
 - Installed app: `%LOCALAPPDATA%\Programs\Ledger`. Profile/config: `%APPDATA%\Ledger` (`ledger-config.json`
   holds the data-folder path; `ai-keys.json` holds encrypted API keys).
-- Journal data folder: chosen in Settings (the database `ledger.db`, `screenshots/`, `backups/`).
+- Journal data folder: chosen in Settings (the database `ledger.db`, `screenshots/`, `backups/`). Default:
+  `Documents\Ledger`, which on the owner's PC is inside OneDrive. Check *Settings → Data folder* for the real one.
 - EA bridge folder: `%APPDATA%\MetaQuotes\Terminal\Common\Files\TradeJournal\`.
 - Release installers are copied to the OneDrive project folder for the owner, replacing the previous one.
