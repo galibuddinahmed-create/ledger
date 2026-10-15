@@ -2,7 +2,7 @@
 
 ## 1. Install the app
 
-Double-click **Ledger Setup 1.4.0.exe**. The installer isn't code-signed, so Windows may show
+Double-click **Ledger Setup 1.4.1.exe**. The installer isn't code-signed, so Windows may show
 "Windows protected your PC". Click **More info** → **Run anyway**.
 
 Ledger starts with Windows and stays in the system tray (bottom-right, near the clock). Closing the window
@@ -24,6 +24,11 @@ Keep that chart open. The EA only reads: it never opens, changes or closes trade
 Algo Trading is on or off. If MT5 or Ledger is closed for a while, nothing is lost. Events wait in the shared
 folder and are imported when both are running again.
 
+If you switch MT5 profiles or templates, or close that chart, the bridge stops and Ledger stops hearing about
+closes (trades stay "open" in Ledger). Put TradeJournalBridge on a chart in every profile you use. When you
+re-attach it, it catches up with trades that closed meanwhile; importing the account's history report also
+closes them.
+
 ## 3. Every trade
 
 - **When a trade opens:** a prompt appears. If Ledger is in the background, a Windows notification appears
@@ -42,7 +47,8 @@ folder and are imported when both are running again.
 ## 4. Past trades
 
 **Import history:** in MT5, open **Toolbox → History**, right-click → **Report → HTML**, then drop the file
-onto Ledger's Import screen. Do this once per account. Re-importing is safe; duplicates are skipped.
+onto Ledger's Import screen. Do this once per account. Re-importing is safe; duplicates are skipped, and trades
+Ledger still shows as open but the report shows closed are closed.
 
 ## 5. Set up your lists
 

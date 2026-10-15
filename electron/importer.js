@@ -249,9 +249,28 @@ export async function readImportFile(file, tzMode) {
   return { kind: 'mt5', hash, info: parsed.info, positions: positionsFromReport(parsed, tzMode) };
 }
 
+const EXIT_TYPE = { sl: 'stop', tp: 'target', so: 'stopout', client: 'manual' };
+
+// A trade the EA saw open but whose close it missed (e.g. the bridge was removed from its chart): close it from
+// the report. What the EA measured is kept (stop, risk, slippage, comment, context); missing fields are filled.
+function closeFromReport(store, t, p) {
+  const exitType = EXIT_TYPE[p.exit_reason] || null;
+  const dir = t.direction === 'short' ? -1 : 1;
+  // The exit price was traded, so the trade's worst and best prices reached at least that far.
+  const worst = (a, x) => (a == null ? x : dir > 0 ? Math.min(a, x) : Math.max(a, x));
+  const best = (a, x) => (a == null ? x : dir > 0 ? Math.max(a, x) : Math.min(a, x));
+  const patch = { status: 'closed', close_time: p.close_time, exit_price: p.exit_price,
+    gross_pnl: p.gross_profit, commission: p.commission, swap: p.swap, fee: t.fee ?? 0, exit_type: exitType,
+    held_status: exitType === 'manual' ? 'na' : null, // held-to-plan needs the EA watching after the exit
+    mae_price: worst(t.mae_price, p.exit_price), mfe_price: best(t.mfe_price, p.exit_price) };
+  for (const [k, v] of [['sl_initial', p.sl_initial], ['tp_initial', p.tp_initial], ['risk_money', p.risk_money], ['balance_at_entry', p.balance], ['volume', p.volume]])
+    if (t[k] == null && v != null) patch[k] = v;
+  store.updateTrade(t.id, { ...patch, ...derive({ ...t, ...patch }) });
+}
+
 // Writes parsed positions into the journal. Returns counts.
 export function importPositions(store, ingestor, { info, positions, hash, fileName, kind }) {
-  let added = 0, skipped = 0, noStop = 0;
+  let added = 0, skipped = 0, noStop = 0, closed = 0;
   const accountIds = new Set();
   const already = hash ? store.get('SELECT id FROM imports WHERE file_hash=?', [hash]) : null;
   store.tx(() => {
@@ -259,7 +278,12 @@ export function importPositions(store, ingestor, { info, positions, hash, fileNa
       const acctInfo = kind === 'csv' ? { login: p.account, server: '', company: p.broker, currency: p.currency } : info;
       const { id: accountId } = store.ensureAccount(acctInfo);
       accountIds.add(accountId);
-      if (store.tradeByPosition(accountId, p.id)) { skipped++; continue; }
+      const existing = store.tradeByPosition(accountId, p.id);
+      if (existing) {
+        if (existing.status === 'open' && p.close_time != null && p.exit_price != null) { closeFromReport(store, existing, p); closed++; }
+        else skipped++;
+        continue;
+      }
       if (p.open_time == null || p.entry_price == null) { skipped++; continue; }
       const now = Date.now();
       const t = {
@@ -269,7 +293,7 @@ export function importPositions(store, ingestor, { info, positions, hash, fileNa
         requested_price: p.requested_price, entry_price: p.entry_price, exit_price: p.exit_price,
         sl_initial: p.sl_initial, tp_initial: p.tp_initial, balance_at_entry: p.balance, risk_money: p.risk_money,
         gross_pnl: p.gross_profit, commission: p.commission, swap: p.swap, fee: 0,
-        exit_type: { sl: 'stop', tp: 'target', so: 'stopout', client: 'manual' }[p.exit_reason] || null,
+        exit_type: EXIT_TYPE[p.exit_reason] || null,
         timeframe: p.timeframe || null, comment: p.comment || null,
         context: 'none', created_at: now, updated_at: now,
       };
@@ -283,5 +307,5 @@ export function importPositions(store, ingestor, { info, positions, hash, fileNa
       [fileName, hash, [...accountIds][0] ?? null, added, skipped, Date.now()]);
   });
   ingestor.invalidate();
-  return { added, skipped, noStop, reimport: !!already, accounts: accountIds.size };
+  return { added, skipped, closed, noStop, reimport: !!already, accounts: accountIds.size };
 }

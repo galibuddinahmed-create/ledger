@@ -14,7 +14,7 @@
 
 input int InpTimerMs = 250;   // Tracking interval in milliseconds
 
-#define EA_VERSION   "1.0"
+#define EA_VERSION   "1.1"
 #define ROOT         "TradeJournal\\"
 #define MAX_TICKS    200000
 #define CHUNK_MS     21600000   // read at most 6 hours of ticks per pass (long higher-timeframe trades)
@@ -327,12 +327,16 @@ void ReadConfig()
 //+------------------------------------------------------------------+
 //| MAE / MFE: scan every tick since the last check                  |
 //+------------------------------------------------------------------+
-void UpdateExtremes(TPos &p)
+// untilMsc (server time): a closed position passes its close time, so prices after the exit never count and the
+// live-quote fallback is skipped. 0 = an open position, scanned up to now.
+void UpdateExtremes(TPos &p, long untilMsc = 0)
   {
    MqlTick ticks[];
    long nowSrv = (long)TimeTradeServer() * 1000;
+   long limit = (untilMsc > 0 ? untilMsc : nowSrv + 60000);
    long from = (p.lastTickMsc > 0 ? p.lastTickMsc + 1 : p.openMsc);
-   long to = (from + CHUNK_MS < nowSrv + 60000 ? from + CHUNK_MS : nowSrv + 60000);   // catch up in chunks
+   if(from > limit) return;
+   long to = (from + CHUNK_MS < limit ? from + CHUNK_MS : limit);   // catch up in chunks
    int n = CopyTicksRange(p.symbol, ticks, COPY_TICKS_INFO, (ulong)from, (ulong)to);
    if(n > MAX_TICKS) n = MAX_TICKS;
    // a gap with no ticks (weekend, holiday) is skipped; a sync error (-1) is retried next pass
@@ -345,6 +349,7 @@ void UpdateExtremes(TPos &p)
       if(p.mfe <= 0 || (p.dir > 0 ? px > p.mfe : px < p.mfe)) { p.mfe = px; g_dirty = true; }
       p.lastTickMsc = ticks[i].time_msc;
      }
+   if(untilMsc > 0) return;
    // the current quote as a fallback while tick history is still syncing
    MqlTick t;
    if(n <= 0 && SymbolInfoTick(p.symbol, t))
@@ -356,6 +361,47 @@ void UpdateExtremes(TPos &p)
          if(p.mfe <= 0 || (p.dir > 0 ? px > p.mfe : px < p.mfe)) { p.mfe = px; g_dirty = true; }
         }
      }
+  }
+
+// A closed position's MAE / MFE up to its close time, in as many chunks as needed (the bridge may have been off
+// for days). Stops early if tick history is not available yet.
+void CatchUpTo(TPos &p, long closeMsc)
+  {
+   for(int guard = 0; guard < 1000 && p.lastTickMsc < closeMsc; guard++)
+     {
+      long before = p.lastTickMsc;
+      UpdateExtremes(p, closeMsc);
+      if(p.lastTickMsc == before) break;
+     }
+  }
+
+// Server time (msc) of the last closing deal of a position, or 0 while its history is not complete.
+long CloseTimeMsc(long id)
+  {
+   if(!HistorySelectByPosition(id)) return 0;
+   double vin = 0, vout = 0;
+   long last = 0;
+   for(int i = HistoryDealsTotal() - 1; i >= 0; i--)
+     {
+      ulong t = HistoryDealGetTicket(i);
+      long e = HistoryDealGetInteger(t, DEAL_ENTRY);
+      double v = HistoryDealGetDouble(t, DEAL_VOLUME);
+      if(e == DEAL_ENTRY_IN) vin += v;
+      else if(e == DEAL_ENTRY_OUT || e == DEAL_ENTRY_OUT_BY || e == DEAL_ENTRY_INOUT)
+        {
+         vout += v;
+         long tm = HistoryDealGetInteger(t, DEAL_TIME_MSC);
+         if(tm > last) last = tm;
+        }
+     }
+   return (vin > 0 && vout >= vin - 1e-8 ? last : 0);
+  }
+
+bool IsOpen(long id)
+  {
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+      if(PositionGetTicket(i) != 0 && PositionGetInteger(POSITION_IDENTIFIER) == id) return true;
+   return false;
   }
 
 //+------------------------------------------------------------------+
@@ -594,7 +640,8 @@ void Reconcile()
       bool open = false;
       for(int i = 0; i < total; i++) if(openIds[i] == g_pos[k].id) { open = true; break; }
       if(open) { g_pos[k].missingSince = 0; continue; }
-      UpdateExtremes(g_pos[k]);
+      long closeMsc = CloseTimeMsc(g_pos[k].id);
+      if(closeMsc > 0) CatchUpTo(g_pos[k], closeMsc);
       if(TrySendClose(g_pos[k])) { RemovePos(k); continue; }
       if(g_pos[k].missingSince == 0) g_pos[k].missingSince = (long)GetTickCount();
       else if((long)GetTickCount() - g_pos[k].missingSince > 120000)
@@ -700,7 +747,8 @@ int OnInit()
    LoadState();
 
    // Re-announce open positions (the app ignores duplicates) and catch closes that happened while MT5 was off.
-   for(int k = ArraySize(g_pos) - 1; k >= 0; k--) UpdateExtremes(g_pos[k]);
+   // Positions that closed meanwhile are brought up to their close time in Reconcile, never past it.
+   for(int k = ArraySize(g_pos) - 1; k >= 0; k--) if(IsOpen(g_pos[k].id)) UpdateExtremes(g_pos[k]);
    int total = PositionsTotal();
    for(int i = 0; i < total; i++)
      {
@@ -738,7 +786,7 @@ void OnTimer()
       return;
      }
    if(!g_owner) return;
-   for(int k = 0; k < ArraySize(g_pos); k++) UpdateExtremes(g_pos[k]);
+   for(int k = 0; k < ArraySize(g_pos); k++) if(IsOpen(g_pos[k].id)) UpdateExtremes(g_pos[k]);
    Reconcile();
    uint now = GetTickCount();
    if(ArraySize(g_watch) > 0 && now - g_lastWatch >= 1000) ProcessWatches();

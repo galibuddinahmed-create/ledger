@@ -181,12 +181,21 @@ test('MT5 HTML report import with duplicate protection', () => {
 
   const store = new Store(tmp());
   const ing = new Ingestor(store);
-  // the EA already captured position 900001 on the same account
+  // the EA captured the opening of position 900001 on the same account but missed its close (bridge not running)
   ing.handle({ ...openEv(5550001, 900001), account: { ...acct(5550001, 'FusionMarkets-Live') } });
   const r1 = importPositions(store, ing, { info: parsed.info, positions: pos, hash: 'abc', fileName: 'r.html', kind: 'mt5' });
-  assert.deepEqual([r1.added, r1.skipped], [2, 1]);
+  assert.deepEqual([r1.added, r1.skipped, r1.closed], [2, 0, 1]);
+  const ea = store.listTrades().find(t => t.position_id === '900001');
+  assert.equal(ea.status, 'closed', 'the report closes the trade the journal still had open');
+  assert.equal(ea.source, 'ea', 'it stays the EA trade, not a duplicate');
+  assert.equal(ea.exit_type, 'target');
+  assert.equal(ea.close_time, serverToUtc('2026.03.02 11:00:00'));
+  assert.ok(Math.abs(ea.r_multiple - 1.93) < 1e-9, 'R from the EA risk (100) and the report P/L (200 - 7)');
+  assert.equal(ea.timeframe, 'M5', 'what the EA recorded at entry is kept');
+  assert.ok(Math.abs(ea.mfe_r - 2) < 1e-9, 'the exit price counts as reached');
+  assert.equal(store.listTrades().filter(t => t.position_id === '900001').length, 1);
   const r2 = importPositions(store, ing, { info: parsed.info, positions: pos, hash: 'abc', fileName: 'r.html', kind: 'mt5' });
-  assert.deepEqual([r2.added, r2.skipped, r2.reimport], [0, 3, true]);
+  assert.deepEqual([r2.added, r2.skipped, r2.closed, r2.reimport], [0, 3, 0, true]);
   const imported = store.listTrades().filter(t => t.source === 'import');
   assert.ok(imported.every(t => t.context === 'none'));
   const gbp = imported.find(t => t.symbol === 'GBPUSD');

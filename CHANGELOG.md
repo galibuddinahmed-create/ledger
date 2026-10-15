@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.1 — 2026-10-15
+- Import closes missed trades: a trade the EA recorded as opened but never saw close (the bridge had been removed
+  from its chart) used to be skipped by an MT5 report import and stayed open. It is now closed from the report,
+  keeping what the EA recorded at entry; the Import screen says how many were closed and suggests checking the bridge.
+- Bridge EA 1.1: when it restarts and catches up with trades that closed meanwhile, MAE/MFE are scanned up to the
+  close time in as many chunks as needed, and never include prices after the exit or the live quote (1.0 could
+  record a worst price beyond the stop from ticks after the close). Install it with *Settings → MT5 connection →
+  Install into all*, then re-attach it.
+
 ## 1.4.0 — 2026-10-13
 - Confidence score: the entry prompt has a 1–10 row (1 = low, 10 = high), optional, saved for every account's
   fill of the idea. It shows in Trade review (badge and editor), the CSV export and the Claude tools.

@@ -45,12 +45,13 @@ export default function Import({ setPage }) {
               {results.map((r, i) => (
                 <div key={i} className={r.ok ? '' : 'warnbox'} style={{ padding: '8px 0', fontSize: 13, borderBottom: '1px solid var(--line)' }}>
                   <b>{r.file}</b>{' — '}
-                  {r.ok ? <>account {r.account || '(from CSV)'}{r.server ? ` on ${r.server}` : ''}: {plural(r.found, 'position')} found, <span className="pos">{r.added} added</span>, {r.skipped} already in the journal{r.reimport ? ' (this file was imported before)' : ''}.
+                  {r.ok ? <>account {r.account || '(from CSV)'}{r.server ? ` on ${r.server}` : ''}: {plural(r.found, 'position')} found, <span className="pos">{r.added} added</span>{r.closed > 0 && <>, <span className="pos">{r.closed} closed</span> that the journal still had open</>}, {r.skipped} already in the journal{r.reimport ? ' (this file was imported before)' : ''}.
+                    {r.closed > 0 && <div className="note" style={{ marginTop: 4 }}>The MT5 bridge missed {r.closed === 1 ? 'that close' : 'those closes'}. Check that TradeJournalBridge is still on a chart in every MT5 terminal: closes are only recorded live while it runs.</div>}
                     {r.noStop > 0 && <div className="note" style={{ marginTop: 4 }}>{plural(r.noStop, 'trade')} had no stop on the opening order, so R can't be measured yet. Add the original stop under Edit in Trade review (filter: No context).</div>}</>
                     : <span className="neg">{r.error}</span>}
                 </div>
               ))}
-              {results.some(r => r.ok && r.added) && <button className="btn ghost small" style={{ marginTop: 12 }} onClick={() => setPage('overview')}>See the results</button>}
+              {results.some(r => r.ok && (r.added || r.closed)) && <button className="btn ghost small" style={{ marginTop: 12 }} onClick={() => setPage('overview')}>See the results</button>}
             </div>
           )}
         </Card>

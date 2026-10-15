@@ -130,6 +130,7 @@ Goal: capture every trade with full context, and review it. Without this, no lat
 - Drag-drop history export from any account, grouped into round-trip trades by Position ID, tagged with the account it came from
 - Imported trades are grouped into decisions with live and other imported trades using the same matching rule
 - Duplicate protection: re-importing a file, or importing trades already captured by the EA, never creates duplicates
+- Missed closes: a trade the EA recorded as opened but never saw close (e.g. the EA was removed from its chart) is closed from the report, keeping what the EA recorded at entry. When the EA itself catches up after a restart, MAE/MFE stop at the close time, never after it
 - Imported trades are marked "no context" (no confirmations/screenshot) and kept separate from context-rich trades in any analysis that depends on tags
 
 ---
