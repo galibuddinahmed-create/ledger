@@ -14,7 +14,7 @@ export function tradesToCsv(trades, tags) {
     ['mae_r', t => t.mae_r], ['mfe_r', t => t.mfe_r], ['held_r', t => t.held_r], ['slippage_pips', t => t.slippage_pips], ['slippage_r', t => t.slippage_r],
     ['timeframe', t => t.timeframe], ['setup', t => t.setup], ['confirmations', t => t.tag_ids.map(id => tagName.get(id)).join('; ')],
     ['rules_followed', t => t.rules_followed], ['rules_broken', t => t.rule_break_ids.map(id => tagName.get(id)).join('; ')],
-    ['fundamental', t => t.fundamental], ['hr', t => t.hr], ['hrv', t => t.hrv], ['notes', t => t.notes], ['exit_notes', t => t.exit_notes],
+    ['confidence', t => t.confidence], ['fundamental', t => t.fundamental], ['hr', t => t.hr], ['hrv', t => t.hrv], ['notes', t => t.notes], ['exit_notes', t => t.exit_notes],
   ];
   const esc = v => { if (v == null) return ''; const s = String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   return [cols.map(c => c[0]).join(','), ...trades.map(t => cols.map(([, f]) => esc(f(t))).join(','))].join('\r\n');

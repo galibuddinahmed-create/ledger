@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { api, fR, fPct, fPrice, fDate, fDateTime, fDuration, fMoney, cls, accountLabel, shotUrl, isNum, EXIT_LABEL, plural } from '../lib.js';
+import { api, fR, fPct, fPrice, fDate, fDateTime, fDuration, fMoney, cls, accountLabel, shotUrl, isNum, EXIT_LABEL, plural, CONFIDENCE_OPTIONS } from '../lib.js';
 import { Card, PageHead, Empty, Chips, ShotDrop, Lightbox } from '../components/ui.jsx';
 import { JOURNAL_TIMEFRAMES } from '../../shared/symbols.js';
 
@@ -111,7 +111,7 @@ function Detail({ id, m, openEntry, openExit, toast }) {
         </span>
       </h3>
       <div className="badges">
-        {[t.market, t.timeframe, t.setup, fDate(t.open_time), t.source === 'import' ? 'imported' : 'EA', t.fundamental ? 'fundamentals: ' + t.fundamental : null].filter(Boolean).map(b => <span key={b} className="badge">{b}</span>)}
+        {[t.market, t.timeframe, t.setup, fDate(t.open_time), t.source === 'import' ? 'imported' : 'EA', t.confidence != null ? `confidence ${t.confidence}/10` : null, t.fundamental ? 'fundamentals: ' + t.fundamental : null].filter(Boolean).map(b => <span key={b} className="badge">{b}</span>)}
         {t.tag_ids.map(id => <span key={id} className="badge" style={{ color: 'var(--gold)' }}>{m.tagName(id)}</span>)}
       </div>
       <div className="review">
@@ -169,12 +169,13 @@ function Editor({ t, m, toast }) {
   const [reviewed, setReviewed] = useState(t.rules_followed != null);
   const [market, setMarket] = useState(t.market);
   const [fund, setFund] = useState(t.fundamental);
+  const [conf, setConf] = useState(t.confidence ?? null);
   // Original stop: editable for imported trades and any trade without one, since R depends on it.
   const stopEditable = t.status === 'closed' && (t.source === 'import' || t.sl_initial == null);
   const [stop, setStop] = useState(t.sl_initial ?? '');
   const opts = kind => m.tags.filter(x => x.kind === kind && (!x.archived || [t.setup_tag_id, ...t.tag_ids, ...t.rule_break_ids].includes(x.id))).map(x => ({ value: x.id, label: x.name + (x.archived ? ' (archived)' : '') }));
   const save = async () => {
-    const patch = { setup_tag_id: setup, tag_ids: tags, timeframe: tf, notes, exit_notes: exitNotes, market, fundamental: fund };
+    const patch = { setup_tag_id: setup, tag_ids: tags, timeframe: tf, notes, exit_notes: exitNotes, market, fundamental: fund, confidence: conf };
     if (reviewed) patch.rule_break_ids = breaks; else patch.rules_followed = null;
     if (t.context === 'pending' && (tags.length || setup)) patch.context = 'complete';
     if (stopEditable && String(stop).trim() !== String(t.sl_initial ?? '')) patch.sl_initial = String(stop).trim() === '' ? null : Number(stop);
@@ -187,6 +188,7 @@ function Editor({ t, m, toast }) {
       <div className="subhead">Confirmations</div><Chips options={opts('confirmation')} value={tags} onChange={setTags} />
       <div className="subhead">Setup</div><Chips options={opts('setup')} value={setup} onChange={setSetup} multi={false} />
       <div className="subhead">Timeframe</div><Chips options={[...JOURNAL_TIMEFRAMES, ...(t.timeframe && !JOURNAL_TIMEFRAMES.includes(t.timeframe) ? [t.timeframe] : [])].map(x => ({ value: x, label: x }))} value={tf} onChange={setTf} multi={false} />
+      <div className="subhead">Confidence · 1 = low, 10 = high</div><Chips options={CONFIDENCE_OPTIONS} value={conf} onChange={setConf} multi={false} />
       <div className="subhead">Market</div><Chips options={['FX', 'Indices', 'Metals', 'Energy', 'Commodities', 'Crypto', 'Stocks', 'Other'].map(x => ({ value: x, label: x }))} value={market} onChange={setMarket} multi={false} />
       <div className="subhead">Fundamental alignment</div><Chips multi={false} value={fund} onChange={setFund} options={[{ value: 'aligned', label: 'Aligned' }, { value: 'neutral', label: 'Neutral' }, { value: 'against', label: 'Against' }]} />
       <div className="subhead"><label className="toggle"><input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} />Rules reviewed — flag broken ones</label></div>

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { api, fPct, fPrice, fTime, accountLabel } from '../lib.js';
+import { api, fPct, fPrice, fTime, accountLabel, CONFIDENCE_OPTIONS } from '../lib.js';
 import { Chips, ShotDrop } from '../components/ui.jsx';
 import { JOURNAL_TIMEFRAMES, timeframeFromComment } from '../../shared/symbols.js';
 import { ideasByAccount } from '../../shared/decisions.js';
@@ -16,6 +16,7 @@ export default function EntryPrompt({ m, decisionId, queued, onClose, toast }) {
   const [shots, setShots] = useState([]);
   const [more, setMore] = useState(false);
   const [fund, setFund] = useState(first?.fundamental ?? null);
+  const [conf, setConf] = useState(first?.confidence ?? null);
   const [hr, setHr] = useState(first?.hr ?? '');
   const [hrv, setHrv] = useState(first?.hrv ?? '');
   const [saving, setSaving] = useState(false);
@@ -59,7 +60,7 @@ export default function EntryPrompt({ m, decisionId, queued, onClose, toast }) {
     if (saving) return;
     setSaving(true);
     await api.saveEntry({ tradeIds: fills.map(f => f.id), setupTagId: setup, tagIds: tags, timeframe: tf, notes: note.trim(),
-      fundamental: fund, hr: hr === '' ? null : hr, hrv: hrv === '' ? null : hrv, screenshots: shots });
+      fundamental: fund, confidence: conf, hr: hr === '' ? null : hr, hrv: hrv === '' ? null : hrv, screenshots: shots });
     toast(`Saved ${first.symbol_norm} to the journal`);
     onClose();
   }
@@ -89,6 +90,8 @@ export default function EntryPrompt({ m, decisionId, queued, onClose, toast }) {
         <div className="sect"><div className="subhead">Setup</div><Chips options={setupOpts} value={setup} onChange={setSetup} multi={false} /></div>
         <div className="sect"><div className="subhead">Setup timeframe{tfSource}</div>
           <Chips options={tfList.map(x => ({ value: x, label: x }))} value={tf} onChange={setTf} multi={false} /></div>
+        <div className="sect"><div className="subhead">Confidence · 1 = low, 10 = high</div>
+          <Chips options={CONFIDENCE_OPTIONS} value={conf} onChange={setConf} multi={false} /></div>
         <div className="sect"><div className="subhead">Screenshot</div><ShotDrop files={shots} onChange={setShots} /></div>
         <div className="sect"><div className="subhead">Note (optional)</div>
           <textarea className="input" rows={2} value={note} onChange={e => setNote(e.target.value)} placeholder="Quick thesis: what you're seeing right now…" /></div>

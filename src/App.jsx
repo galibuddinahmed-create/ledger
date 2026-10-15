@@ -25,7 +25,7 @@ const PAGES = [
   { id: 'execution', label: 'How is my execution?', num: '3', group: 'The four questions' },
   { id: 'normality', label: 'Is my curve normal?', num: '4', group: 'The four questions' },
   { id: 'patterns', label: 'Pattern scan', group: 'Deeper analysis' },
-  { id: 'optional', label: 'Fundamentals & HR', group: 'Deeper analysis' },
+  { id: 'optional', label: 'Confidence & fundamentals', group: 'Deeper analysis' },
   { id: 'ask', label: 'Ask AI', group: 'Deeper analysis' },
   { id: 'review', label: 'Trade review', group: 'Trades' },
   { id: 'diary', label: 'Diary', group: 'Trades' },

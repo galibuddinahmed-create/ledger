@@ -153,6 +153,9 @@ export function analysePatterns(decisions, { minN = 30, tagName = id => id, time
 }
 
 export const FUND_ORDER = ['aligned', 'neutral', 'against', 'not tagged'];
+export const CONF_BANDS = ['low', 'medium', 'high'];
+export const CONF_BAND_LABEL = { low: 'low (1–4)', medium: 'medium (5–7)', high: 'high (8–10)' };
+export const confidenceBand = c => (c <= 4 ? 'low' : c <= 7 ? 'medium' : 'high');
 export function analyseOptional(decisions, { minN = 30 } = {}) {
   const ctx = decisions.filter(d => d.context === 'complete');
   const fundKey = d => d.fundamental || 'not tagged';
@@ -170,7 +173,14 @@ export function analyseOptional(decisions, { minN = 30 } = {}) {
     return { logged: logged.length, enough: logged.length >= minN, cuts: t.cuts, corr,
       thirds: logged.length >= minN ? scanFamily(logged, t.key, d => d.r, { minN: Math.max(5, Math.floor(minN / 3)), seed: field === 'hr' ? 31 : 32, order: ['low', 'middle', 'high'] }) : null };
   };
+  // Confidence score given at entry (1–10): rank correlation with R, and expectancy in fixed bands so a band
+  // means the same thing as the journal grows. Like fundamentals, it should earn more before it sizes anything up.
+  const scored = decisions.filter(d => Number.isFinite(d.confidence));
+  const confCorr = spearmanCI(scored.map(d => d.confidence), scored.map(d => d.r), { seed: 33 });
   return {
+    confidence: { logged: scored.length, enough: scored.length >= minN, corr: confCorr,
+      bands: scored.length >= minN ? scanFamily(scored, d => confidenceBand(d.confidence), d => d.r, { minN, seed: 34, order: CONF_BANDS }) : null,
+      verdict: scored.length < minN ? 'insufficient' : confCorr.lo > 0 ? 'higher' : confCorr.hi < 0 ? 'lower' : 'unclear' },
     fundamental: {
       tagged: tagged.length, contextRich: ctx.length,
       groups: scanFamily(ctx, fundKey, d => d.r, { minN, seed: 20, order: FUND_ORDER }),

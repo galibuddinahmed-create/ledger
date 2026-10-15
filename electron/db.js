@@ -5,7 +5,7 @@ import path from 'node:path';
 import { DEFAULT_SETTINGS } from '../shared/defaults.js';
 import { loadTrades } from '../shared/journal-read.js';
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2; // 2: trades.confidence
 
 export { DEFAULT_SETTINGS };
 
@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS trades(
   notes TEXT, exit_notes TEXT,
   rules_followed INTEGER,
   fundamental TEXT,
+  confidence INTEGER,
   hr REAL, hrv REAL,
   context TEXT NOT NULL DEFAULT 'pending',
   exit_reviewed INTEGER NOT NULL DEFAULT 0,
@@ -177,6 +178,9 @@ export class Store {
   migrate() {
     const row = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get();
     const v = row ? Number(row.value) : 0;
+    // Columns added after the first release: CREATE TABLE IF NOT EXISTS leaves an existing journal as it was.
+    const cols = new Set(this.db.prepare('PRAGMA table_info(trades)').all().map(c => c.name));
+    if (!cols.has('confidence')) this.db.exec('ALTER TABLE trades ADD COLUMN confidence INTEGER');
     if (v < SCHEMA_VERSION) this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema',?)").run(String(SCHEMA_VERSION));
   }
 

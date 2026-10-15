@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0 — 2026-10-13
+- Confidence score: the entry prompt has a 1–10 row (1 = low, 10 = high), optional, saved for every account's
+  fill of the idea. It shows in Trade review (badge and editor), the CSV export and the Claude tools.
+- New analysis on the renamed *Confidence & fundamentals* page: does confidence predict results? Rank correlation
+  with R and its 95% range, and expectancy for low (1–4), medium (5–7) and high (8–10) confidence. Appears once
+  30+ decisions carry a score; each band needs 30+ of its own.
+- Journal format 2: existing journals get the new column automatically on first start; nothing else changes.
+
 ## 1.3.4 — 2026-10-11
 - Setup timeframe from the order comment: when the comment names a timeframe (the QuickLot position sizer writes
   e.g. "h4" or "m20"), Ledger selects it for the trade instead of guessing from the open charts. The entry prompt

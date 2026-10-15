@@ -69,6 +69,7 @@ Why not fork TradeSlate: this spec's core (trade decisions across accounts, R-fi
 - MAE / MFE (from EA, tick-by-tick while open)
 - **Held-to-plan result** for manual exits: what the trade would have returned if left to its original stop or target (EA keeps tracking after exit)
 - Setup tag, setup timeframe, confirmation tags (user-defined lists)
+- Confidence score at entry, 1 (low) to 10 (high), optional
 - Screenshot(s), manually attached at entry and optionally at exit
 - Notes / rationale
 - Rule checklist state (followed plan? which rules broken)
@@ -102,6 +103,7 @@ Goal: capture every trade with full context, and review it. Without this, no lat
 
 - Triggered by the EA's "trade opened" event: in-app modal, or Windows notification if the app is in the background (clicking it opens the prompt)
 - Confirmation and setup tags come from Settings and appear as click-to-select buttons
+- Confidence score: one click on a 1–10 row; optional
 - If the same idea opens on several accounts within the grouping window, one prompt covers them all: tags, screenshot and note are entered once and applied to every account's fill
 - Must take under \~15 seconds: click confirmation tags + attach screenshot (drag-drop or paste). Short note optional
 - Can be dismissed and completed later; incomplete trades are flagged in the log
@@ -257,6 +259,7 @@ Two ways to use AI on the journal's data. Both are read-only: AI never changes t
 
 ## 3.2 Optional
 
+- Confidence score: does the score given at entry predict results? Rank correlation with R and its 95% range, and expectancy for low (1–4), medium (5–7) and high (8–10) confidence, each with n and a range ("insufficient data" below the minimum sample). Like fundamental alignment, it must show higher expectancy before any bet size is raised on high-confidence trades
 - Fundamental alignment: expectancy of aligned vs. non-aligned trades, before any bet size is raised on that basis
 - HR/HRV analysis, only if logged on enough trades to compare
 - Diary / session review notes

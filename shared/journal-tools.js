@@ -5,7 +5,7 @@
 import { summarize, slices, rolling, sizing, recentVsExpected, orderTests, monteCarlo, mean, quantile, bootMeanCI, sum, riskAdjusted } from './stats.js';
 import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk } from './decisions.js';
 import { exposureLegs } from './symbols.js';
-import { analysePatterns, analyseOptional } from './patterns.js';
+import { analysePatterns, analyseOptional, CONF_BAND_LABEL } from './patterns.js';
 
 // Rules every AI client is given (connector instructions and panel system prompt).
 export const AI_RULES = `You are analysing a personal trade journal (momentum trading on timeframes from M5 to monthly, multi-timeframe technical analysis, several prop and personal accounts combined).
@@ -118,7 +118,7 @@ export const TOOL_DEFS = [
   { name: 'get_execution', description: 'Answer "How is my execution?": exit efficiency, heat taken by winners, losers that were +1R first, manual exits vs holding to plan, expectancy by exit type, risk on plan, rules followed vs broken with the discipline cost. Counted per fill.', input_schema: filterOnly },
   { name: 'get_pattern_scan', description: 'Phase 3 pattern scan (verification only): expectancy by time of day, day of week, number of confirmations, confirmation pairs and exact combinations. Each slice has n, a 95% range and a Bonferroni-adjusted range across its family, plus whether it differs from the rest after adjustment. Report a slice as different only if differs_from_rest is "better" or "worse".',
     input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA, time_mode: { type: 'string', enum: ['hour2', 'session', 'hour'], description: '2-hour local blocks (default), market sessions in UTC, or hourly' } }, additionalProperties: false } },
-  { name: 'get_fundamental_and_physiology', description: 'Optional analyses: expectancy of fundamentally aligned vs neutral/against trades with the difference and its 95% range (to judge whether raising size on aligned trades is supported), and heart rate / HRV vs results (thirds of the reading and a rank correlation with its range), only when enough trades carry a reading.', input_schema: filterOnly },
+  { name: 'get_fundamental_and_physiology', description: 'Optional analyses: whether the confidence score (1-10) given at entry predicts results (rank correlation with R and its range, expectancy for low 1-4, medium 5-7 and high 8-10), expectancy of fundamentally aligned vs neutral/against trades with the difference and its 95% range (to judge whether raising size on aligned trades is supported), and heart rate / HRV vs results (thirds of the reading and a rank correlation with its range), only when enough trades carry a reading.', input_schema: filterOnly },
   { name: 'get_diary', description: 'Daily session review notes (diary) with a 1-5 rating of how well the plan was traded, plus the closed decisions and net R for that day. Only available when note sharing is on.',
     input_schema: { type: 'object', properties: { from: { type: 'string', description: 'YYYY-MM-DD' }, to: { type: 'string', description: 'YYYY-MM-DD inclusive' } }, additionalProperties: false } },
 ];
@@ -183,7 +183,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
         opened: iso(t.open_time), closed: iso(t.close_time), status: t.status, exit_type: t.exit_type,
         r: r3(t.r_multiple), net_pnl: r3(t.net_pnl), currency: t.account_currency, risk_pct: r3(t.risk_pct), planned_risk_pct: r3(t.planned_risk_pct),
         mae_r: r3(t.mae_r), mfe_r: r3(t.mfe_r), held_to_plan_r: r3(t.held_r),
-        setup: t.setup, timeframe: t.timeframe, confirmations: t.tag_ids.map(id => tagName(j, id)),
+        setup: t.setup, timeframe: t.timeframe, confirmations: t.tag_ids.map(id => tagName(j, id)), confidence_1_to_10: t.confidence ?? null,
         rules_followed: t.rules_followed == null ? null : !!t.rules_followed, rules_broken: t.rule_break_ids.map(id => tagName(j, id)),
         context: t.context, screenshots: t.screenshots.length,
         ...(notesOn && t.notes ? { notes: t.notes.slice(0, 240) } : {}),
@@ -208,7 +208,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
         mae_r: r3(t.mae_r), mfe_r: r3(t.mfe_r), held_to_plan: t.exit_type === 'manual' ? { status: t.held_status, r: r3(t.held_r) } : 'not a manual exit',
         setup: t.setup, timeframe: t.timeframe, confirmations: t.tag_ids.map(id => tagName(j, id)),
         rules_followed: t.rules_followed == null ? 'not reviewed' : !!t.rules_followed, rules_broken: t.rule_break_ids.map(id => tagName(j, id)),
-        fundamental_alignment: t.fundamental, hr: t.hr, hrv: t.hrv, context: t.context,
+        confidence_1_to_10: t.confidence ?? null, fundamental_alignment: t.fundamental, hr: t.hr, hrv: t.hrv, context: t.context,
         screenshots: t.screenshots.map((s, i) => ({ index: i, phase: s.phase })),
         notes: notesOn ? t.notes : 'not shared (turned off in Ledger settings)', exit_notes: notesOn ? t.exit_notes : undefined,
         same_decision_on_other_accounts: siblings.map(x => ({ id: x.id, account: acctName(j, x.account_id), status: x.status, r: r3(x.r_multiple) })),
@@ -385,8 +385,16 @@ export function runTool(journal, name, input = {}, opts = {}) {
         by_third: p.thirds.rows.map(r => ({ third: r.key, n: r.n, expectancy_r: r3(r.exp), ci95_r: ci(r.lo, r.hi) })),
       } : `not enough data: ${p.logged} decisions have a reading, ${minN} needed`;
       const cmp = c => ({ n_aligned: c.nA, n_other: c.nB, difference_r: r3(c.diff), ci95_r: ci(c.lo, c.hi) });
+      const c = o.confidence;
       return {
         filters: describeFilter(filters), counted_by: 'trade decision', min_sample: minN,
+        confidence_score: c.enough ? {
+          decisions_scored: c.logged,
+          rank_correlation_with_r: { rho: r3(c.corr.rho), ci95: ci(c.corr.lo, c.corr.hi), n: c.corr.n },
+          by_band: c.bands.rows.map(r => ({ band: CONF_BAND_LABEL[r.key], n: r.n, expectancy_r: r3(r.exp), ci95_r: ci(r.lo, r.hi), insufficient: !r.enough })),
+          verdict: { higher: 'higher confidence goes with better results (correlation range above zero)', lower: 'higher confidence goes with worse results', unclear: 'confidence does not predict results yet' }[c.verdict],
+          sizing_note: 'Do not raise size on high-confidence trades unless the verdict shows they earn more.',
+        } : `not enough data: ${c.logged} decisions have a confidence score, ${minN} needed`,
         fundamental_alignment: {
           tagged_decisions: f.tagged, context_rich_decisions: f.contextRich,
           groups: f.groups.rows.map(r => ({ group: r.key, n: r.n, expectancy_r: r3(r.exp), ci95_r: ci(r.lo, r.hi), insufficient: !r.enough })),

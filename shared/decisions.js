@@ -69,7 +69,7 @@ export function buildDecisions(trades) {
       key: d.key, r: d.r, open_time: d.open_time, close_time: closes.length ? Math.max(...closes) : null,
       symbol: f.symbol_norm, direction: f.direction, setup: f.setup, setup_tag_id: f.setup_tag_id, timeframe: f.timeframe,
       market: markets[0], accounts, tag_ids: [...tagIds], fills: d.fills,
-      exit_type: f.exit_type, fundamental: f.fundamental,
+      exit_type: f.exit_type, fundamental: f.fundamental, confidence: d.fills.find(x => x.confidence != null)?.confidence ?? null,
       hr: d.fills.find(x => x.hr != null)?.hr ?? null, hrv: d.fills.find(x => x.hrv != null)?.hrv ?? null,
       context: d.fills.some(x => x.context === 'complete') ? 'complete' : d.fills.every(x => x.context === 'none') ? 'none' : 'pending',
       rules_followed: d.fills.some(x => x.rules_followed === 0) ? 0 : d.fills.every(x => x.rules_followed === 1) ? 1 : null,

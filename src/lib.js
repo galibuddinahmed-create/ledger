@@ -30,6 +30,8 @@ export const fDuration = ms => {
 export const fPrice = (v, digits) => (isNum(v) ? v.toFixed(isNum(digits) ? digits : (Math.abs(v) < 20 ? 5 : 2)) : '—');
 export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 export const EXIT_LABEL = { stop: 'Stop', target: 'Target', manual: 'Manual', stopout: 'Stop-out' };
+// Confidence score chips (1 = low, 10 = high), for the entry prompt and trade review.
+export const CONFIDENCE_OPTIONS = Array.from({ length: 10 }, (_, i) => ({ value: i + 1, label: String(i + 1) }));
 
 export function accountLabel(a) {
   if (!a) return '—';

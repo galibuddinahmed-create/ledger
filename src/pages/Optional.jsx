@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { analyseOptional } from '../../shared/patterns.js';
+import { analyseOptional, CONF_BAND_LABEL } from '../../shared/patterns.js';
 import { fR, fNum, isNum, plural } from '../lib.js';
 import { Card, PageHead, Tile, Tiles, Inference, Certain } from '../components/ui.jsx';
 import PatternRows from '../components/PatternRows.jsx';
@@ -34,6 +34,35 @@ function Physio({ title, short, unit, data, minN }) {
   );
 }
 
+// Does the confidence score given at entry predict results? Same reading as fundamentals: no size-up until it does.
+function Confidence({ data, minN }) {
+  if (!data.enough) {
+    return (
+      <Card title="Confidence score" sub={`${data.logged} decision${data.logged === 1 ? '' : 's'} scored`}>
+        <div className="note">Not enough data: {data.logged} of the {minN} decisions needed have a confidence score. Give one (1–10) in the entry prompt.
+          The analysis appears once enough trades carry it. Until then, <b>don't size up on high confidence</b>.</div>
+      </Card>
+    );
+  }
+  const { rho, lo, hi, n } = data.corr;
+  return (
+    <Card title="Confidence score" sub={`${n} decisions scored`}>
+      <Tiles>
+        <Tile l="Rank correlation with R" v={fNum(rho)} d={`95% range ${fNum(lo)} to ${fNum(hi)}`} />
+        <Tile l="Verdict" v={{ higher: 'higher confidence → better results', lower: 'higher confidence → worse results', unclear: 'no clear link' }[data.verdict]}
+          c={data.verdict === 'higher' ? 'pos' : data.verdict === 'lower' ? 'neg' : 'muted'} />
+      </Tiles>
+      <div className="subhead">Expectancy by confidence</div>
+      <PatternRows family={data.bands} label={r => CONF_BAND_LABEL[r.key]} />
+      <div className="implic">
+        {data.verdict === 'higher' && <>Higher-confidence trades earn more, and the correlation's whole 95% range is above zero <Certain />. Before sizing them up, check it holds in recent trades and that the high band has enough trades of its own <Inference />.</>}
+        {data.verdict === 'lower' && <>Higher-confidence trades earn <b>less</b> <Certain />. Confidence may be running ahead of the setup's quality; don't size up on it <Inference />.</>}
+        {data.verdict === 'unclear' && <>The correlation's range includes zero, so your confidence doesn't predict results yet <Certain />. Sizing up on high confidence isn't supported.</>}
+      </div>
+    </Card>
+  );
+}
+
 export default function Optional({ m }) {
   const minN = m.settings.minSample;
   const o = useMemo(() => analyseOptional(m.decisions, { minN }), [m.decisions, minN]);
@@ -41,11 +70,12 @@ export default function Optional({ m }) {
 
   return (
     <>
-      <PageHead title="Fundamentals, HR and HRV">
-        Optional analyses. Fundamental alignment shows whether aligned trades really earn more before any bet size is raised on that basis.
+      <PageHead title="Confidence, fundamentals, HR and HRV">
+        Optional analyses. Confidence and fundamental alignment show whether those trades really earn more before any bet size is raised on that basis.
         Heart-rate and HRV analyses appear only once enough trades carry a reading.
       </PageHead>
       <div className="stack">
+        <Confidence data={o.confidence} minN={minN} />
         <Card title="Fundamental alignment" sub={`${f.tagged} of ${f.contextRich} context-rich decisions tagged`}>
           <Tiles>
             <Tile l="Aligned vs neutral + against" v={fR(cmp.diff)} c={f.verdict === 'higher' ? 'pos' : f.verdict === 'lower' ? 'neg' : ''} d={`95% range ${rangeR(cmp.lo, cmp.hi)} · n ${cmp.nA} vs ${cmp.nB}`} />

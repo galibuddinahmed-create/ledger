@@ -2,7 +2,7 @@
 
 ## 1. Install the app
 
-Double-click **Ledger Setup 1.3.4.exe**. The installer isn't code-signed, so Windows may show
+Double-click **Ledger Setup 1.4.0.exe**. The installer isn't code-signed, so Windows may show
 "Windows protected your PC". Click **More info** → **Run anyway**.
 
 Ledger starts with Windows and stays in the system tray (bottom-right, near the clock). Closing the window
@@ -27,8 +27,8 @@ folder and are imported when both are running again.
 ## 3. Every trade
 
 - **When a trade opens:** a prompt appears. If Ledger is in the background, a Windows notification appears
-  instead; click it to open the prompt. Click your confirmations and setup, check the timeframe, paste a
-  screenshot (Ctrl+V), and press **Ctrl+Enter** to save. If the same idea opens on several accounts within
+  instead; click it to open the prompt. Click your confirmations and setup, check the timeframe, click your
+  confidence (1 = low, 10 = high), paste a screenshot (Ctrl+V), and press **Ctrl+Enter** to save. If the same idea opens on several accounts within
   5 minutes, one prompt covers all of them.
 - **Timeframe from QuickLot:** if the order comment names a timeframe (e.g. "h4" or "m20", as QuickLot writes
   it), Ledger selects it for you and the prompt says "from order comment". Without one, it guesses from the
@@ -62,7 +62,7 @@ and the test size. The defaults come from your mockup and are placeholders.
 | Accounts | Dollar P/L and balance per account |
 
 | Pattern scan | Expectancy by time of day, day of week and confirmation combinations (verification only) |
-| Fundamentals & HR | Do fundamentally aligned trades earn more? Heart rate and HRV vs results |
+| Confidence & fundamentals | Do high-confidence or fundamentally aligned trades earn more? Heart rate and HRV vs results |
 | Ask AI | Questions and weekly/monthly reviews answered from the journal's statistics |
 | Diary | One session review per day with a 1–5 rating, next to that day's trades |
 
@@ -85,7 +85,8 @@ Both options are read-only: the AI can look things up but never changes trades o
   combination. It is not a hunt for new edges. With many slices tested at once, a few will look different by
   chance, so Ledger uses stricter adjusted ranges. A slice is only marked "better/worse than the rest" when it
   passes that stricter test. Expect "insufficient data" on most slices until you have a few hundred context-rich trades.
-- **Fundamentals & HR** shows whether trades tagged *aligned* actually earn more, before you raise size on them.
+- **Confidence & fundamentals** shows whether your high-confidence trades, and trades tagged *aligned*, actually
+  earn more, before you raise size on them. The confidence analysis appears once 30+ trades carry a score.
   Heart rate and HRV analysis appears once 30+ trades carry a reading. Log those under
   "+ fundamental alignment, HR / HRV" in the entry prompt.
 - **Diary**: a short session review and a 1–5 rating each day. It's shared with the AI only if note sharing is on.

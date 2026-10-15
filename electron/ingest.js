@@ -9,6 +9,8 @@ import { decisionOutcomes } from '../shared/decisions.js';
 const entryTimeframe = p => timeframeFromComment(p.comment) || p.timeframe || null;
 
 const num = v => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+// Confidence score given at entry: a whole number from 1 to 10, or null when not given.
+export const confidenceScore = v => { const n = num(v); return n != null && Number.isInteger(n) && n >= 1 && n <= 10 ? n : null; };
 
 export function exitTypeFromReason(reason) {
   switch (String(reason || '').toLowerCase()) {
@@ -138,7 +140,7 @@ export class Ingestor {
     const me = this.store.trade(tradeId);
     if (me.context !== 'pending') return;
     this.store.updateTrade(tradeId, { setup_tag_id: src.setup_tag_id, timeframe: src.timeframe || me.timeframe, notes: src.notes,
-      fundamental: src.fundamental, hr: src.hr, hrv: src.hrv, context: 'complete' });
+      fundamental: src.fundamental, confidence: src.confidence, hr: src.hr, hrv: src.hrv, context: 'complete' });
     this.store.setTradeTags(tradeId, this.store.all('SELECT tag_id FROM trade_tags WHERE trade_id=?', [src.id]).map(r => r.tag_id));
     for (const s of this.store.all('SELECT file, phase FROM screenshots WHERE trade_id=?', [src.id])) this.store.addScreenshot(tradeId, s.file, s.phase);
   }
@@ -315,11 +317,11 @@ export class Ingestor {
 
   // ---------- user context ----------
   // Context from the entry prompt applies to every fill in the decision.
-  saveEntryContext({ tradeIds, setupTagId, tagIds, timeframe, notes, fundamental, hr, hrv, screenshots = [] }) {
+  saveEntryContext({ tradeIds, setupTagId, tagIds, timeframe, notes, fundamental, confidence, hr, hrv, screenshots = [] }) {
     this.store.tx(() => {
       for (const id of tradeIds) {
         this.store.updateTrade(id, { setup_tag_id: setupTagId ?? null, timeframe: timeframe || null, notes: notes || null,
-          fundamental: fundamental || null, hr: num(hr), hrv: num(hrv), context: 'complete' });
+          fundamental: fundamental || null, confidence: confidenceScore(confidence), hr: num(hr), hrv: num(hrv), context: 'complete' });
         this.store.setTradeTags(id, tagIds);
         for (const file of screenshots) this.store.addScreenshot(id, file, 'entry');
       }
@@ -354,7 +356,8 @@ export class Ingestor {
 
   // Edit from the review panel. `applyToDecision` mirrors context edits to sibling fills.
   editTrade(id, patch, { applyToDecision = true } = {}) {
-    const allowed = ['setup_tag_id', 'timeframe', 'notes', 'exit_notes', 'fundamental', 'hr', 'hrv', 'market', 'rules_followed', 'context'];
+    const allowed = ['setup_tag_id', 'timeframe', 'notes', 'exit_notes', 'fundamental', 'confidence', 'hr', 'hrv', 'market', 'rules_followed', 'context'];
+    if ('confidence' in patch) patch = { ...patch, confidence: confidenceScore(patch.confidence) };
     const t = this.store.trade(id);
     if ('sl_initial' in patch) this.setOriginalStop(t, patch.sl_initial);
     const ids = applyToDecision && t.decision_id ? this.store.decisionTrades(t.decision_id).map(x => x.id) : [id];
