@@ -23,6 +23,8 @@ The app is organised around these four questions: one section each, in this orde
 
 **R is the common unit:** account sizes and currencies differ, so dollar P/L can't be compared across accounts. All edge, variance and sizing analysis uses R multiples. Dollar figures appear only in per-account views.
 
+**1R = what the trade loses if its initial stop is hit, commission included** (round trip), the way the position sizer budgets a trade. A full stop-out is about −1R and risk % includes the commission. MAE, MFE, slippage and held-to-plan results use the same unit.
+
 **One decision, one data point:** the same trade idea placed on several accounts (same instrument, direction and setup within a short time window) is grouped as one **trade decision**. Edge and variance statistics count decisions, not fills. Otherwise one idea copied to three accounts would count as three independent trades, inflating the sample size and making the edge look more certain than it is.
 
 ## Trading context (drives design decisions)
@@ -64,7 +66,7 @@ Why not fork TradeSlate: this spec's core (trade decisions across accounts, R-fi
 - Trade decision ID (links the same idea placed on several accounts; assigned automatically, editable)
 - Entry: requested price, filled price, time. Exit: filled price, time, **exit type** (stop / target / manual / partial)
 - Original stop loss and take profit at entry, plus every later stop/target change with its time
-- Risk at entry (% of account and $), **planned risk** (the recommended risk per trade at that moment), R multiple, $ P/L
+- Risk at entry (% of account and $, commission included: the loss to the stop plus the commission charged, or while the trade is open, the commission per lot of the account's recent trades on that symbol), **planned risk** (the recommended risk per trade at that moment), R multiple, $ P/L
 - Costs: spread at entry, commission, swap, **slippage** (requested vs. filled, in pips and in R)
 - MAE / MFE (from EA, tick-by-tick while open)
 - **Held-to-plan result** for manual exits: what the trade would have returned if left to its original stop or target (EA keeps tracking after exit)
@@ -86,7 +88,7 @@ Goal: capture every trade with full context, and review it. Without this, no lat
 - `OnTradeTransaction()` detects opens, partial closes, closes, SL/TP modifications
 - Tick-by-tick floating P/L per open position → MAE/MFE reported at close
 - Reads the setup timeframe from the order comment when it names one (the QuickLot position sizer writes e.g. "h4"), otherwise guesses it from the lowest open chart of the symbol; the entry prompt can change it. MT5 report imports read the opening order's comment the same way
-- Reads account ID, risk at entry (from SL distance and lot size), requested vs. filled price, spread, commission and swap
+- Reads account ID, risk at entry (from SL distance and lot size; the app adds the commission), requested vs. filled price, spread, commission and swap
 - Records every stop/target modification
 - **After a manual exit, keeps tracking the price** until the original stop or target would have been hit (or a time limit, default 7 days), and reports the held-to-plan result
 - **Connection method — DECIDED: shared folder.** The EA writes each event as a small file into MT5's shared Common Files folder (`%APPDATA%\MetaQuotes\Terminal\Common\Files\TradeJournal\`). The app watches that folder, picks up each file within a second, imports it, and archives it

@@ -76,7 +76,14 @@ function Detail({ id, m, openEntry, openExit, toast }) {
   const cur = shots[Math.min(shot, shots.length - 1)];
   const acct = m.acctById.get(t.account_id);
   const rules = m.tags.filter(x => x.kind === 'rule');
-  const plannedR = t.sl_initial && t.tp_initial && t.entry_price ? Math.abs(t.tp_initial - t.entry_price) / Math.abs(t.entry_price - t.sl_initial) : null;
+  // Target in R, net of commission like every R in the journal: stopR is one stop distance in R.
+  const stopR = t.risk_money > 0 && t.risk_total > 0 ? t.risk_money / t.risk_total : 1;
+  const plannedR = t.sl_initial && t.tp_initial && t.entry_price ? Math.abs(t.tp_initial - t.entry_price) / Math.abs(t.entry_price - t.sl_initial) * stopR - (1 - stopR) : null;
+  const money = v => fMoney(v, t.account_currency).replace('+', '');
+  const comm = t.risk_total > 0 && t.risk_money > 0 ? t.risk_total - t.risk_money : 0;
+  const riskMoney = !t.risk_money ? '' : comm > 0.005
+    ? ` · ${money(t.risk_total)} (${money(t.risk_money)} to the stop + ${money(comm)} commission${t.status !== 'closed' ? ', estimated' : ''})`
+    : ` · ${money(t.risk_money)}`;
 
   const addShots = async updater => {
     const files = updater([]);
@@ -94,7 +101,7 @@ function Detail({ id, m, openEntry, openExit, toast }) {
     ['Costs', `${fMoney((t.commission || 0) + (t.swap || 0) + (t.fee || 0), t.account_currency)} (comm. ${fMoney(t.commission, t.account_currency)}, swap ${fMoney(t.swap, t.account_currency)})`],
     ['MAE / MFE', `${fR(t.mae_r)} / ${fR(t.mfe_r)}`],
     ...(t.exit_type === 'manual' ? [['Held to plan', t.held_r != null ? <span className={cls(t.held_r)}>{fR(t.held_r)} ({t.held_status === 'timeout' ? 'time limit' : t.held_status === 'sl' ? 'stop would have hit' : 'target would have hit'})</span> : t.held_status === 'tracking' ? 'EA still tracking…' : 'not available']] : []),
-    ['Risk', `${fPct(t.risk_pct, 2)} actual · ${fPct(t.planned_risk_pct, 2)} planned${t.risk_money ? ` · ${fMoney(t.risk_money, t.account_currency).replace('+', '')}` : ''}`],
+    ['Risk', `${fPct(t.risk_pct, 2)} actual · ${fPct(t.planned_risk_pct, 2)} planned${riskMoney}`],
     ['Slippage', isNum(t.slippage_pips) ? `${t.slippage_pips.toFixed(2)} pips · ${fR(t.slippage_r, 3)}` : '—'],
     ['Spread at entry', isNum(t.spread_points) ? `${t.spread_points} points` : '—'],
   ];

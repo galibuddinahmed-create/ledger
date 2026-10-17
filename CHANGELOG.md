@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.2 — 2026-10-17
+- 1R now includes commission: it is what a trade loses if its initial stop is hit, commission in and out included,
+  the way QuickLot sizes a trade. A full stop-out is -1R (it showed about -1.1R on FX), and the actual risk % now
+  matches the planned 0.5% instead of reading about 0.46%. MAE, MFE, slippage, held-to-plan and the planned R
+  of the target use the same unit. Indices without commission are unchanged.
+- An open trade's risk includes an estimate of its commission (the EA does not report it until the close): the
+  median commission per lot of the account's last trades on that symbol, else that market. Trade review shows the
+  split, e.g. "$49.43 ($43.81 to the stop + $5.62 commission)". CSV export has a new risk_incl_commission column.
+- Journal format 3: on first start every trade's R is recomputed once. A copy of the journal as it was is saved
+  first in the data folder's backups folder ("Before upgrade to 1.4.2 ….db").
+
 ## 1.4.1 — 2026-10-15
 - Import closes missed trades: a trade the EA recorded as opened but never saw close (the bridge had been removed
   from its chart) used to be skipped by an MT5 report import and stayed open. It is now closed from the report,

@@ -79,9 +79,11 @@ test('EA events: open, group across accounts, close, R and costs', () => {
   assert.equal(t.status, 'closed');
   assert.equal(t.exit_type, 'target');
   assert.equal(t.net_pnl, 193);
-  assert.equal(t.r_multiple, 1.93);
-  assert.ok(Math.abs(t.mfe_r - 2.5) < 1e-6);
-  assert.ok(Math.abs(t.mae_r + 0.5) < 1e-6);
+  assert.equal(t.risk_total, 107, '1R = the loss at the stop (100) + the round-trip commission (7)');
+  assert.ok(Math.abs(t.risk_pct - 1.07) < 1e-9);
+  assert.ok(Math.abs(t.r_multiple - 193 / 107) < 1e-9);
+  assert.ok(Math.abs(t.mfe_r - 2.5 * 100 / 107) < 1e-6, 'excursions are in the same R as the result');
+  assert.ok(Math.abs(t.mae_r + 0.5 * 100 / 107) < 1e-6);
   assert.equal(t.held_r, t.r_multiple, 'target exit is held to plan');
   assert.equal(closed.length, 1);
 
@@ -103,7 +105,7 @@ test('manual exit and held-to-plan result', () => {
   assert.equal(t.held_r, null);
   ing.handle({ type: 'held', account: acct(111), position: { id: '1', status: 'tp', price: 1.102, time: T0 + 7200000 } });
   t = store.listTrades()[0];
-  assert.ok(Math.abs(t.held_r - (2 - 0.07)) < 1e-9, 'held to target = +2R less costs');
+  assert.ok(Math.abs(t.held_r - (200 - 7) / 107) < 1e-9, 'held to target = 2 stop distances less costs, in R');
 });
 
 test('setup timeframe from the order comment (QuickLot writes e.g. "m20")', () => {
@@ -190,16 +192,16 @@ test('MT5 HTML report import with duplicate protection', () => {
   assert.equal(ea.source, 'ea', 'it stays the EA trade, not a duplicate');
   assert.equal(ea.exit_type, 'target');
   assert.equal(ea.close_time, serverToUtc('2026.03.02 11:00:00'));
-  assert.ok(Math.abs(ea.r_multiple - 1.93) < 1e-9, 'R from the EA risk (100) and the report P/L (200 - 7)');
+  assert.ok(Math.abs(ea.r_multiple - 193 / 107) < 1e-9, 'R from the EA risk (100 + 7 commission) and the report P/L (200 - 7)');
   assert.equal(ea.timeframe, 'M5', 'what the EA recorded at entry is kept');
-  assert.ok(Math.abs(ea.mfe_r - 2) < 1e-9, 'the exit price counts as reached');
+  assert.ok(Math.abs(ea.mfe_r - 2 * 100 / 107) < 1e-9, 'the exit price counts as reached');
   assert.equal(store.listTrades().filter(t => t.position_id === '900001').length, 1);
   const r2 = importPositions(store, ing, { info: parsed.info, positions: pos, hash: 'abc', fileName: 'r.html', kind: 'mt5' });
   assert.deepEqual([r2.added, r2.skipped, r2.closed, r2.reimport], [0, 3, 0, true]);
   const imported = store.listTrades().filter(t => t.source === 'import');
   assert.ok(imported.every(t => t.context === 'none'));
   const gbp = imported.find(t => t.symbol === 'GBPUSD');
-  assert.ok(Math.abs(gbp.r_multiple - (-1.07)) < 1e-9);
+  assert.ok(Math.abs(gbp.r_multiple - (-1)) < 1e-9, 'a full stop-out is -1R once commission is part of the risk');
   assert.equal(gbp.timeframe, 'H4', 'setup timeframe from the opening order comment');
   assert.equal(imported.find(t => t.position_id === '900003').timeframe, null, 'no comment: no timeframe');
 });

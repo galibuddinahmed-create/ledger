@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { mean, quantile, bootMeanCI, sum } from '../../shared/stats.js';
-import { ideasByAccount } from '../../shared/decisions.js';
+import { ideasByAccount, riskOf } from '../../shared/decisions.js';
 import { fR, fPct, fNum, fRange, cls, accountLabel, plural, isNum, EXIT_LABEL } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, Inference, Certain } from '../components/ui.jsx';
 
@@ -29,7 +29,7 @@ export default function Execution({ m }) {
     const byAcct = m.accounts.map(a => {
       const ts = T.filter(t => t.account_id === a.id);
       const sl = ts.filter(t => t.slippage_pips != null);
-      const costsR = ts.filter(t => t.risk_money > 0).map(t => ((t.commission || 0) + (t.swap || 0) + (t.fee || 0)) / t.risk_money);
+      const costsR = ts.filter(t => riskOf(t) > 0).map(t => ((t.commission || 0) + (t.swap || 0) + (t.fee || 0)) / riskOf(t));
       return { a, n: ts.length, slipN: sl.length, slipPips: mean(sl.map(t => t.slippage_pips)), slipR: mean(sl.filter(t => t.slippage_r != null).map(t => t.slippage_r)),
         costTotal: sum(costsR), costPer: mean(costsR), spread: mean(ts.filter(t => t.spread_points != null).map(t => t.spread_points)) };
     }).filter(r => r.n > 0);

@@ -9,7 +9,7 @@ export function tradesToCsv(trades, tags) {
     ['open_time', t => iso(t.open_time)], ['close_time', t => iso(t.close_time)],
     ['requested_price', t => t.requested_price], ['entry_price', t => t.entry_price], ['exit_price', t => t.exit_price],
     ['sl', t => t.sl_initial], ['tp', t => t.tp_initial], ['exit_type', t => t.exit_type],
-    ['balance', t => t.balance_at_entry], ['risk_money', t => t.risk_money], ['risk_pct', t => t.risk_pct], ['planned_risk_pct', t => t.planned_risk_pct],
+    ['balance', t => t.balance_at_entry], ['risk_money', t => t.risk_money], ['risk_incl_commission', t => t.risk_total], ['risk_pct', t => t.risk_pct], ['planned_risk_pct', t => t.planned_risk_pct],
     ['profit', t => t.gross_pnl], ['commission', t => t.commission], ['swap', t => t.swap], ['net_pnl', t => t.net_pnl], ['r', t => t.r_multiple],
     ['mae_r', t => t.mae_r], ['mfe_r', t => t.mfe_r], ['held_r', t => t.held_r], ['slippage_pips', t => t.slippage_pips], ['slippage_r', t => t.slippage_r],
     ['timeframe', t => t.timeframe], ['setup', t => t.setup], ['confirmations', t => t.tag_ids.map(id => tagName.get(id)).join('; ')],

@@ -29,7 +29,17 @@ export function riskFromPnl(entry, sl, exit, gross) {
   return Math.abs(entry - sl) / Math.abs(exit - entry) * Math.abs(gross);
 }
 
+// Commission a trade pays in and out, as a positive cost: what was charged once it is closed, the estimate made at
+// entry while it is open (the EA's open event carries no commission). A rebate counts as no cost.
+export function commissionCost(t) {
+  const c = t.status === 'closed' && num(t.commission) != null ? -num(t.commission) : num(t.commission_est);
+  return c > 0 ? c : 0;
+}
+
 // Recompute every derived figure from the raw fields. Pure: returns a patch.
+// 1R = what the trade loses if the initial stop is hit, commission included (risk_total), the way the position
+// sizer budgets the risk. risk_money is only the stop distance × size; *_r figures measured in stop distances are
+// scaled by risk_money / risk_total so that every R in the journal is the same unit.
 export function derive(t) {
   const out = {};
   const dir = t.direction === 'long' ? 1 : -1;
@@ -40,17 +50,19 @@ export function derive(t) {
     riskMoney = riskDist / t.tick_size * t.tick_value * t.volume;
   }
   out.risk_money = riskMoney && riskMoney > 0 ? riskMoney : null;
-  out.risk_pct = out.risk_money && num(t.balance_at_entry) > 0 ? out.risk_money / t.balance_at_entry * 100 : null;
+  out.risk_total = out.risk_money ? out.risk_money + commissionCost(t) : null;
+  out.risk_pct = out.risk_total && num(t.balance_at_entry) > 0 ? out.risk_total / t.balance_at_entry * 100 : null;
+  const toR = out.risk_total ? out.risk_money / out.risk_total : 1;   // one stop distance in R
 
   const costs = (num(t.commission) || 0) + (num(t.swap) || 0) + (num(t.fee) || 0);
   if (t.status === 'closed' && num(t.gross_pnl) != null) {
     out.net_pnl = t.gross_pnl + costs;
-    out.r_multiple = out.risk_money ? out.net_pnl / out.risk_money : null;
+    out.r_multiple = out.risk_total ? out.net_pnl / out.risk_total : null;
   } else { out.net_pnl = null; out.r_multiple = null; }
 
   if (riskDist) {
-    out.mae_r = num(t.mae_price) != null ? Math.min(0, (t.mae_price - entry) * dir / riskDist) : null;
-    out.mfe_r = num(t.mfe_price) != null ? Math.max(0, (t.mfe_price - entry) * dir / riskDist) : null;
+    out.mae_r = num(t.mae_price) != null ? Math.min(0, (t.mae_price - entry) * dir / riskDist * toR) : null;
+    out.mfe_r = num(t.mfe_price) != null ? Math.max(0, (t.mfe_price - entry) * dir / riskDist * toR) : null;
   } else { out.mae_r = null; out.mfe_r = null; }
 
   const req = num(t.requested_price);
@@ -59,21 +71,25 @@ export function derive(t) {
     const pip = pipSize(t.symbol, t.digits, t.point);
     out.slippage_points = num(t.point) ? slipPrice / t.point : null;
     out.slippage_pips = pip ? slipPrice / pip : null;
-    out.slippage_r = riskDist ? slipPrice / riskDist : null;
+    out.slippage_r = riskDist ? slipPrice / riskDist * toR : null;
   } else { out.slippage_points = null; out.slippage_pips = null; out.slippage_r = null; }
 
   // Held-to-plan: what the whole position would have returned left to its original stop/target.
-  const costsR = out.risk_money ? costs / out.risk_money : 0;
+  const costsR = out.risk_total ? costs / out.risk_total : 0;
   if (t.status === 'closed') {
     if (t.exit_type === 'manual') {
       out.held_r = ['sl', 'tp', 'timeout'].includes(t.held_status) && riskDist && num(t.held_price) != null
-        ? (t.held_price - entry) * dir / riskDist + costsR : null;
+        ? (t.held_price - entry) * dir / riskDist * toR + costsR : null;
     } else if (t.exit_type === 'stop' || t.exit_type === 'target') {
       out.held_r = out.r_multiple;                  // already held to plan
     } else out.held_r = null;
   }
   return out;
 }
+
+// Bump when derive() changes what a stored figure means; the journal is then recomputed once at start-up.
+// 1: 1R includes commission (v1.4.2).
+export const DERIVE_VERSION = 1;
 
 export class Ingestor {
   constructor(store, hooks = {}) {
@@ -86,6 +102,35 @@ export class Ingestor {
 
   // Outcomes changed (a close, an import, a regrouping, a settings change).
   invalidate() { this._recDirty = true; }
+
+  // Recompute every trade's derived figures with the current rules. Runs once after an upgrade.
+  rederiveAll() {
+    if (this.store.deriveVersion() >= DERIVE_VERSION) return 0;
+    const trades = this.store.all('SELECT * FROM trades ORDER BY id');
+    this.store.tx(() => {
+      for (const t of trades) {
+        const patch = t.status !== 'closed' && t.commission_est == null ? { commission_est: this.commissionEstimate(t.account_id, t) } : {};
+        this.store.updateTrade(t.id, { ...patch, ...derive({ ...t, ...patch }) });
+      }
+      this.store.setDeriveVersion(DERIVE_VERSION);
+    });
+    this.invalidate();
+    return trades.length;
+  }
+
+  // Round-trip commission expected for a new position: the median commission per lot of this account's latest
+  // closed trades on the same symbol, else the same market. null when the account has no such history yet.
+  commissionEstimate(accountId, f) {
+    if (!(num(f.volume) > 0)) return null;
+    const rows = this.store.all(`SELECT symbol_norm, market, volume, commission FROM trades
+      WHERE account_id=? AND status='closed' AND volume > 0 AND commission IS NOT NULL ORDER BY close_time DESC LIMIT 200`, [accountId]);
+    const perLot = list => {
+      const v = list.slice(0, 20).map(r => Math.max(0, -r.commission) / r.volume).sort((a, b) => a - b), m = v.length >> 1;
+      return v.length ? (v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2) : null;
+    };
+    const rate = perLot(rows.filter(r => r.symbol_norm === f.symbol_norm)) ?? perLot(rows.filter(r => r.market === f.market));
+    return rate == null ? null : rate * f.volume;
+  }
 
   // Current recommended risk per trade, used as the trade's "planned risk" at entry.
   // The bootstrap is expensive, so it is recomputed at most every 30 seconds while outcomes keep changing.
@@ -211,6 +256,7 @@ export class Ingestor {
       // EA restarted and re-announced an open position: refresh raw fields only.
       const patch = {};
       for (const [k, v] of Object.entries(f)) if (v != null && existing[k] == null) patch[k] = v;
+      if (existing.commission_est == null) patch.commission_est = this.commissionEstimate(accountId, { ...existing, ...patch });
       if (p.sl != null) patch.sl_current = num(p.sl);
       if (p.tp != null) patch.tp_current = num(p.tp);
       this.store.updateTrade(existing.id, { ...patch, ...derive({ ...existing, ...patch }) });
@@ -219,7 +265,7 @@ export class Ingestor {
     const rec = this.recommendation();
     const now = Date.now();
     const t = { ...f, account_id: accountId, position_id: String(p.id), source: 'ea', status: 'open',
-      sl_current: num(p.sl), tp_current: num(p.tp),
+      commission_est: this.commissionEstimate(accountId, f), sl_current: num(p.sl), tp_current: num(p.tp),
       timeframe: entryTimeframe(p), chart_timeframes: JSON.stringify(p.chart_timeframes || []),
       planned_risk_pct: rec.perTrade, context: 'pending', created_at: now, updated_at: now };
     Object.assign(t, derive(t));

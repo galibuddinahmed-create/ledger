@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Store } from './db.js';
-import { Ingestor } from './ingest.js';
+import { Ingestor, DERIVE_VERSION } from './ingest.js';
 import { BridgeWatcher, defaultBridgeDir } from './watcher.js';
 import { readImportFile, importPositions } from './importer.js';
 import { findTerminals, installEa } from './ea-install.js';
@@ -384,6 +384,14 @@ app.on('second-instance', () => showWindow());
 app.whenReady().then(() => {
   store = new Store(dataDir());
   ingestor = new Ingestor(store, { onTradeOpened, onTradeClosed, onChange: notifyChange, onHeartbeat: notifyChange, onAccountAdded: notifyChange });
+  // An upgrade that changes how R is computed recomputes the whole journal once. Keep a copy of it as it was.
+  if (store.deriveVersion() < DERIVE_VERSION && store.get('SELECT COUNT(*) c FROM trades').c > 0) {
+    try {
+      fs.mkdirSync(path.join(store.dataDir, 'backups'), { recursive: true });
+      store.backupTo(path.join(store.dataDir, 'backups', backupFileName(`Before upgrade to ${app.getVersion()}`).replace(/\.zip$/, '.db')));
+    } catch (e) { console.error('pre-upgrade copy failed', e); }
+  }
+  ingestor.rederiveAll();
   watcher = new BridgeWatcher({
     dir: process.env.LEDGER_BRIDGE_DIR || defaultBridgeDir(),
     onEvent: (ev, file) => {

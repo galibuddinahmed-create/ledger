@@ -3,7 +3,7 @@
 // Every statistic carries its sample size and confidence range; figures come from shared/stats.js,
 // the same code the app's screens use.
 import { summarize, slices, rolling, sizing, recentVsExpected, orderTests, monteCarlo, mean, quantile, bootMeanCI, sum, riskAdjusted } from './stats.js';
-import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk } from './decisions.js';
+import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk, riskOf } from './decisions.js';
 import { exposureLegs } from './symbols.js';
 import { analysePatterns, analyseOptional, CONF_BAND_LABEL } from './patterns.js';
 
@@ -16,6 +16,7 @@ Rules:
 - Separate what the data shows (certain) from your interpretation (inference), and label which is which.
 - Edge and variance questions count trade decisions, not fills: one idea placed on several accounts is one decision.
 - R multiples are the common unit across accounts. Dollar figures only make sense per account.
+- 1R is what a trade loses if its initial stop is hit, commission included, so a full stop-out is about -1R and risk % includes commission.
 - Analysis and review only: never give trade signals, market calls or predictions about instruments.
 - Be concise. Lead with the answer, then the supporting numbers.`;
 
@@ -202,7 +203,8 @@ export function runTool(journal, name, input = {}, opts = {}) {
         opened: iso(t.open_time), closed: iso(t.close_time),
         requested_price: t.requested_price, entry_price: t.entry_price, exit_price: t.exit_price, exit_type: t.exit_type, partial_closes: !!t.partials,
         initial_stop: t.sl_initial, initial_target: t.tp_initial, stop_target_changes: ex.sltp,
-        balance_at_entry: t.balance_at_entry, risk_money: r3(t.risk_money), risk_pct: r3(t.risk_pct), planned_risk_pct: r3(t.planned_risk_pct),
+        balance_at_entry: t.balance_at_entry, risk_to_stop: r3(t.risk_money), risk_incl_commission: r3(riskOf(t)),
+        commission_estimated: t.status !== 'closed' && t.commission_est != null, risk_pct: r3(t.risk_pct), planned_risk_pct: r3(t.planned_risk_pct),
         gross_pnl: t.gross_pnl, commission: t.commission, swap: t.swap, net_pnl: r3(t.net_pnl), currency: t.account_currency, r: r3(t.r_multiple),
         spread_points: t.spread_points, slippage_pips: r3(t.slippage_pips), slippage_r: r3(t.slippage_r),
         mae_r: r3(t.mae_r), mfe_r: r3(t.mfe_r), held_to_plan: t.exit_type === 'manual' ? { status: t.held_status, r: r3(t.held_r) } : 'not a manual exit',
@@ -318,7 +320,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
           const ts = ft.filter(t => t.account_id === a.id);
           if (!ts.length) return null;
           const sl = ts.filter(t => t.slippage_pips != null);
-          const costsR = ts.filter(t => t.risk_money > 0).map(t => ((t.commission || 0) + (t.swap || 0) + (t.fee || 0)) / t.risk_money);
+          const costsR = ts.filter(t => riskOf(t) > 0).map(t => ((t.commission || 0) + (t.swap || 0) + (t.fee || 0)) / riskOf(t));
           return { account: acctName(j, a.id), broker: a.broker, fills: ts.length, avg_slippage_pips: sl.length ? r3(mean(sl.map(t => t.slippage_pips))) : null,
             slippage_n: sl.length, avg_cost_per_trade_r: r3(mean(costsR)), total_costs_r: r3(sum(costsR)) };
         }).filter(Boolean),

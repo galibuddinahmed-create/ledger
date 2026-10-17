@@ -5,7 +5,7 @@ import path from 'node:path';
 import { DEFAULT_SETTINGS } from '../shared/defaults.js';
 import { loadTrades } from '../shared/journal-read.js';
 
-const SCHEMA_VERSION = 2; // 2: trades.confidence
+const SCHEMA_VERSION = 3; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission)
 
 export { DEFAULT_SETTINGS };
 
@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS trades(
   requested_price REAL, entry_price REAL, exit_price REAL,
   sl_initial REAL, tp_initial REAL, sl_current REAL, tp_current REAL,
   exit_type TEXT, partials INTEGER NOT NULL DEFAULT 0,
-  balance_at_entry REAL, risk_money REAL, risk_pct REAL, planned_risk_pct REAL,
+  balance_at_entry REAL, risk_money REAL, commission_est REAL, risk_total REAL, risk_pct REAL, planned_risk_pct REAL,
   gross_pnl REAL, commission REAL, swap REAL, fee REAL, net_pnl REAL,
   r_multiple REAL,
   spread_points REAL, digits INTEGER, point REAL, tick_size REAL, tick_value REAL,
@@ -181,8 +181,14 @@ export class Store {
     // Columns added after the first release: CREATE TABLE IF NOT EXISTS leaves an existing journal as it was.
     const cols = new Set(this.db.prepare('PRAGMA table_info(trades)').all().map(c => c.name));
     if (!cols.has('confidence')) this.db.exec('ALTER TABLE trades ADD COLUMN confidence INTEGER');
+    if (!cols.has('commission_est')) this.db.exec('ALTER TABLE trades ADD COLUMN commission_est REAL');
+    if (!cols.has('risk_total')) this.db.exec('ALTER TABLE trades ADD COLUMN risk_total REAL');
     if (v < SCHEMA_VERSION) this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema',?)").run(String(SCHEMA_VERSION));
   }
+
+  // Version of the derived-figure rules the stored R, risk % etc. were computed with (see Ingestor.rederiveAll).
+  deriveVersion() { return Number(this.get("SELECT value FROM meta WHERE key='derive'")?.value || 0); }
+  setDeriveVersion(n) { this.run("INSERT OR REPLACE INTO meta(key,value) VALUES('derive',?)", [String(n)]); }
 
   seed() {
     const n = this.db.prepare('SELECT COUNT(*) c FROM tags').get().c;

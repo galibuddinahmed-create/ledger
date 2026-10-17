@@ -4,11 +4,14 @@
 
 const accountKey = t => t.account_id ?? `t${t.id}`;
 
+// Risk behind one R: the loss at the stop including commission (risk_total); older rows may only have risk_money.
+export const riskOf = t => (t.risk_total > 0 ? t.risk_total : t.risk_money);
+
 // R of one account's fills in a decision. Falls back to the plain average when money figures are missing.
 export function accountR(fills) {
   if (fills.length === 1) return fills[0].r_multiple;
-  if (fills.every(f => f.net_pnl != null && f.risk_money > 0)) {
-    return fills.reduce((a, f) => a + f.net_pnl, 0) / fills.reduce((a, f) => a + f.risk_money, 0);
+  if (fills.every(f => f.net_pnl != null && riskOf(f) > 0)) {
+    return fills.reduce((a, f) => a + f.net_pnl, 0) / fills.reduce((a, f) => a + riskOf(f), 0);
   }
   return fills.reduce((a, f) => a + f.r_multiple, 0) / fills.length;
 }
