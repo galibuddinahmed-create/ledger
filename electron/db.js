@@ -314,7 +314,7 @@ export class Store {
 
   upsertTerminal(t) {
     this.run(`INSERT INTO terminals(id,account_id,last_seen,ea_version,open_positions,path) VALUES(?,?,?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET account_id=excluded.account_id, last_seen=excluded.last_seen, ea_version=excluded.ea_version,
+      ON CONFLICT(id) DO UPDATE SET account_id=excluded.account_id, last_seen=MAX(COALESCE(last_seen, 0), excluded.last_seen), ea_version=excluded.ea_version,
       open_positions=excluded.open_positions, path=excluded.path`, [t.id, t.account_id, t.last_seen, t.ea_version, t.open_positions, t.path]);
   }
   listTerminals() {

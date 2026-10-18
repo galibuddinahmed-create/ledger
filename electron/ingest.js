@@ -228,7 +228,9 @@ export class Ingestor {
 
   onHeartbeat(ev) {
     const acct = this.store.ensureAccount({ ...ev.account, live: true });
-    this.store.upsertTerminal({ id: String(ev.terminal || ev.account?.login), account_id: acct.id, last_seen: Date.now(),
+    // when the bridge wrote it, not when Ledger read it: at start-up Ledger reads every old heartbeat file once
+    const sent = num(ev.sent);
+    this.store.upsertTerminal({ id: String(ev.terminal || ev.account?.login), account_id: acct.id, last_seen: sent ? Math.min(sent, Date.now()) : Date.now(),
       ea_version: ev.ea || null, open_positions: num(ev.open_positions), path: ev.terminal_path || null });
     this.hooks.onHeartbeat?.();
     return { id: null };

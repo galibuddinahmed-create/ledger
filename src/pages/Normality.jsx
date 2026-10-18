@@ -2,6 +2,7 @@ import React, { useMemo, useState, useEffect } from 'react';
 import { recentVsExpected, orderTests, monteCarlo, quantile } from '../../shared/stats.js';
 import { fR, fPct, fNum, isNum, api } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain } from '../components/ui.jsx';
+import { McMetrics, McLegend } from '../components/McMetrics.jsx';
 
 const money = n => '$' + Math.round(n).toLocaleString('en-US');
 
@@ -133,14 +134,17 @@ export default function Normality({ m, reload }) {
               </div>
               <div className="subhead">Final capital distribution</div>
               <ChartView config={mcDistCfg} height={180} />
-              <div className="subhead" style={{ marginTop: 20 }}>Stability of returns across all runs</div>
-              <Tiles>
-                <Tile l="Return ÷ drawdown, median" v={f2(mcRes.retDD[1])} d={`90% of runs: ${f2(mcRes.retDD[0])} to ${f2(mcRes.retDD[2])}`} />
-                <Tile l="Stability R², median" v={f2(mcRes.stability[1])} d={`90% of runs: ${f2(mcRes.stability[0])} to ${f2(mcRes.stability[2])}`} />
-                <Tile l="Sharpe per trade, median" v={f2(mcRes.sharpe[1])} d={`90% of runs: ${f2(mcRes.sharpe[0])} to ${f2(mcRes.sharpe[2])}`} />
-                <Tile l="Runs ending at a loss" v={fPct(mcRes.pLoss)} d={`over ${mcRes.trades} trades`} />
-              </Tiles>
-              <div className="scroll" style={{ marginTop: 14 }}>
+              <div className="subhead" style={{ marginTop: 24 }}>Each metric across all {mcRes.sims.toLocaleString('en-US')} runs</div>
+              <div className="note" style={{ marginBottom: 6 }}>
+                Every run reshuffles your {rs.length} closed decisions into {mcRes.trades} trades at {fPct(mcRes.riskPct, 2)} risk per trade. The runs treat
+                your past results as the true edge; with {rs.length} decisions that edge is itself uncertain, so real outcomes can spread wider than shown <Inference />.
+                {rs.length < m.settings.minSample && <span className="warn"> Fewer than {m.settings.minSample} decisions: read these as rough illustrations, not estimates.</span>}
+              </div>
+              <McLegend />
+              <McMetrics res={mcRes} n={rs.length} />
+              <div className="subhead" style={{ marginTop: 22 }}>Five whole runs side by side, ranked by final capital</div>
+              <div className="note">Each column is one run, so its numbers belong together. That is why they differ from the per-metric ranges above: the run with the 5th-percentile final capital need not have the 5th-percentile drawdown.</div>
+              <div className="scroll" style={{ marginTop: 10 }}>
                 <table>
                   <thead><tr><th>Metric</th><th className="num neg">Worst run</th><th className="num">5th pct</th><th className="num mid">Median</th><th className="num">95th pct</th><th className="num pos">Best run</th></tr></thead>
                   <tbody>{rows.map(([l, fn]) => <tr key={l}><td className="muted">{l}</td>{mcRes.cols.map((r, i) => <td key={i} className="num">{fn(r)}</td>)}</tr>)}</tbody>

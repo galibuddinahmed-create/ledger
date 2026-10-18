@@ -14,20 +14,23 @@ current journal as a `.zip` in the data folder's `backups` folder, so any restor
 
 ## 2. Connect MT5
 
-1. In Ledger, open **Settings → MT5 connection** and click **Install into all**. This copies the bridge EA
+1. In Ledger, open **Settings → MT5 connection** and click **Install into all**. This copies the bridge
    into every MT5 terminal on this PC.
-2. In each MT5 terminal you trade from: open the **Navigator** (Ctrl+N), right-click **Expert Advisors** →
-   **Refresh**, then drag **TradeJournalBridge** onto **one** chart. Any symbol and timeframe will do. Click OK.
-3. Within 30 seconds the terminal shows as connected in Ledger (green dot, bottom-left).
+2. Once in each MT5 terminal you trade from: open the **Navigator** (Ctrl+N), right-click **Services** →
+   **Refresh**, then right-click **LedgerBridge** → **Add service** → OK.
+3. Within 30 seconds the terminal shows as recording in Ledger (green dot, bottom-left).
 
-Keep that chart open. The EA only reads: it never opens, changes or closes trades, and it works whether
-Algo Trading is on or off. If MT5 or Ledger is closed for a while, nothing is lost. Events wait in the shared
-folder and are imported when both are running again.
+That's all. The bridge is an MT5 *service*: it runs in the background with no chart, so closing charts,
+switching profiles or applying templates can't remove it, and MT5 starts it again by itself every time it
+opens. It only reads: it never opens, changes or closes trades, and it works whether Algo Trading is on or off.
 
-If you switch MT5 profiles or templates, or close that chart, the bridge stops and Ledger stops hearing about
-closes (trades stay "open" in Ledger). Put TradeJournalBridge on a chart in every profile you use. When you
-re-attach it, it catches up with trades that closed meanwhile; importing the account's history report also
-closes them.
+If MT5 or Ledger is closed for a while, nothing is lost. Events wait in the shared folder and are imported when
+both are running again. When MT5 starts, the bridge also reports trades that opened and closed while it was
+closed (for example a pending order that filled and hit its stop).
+
+If an MT5 terminal is open but its bridge isn't reporting (the service was stopped or never added), Ledger shows
+a Windows notification and the bottom-left status turns red. In that MT5: Navigator → Services → right-click
+LedgerBridge → Start.
 
 ## 3. Every trade
 

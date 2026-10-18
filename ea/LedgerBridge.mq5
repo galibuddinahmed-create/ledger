@@ -1,23 +1,28 @@
 //+------------------------------------------------------------------+
-//| TradeJournalBridge.mq5                                           |
-//| Ledger trade journal bridge. Watches every position on this      |
-//| account and writes each event as a small JSON file into MT5's    |
-//| shared Common Files folder, where the Ledger app picks it up.    |
+//| LedgerBridge.mq5                                                 |
+//| Ledger trade journal bridge, as an MT5 service. Watches every    |
+//| position on the logged-in account and writes each event as a     |
+//| small JSON file into MT5's shared Common Files folder, where the |
+//| Ledger app picks it up.                                          |
 //|                                                                  |
 //| It never places, modifies or closes trades.                      |
-//| Attach it to ONE chart per terminal (any symbol, any timeframe). |
+//| A service has no chart, so closing charts or applying templates  |
+//| cannot remove it. Add it once per terminal (Navigator ->         |
+//| Services -> right-click LedgerBridge -> Add service); MT5 starts |
+//| it again by itself every time the terminal opens.                |
 //+------------------------------------------------------------------+
+#property service
 #property copyright   "Ledger"
-#property version     "1.00"
+#property version     "2.00"
 #property description "Ledger trade journal bridge. Sends every trade on this account to the Ledger app."
-#property description "Read-only: it never opens, changes or closes trades. Attach to one chart per terminal."
+#property description "Read-only service: add it once under Navigator > Services; it starts with MT5."
 
-input int InpTimerMs = 250;   // Tracking interval in milliseconds
-
-#define EA_VERSION   "1.1"
+#define EA_VERSION   "2.0"
 #define ROOT         "TradeJournal\\"
+#define TRACK_MS     250
 #define MAX_TICKS    200000
 #define CHUNK_MS     21600000   // read at most 6 hours of ticks per pass (long higher-timeframe trades)
+#define GUARD_SEC    15         // another instance's guard older than this is treated as gone
 
 //--- an open position being tracked
 struct TPos
@@ -61,11 +66,10 @@ int      g_seq = 0;
 double   g_heldLimitHours = 168.0;   // 7 days; set from the app
 bool     g_dirty = false;
 uint     g_lastSave = 0, g_lastHeartbeat = 0, g_lastConfig = 0, g_lastWatch = 0;
-bool     g_owner = false;
-
-//--- requested prices captured from trade requests / new orders (order ticket -> price)
-ulong    g_reqOrder[];
-double   g_reqPrice[];
+long     g_lastAlive = 0;            // server ms of the last pass, saved so a restart can find trades it missed
+double   g_token = 0;                // this instance's id in the one-bridge-per-account guard
+bool     g_quit = false;
+bool     g_waitPrinted = false;
 
 //+------------------------------------------------------------------+
 //| helpers                                                          |
@@ -94,6 +98,7 @@ int ServerOffsetSec()
   }
 long ToUtcMs(long serverMsc) { return serverMsc - (long)ServerOffsetSec() * 1000; }
 long NowUtcMs() { return (long)TimeGMT() * 1000; }
+long NowServerMs() { return (long)TimeTradeServer() * 1000; }
 
 string Sanitize(string s)
   {
@@ -171,7 +176,8 @@ string SymbolJson(string sym)
           ",\"tick_value\":" + JD(SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_VALUE_LOSS), 8);
   }
 
-//--- open charts of this symbol (M5 to monthly are the trader's entry timeframes; the lowest open one is the guess)
+//--- open charts of this symbol (M5 to monthly are the trader's entry timeframes; the lowest open one is the guess).
+//--- The order comment (QuickLot writes e.g. "h4") takes priority in the app; this is the fallback.
 string ChartTimeframesJson(string sym, string &best)
   {
    string arr = "";
@@ -203,6 +209,20 @@ double RiskMoney(string sym, int dir, double volume, double entry, double sl)
    return MathAbs(profit);
   }
 
+// Requested price of a market order: the quote (ask to buy, bid to sell) when the order reached the server,
+// from tick history, so it also works for trades found after a restart.
+double QuoteAtOrder(ulong order, string sym, int dir)
+  {
+   if(!HistoryOrderSelect(order)) return 0;
+   long setup = HistoryOrderGetInteger(order, ORDER_TIME_SETUP_MSC);
+   if(setup <= 0) return 0;
+   MqlTick ticks[];
+   int n = CopyTicksRange(sym, ticks, COPY_TICKS_INFO, (ulong)(setup - 600000), (ulong)setup);
+   if(n <= 0) return 0;
+   double px = (dir > 0 ? ticks[n - 1].ask : ticks[n - 1].bid);
+   return (px > 0 ? px : 0);
+  }
+
 int FindPos(long id)   { for(int i = 0; i < ArraySize(g_pos); i++) if(g_pos[i].id == id) return i; return -1; }
 int FindWatch(long id) { for(int i = 0; i < ArraySize(g_watch); i++) if(g_watch[i].id == id) return i; return -1; }
 
@@ -221,19 +241,34 @@ void RemoveWatch(int i)
    g_dirty = true;
   }
 
-void RememberRequest(ulong order, double price)
+//+------------------------------------------------------------------+
+//| one bridge per account                                           |
+//+------------------------------------------------------------------+
+// A service can be added more than once, and two copies would double-report every trade. Each copy writes its own
+// token and a timestamp into terminal global variables every pass; a copy that finds another live token stops.
+string GuardName() { return "LedgerBridge.svc." + JL(g_login); }
+
+bool HoldGuard()
   {
-   if(order == 0 || price <= 0) return;
-   int n = ArraySize(g_reqOrder);
-   for(int i = 0; i < n; i++) if(g_reqOrder[i] == order) { g_reqPrice[i] = price; return; }
-   if(n >= 200) { ArrayRemove(g_reqOrder, 0, 1); ArrayRemove(g_reqPrice, 0, 1); n--; }
-   ArrayResize(g_reqOrder, n + 1); ArrayResize(g_reqPrice, n + 1);
-   g_reqOrder[n] = order; g_reqPrice[n] = price;
+   string gv = GuardName(), gt = gv + ".t";
+   double now = (double)TimeLocal();
+   if(GlobalVariableCheck(gv) && GlobalVariableGet(gv) != g_token &&
+      GlobalVariableCheck(gt) && now - GlobalVariableGet(gt) < GUARD_SEC) return false;
+   if(!GlobalVariableCheck(gv)) GlobalVariableTemp(gv);
+   if(!GlobalVariableCheck(gt)) GlobalVariableTemp(gt);
+   GlobalVariableSet(gv, g_token);
+   GlobalVariableSet(gt, now);
+   return true;
   }
-double RequestedFor(ulong order)
+
+void ReleaseGuard()
   {
-   for(int i = 0; i < ArraySize(g_reqOrder); i++) if(g_reqOrder[i] == order) return g_reqPrice[i];
-   return 0;
+   string gv = GuardName();
+   if(GlobalVariableCheck(gv) && GlobalVariableGet(gv) == g_token)
+     {
+      GlobalVariableDel(gv);
+      GlobalVariableDel(gv + ".t");
+     }
   }
 
 //+------------------------------------------------------------------+
@@ -244,6 +279,7 @@ void SaveState()
    int h = FileOpen(g_stateFile, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON, 0, CP_UTF8);
    if(h == INVALID_HANDLE) return;
    FileWriteString(h, "V|1|" + JL(g_seq) + "\n");
+   FileWriteString(h, "L|" + JL(g_lastAlive) + "\n");
    for(int i = 0; i < ArraySize(g_pos); i++)
      {
       TPos p = g_pos[i];
@@ -266,6 +302,7 @@ void LoadState()
   {
    ArrayResize(g_pos, 0);
    ArrayResize(g_watch, 0);
+   g_lastAlive = 0;
    if(!FileIsExist(g_stateFile, FILE_COMMON)) return;
    int h = FileOpen(g_stateFile, FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON, 0, CP_UTF8);
    if(h == INVALID_HANDLE) return;
@@ -276,6 +313,7 @@ void LoadState()
       int n = StringSplit(line, '|', f);
       if(n < 2) continue;
       if(f[0] == "V" && n >= 3) g_seq = (int)StringToInteger(f[2]);
+      else if(f[0] == "L") g_lastAlive = StringToInteger(f[1]);
       else if(f[0] == "P" && n >= 18)
         {
          TPos p;
@@ -332,7 +370,7 @@ void ReadConfig()
 void UpdateExtremes(TPos &p, long untilMsc = 0)
   {
    MqlTick ticks[];
-   long nowSrv = (long)TimeTradeServer() * 1000;
+   long nowSrv = NowServerMs();
    long limit = (untilMsc > 0 ? untilMsc : nowSrv + 60000);
    long from = (p.lastTickMsc > 0 ? p.lastTickMsc + 1 : p.openMsc);
    if(from > limit) return;
@@ -509,7 +547,7 @@ bool TrySendClose(TPos &p)
    int digits = (int)SymbolInfoInteger(p.symbol, SYMBOL_DIGITS);
    double vin = 0, vout = 0, pin = 0, pout = 0, gross = 0, comm = 0, swap = 0, fee = 0;
    long firstIn = 0, lastOut = 0, lastReason = -1;
-   string deals = "";
+   string deals = "", comment = "";
    for(int i = 0; i < total; i++)
      {
       ulong t = HistoryDealGetTicket(i);
@@ -520,7 +558,11 @@ bool TrySendClose(TPos &p)
       comm  += HistoryDealGetDouble(t, DEAL_COMMISSION);
       swap  += HistoryDealGetDouble(t, DEAL_SWAP);
       fee   += HistoryDealGetDouble(t, DEAL_FEE);
-      if(e == DEAL_ENTRY_IN) { vin += v; pin += v * px; if(firstIn == 0 || tm < firstIn) firstIn = tm; }
+      if(e == DEAL_ENTRY_IN)
+        {
+         vin += v; pin += v * px;
+         if(firstIn == 0 || tm < firstIn) { firstIn = tm; comment = HistoryDealGetString(t, DEAL_COMMENT); }
+        }
       else if(e == DEAL_ENTRY_OUT || e == DEAL_ENTRY_OUT_BY || e == DEAL_ENTRY_INOUT)
         {
          vout += v; pout += v * px;
@@ -543,6 +585,7 @@ bool TrySendClose(TPos &p)
                  ",\"fee\":" + JD(fee, 2) +
                  ",\"exit_reason\":" + JS(reason) +
                  ",\"held_tracking\":" + (watch ? "true" : "false") +
+                 ",\"comment\":" + JS(comment) +
                  ",\"deals\":[" + deals + "]}";
    SendEvent("close", json);
    if(watch)
@@ -579,7 +622,7 @@ void StartTracking(ulong ticket, bool announce)
    p.requested = 0;
    string comment = PositionGetString(POSITION_COMMENT);
    long magic = PositionGetInteger(POSITION_MAGIC);
-   // requested price: pending order price, else the captured request/quote for the opening order
+   // requested price: pending order price, else the quote when the market order reached the server
    ulong order = (ulong)p.id;      // the position ID is the ticket of the order that opened it
    if(HistoryOrderSelect(order))
      {
@@ -588,9 +631,9 @@ void StartTracking(ulong ticket, bool announce)
       if(p.slInit <= 0) p.slInit = HistoryOrderGetDouble(order, ORDER_SL);
       if(p.tpInit <= 0) p.tpInit = HistoryOrderGetDouble(order, ORDER_TP);
      }
-   if(p.requested <= 0) p.requested = RequestedFor(order);
-   p.riskMoney = RiskMoney(p.symbol, p.dir, p.volume, p.entry, p.slInit);
    SymbolSelect(p.symbol, true);
+   if(p.requested <= 0) p.requested = QuoteAtOrder(order, p.symbol, p.dir);
+   p.riskMoney = RiskMoney(p.symbol, p.dir, p.volume, p.entry, p.slInit);
    UpdateExtremes(p);
    int k = ArraySize(g_pos); ArrayResize(g_pos, k + 1); g_pos[k] = p;
    g_dirty = true;
@@ -632,7 +675,7 @@ void Reconcile()
          g_pos[k].outDeals = ReportPartials(g_pos[k]);
          changed = true;
         }
-      if(changed) { SendUpdate(g_pos[k], (long)TimeTradeServer() * 1000); g_dirty = true; }
+      if(changed) { SendUpdate(g_pos[k], NowServerMs()); g_dirty = true; }
      }
    // 3) tracked positions that are gone have closed
    for(int k = ArraySize(g_pos) - 1; k >= 0; k--)
@@ -653,12 +696,102 @@ void Reconcile()
   }
 
 //+------------------------------------------------------------------+
+//| trades that opened and closed while the bridge was not running   |
+//+------------------------------------------------------------------+
+// Balance just after a deal at fromMsc: today's balance minus every deal booked after it (trades, swaps, deposits).
+double BalanceAfter(long fromMsc)
+  {
+   double bal = AccountInfoDouble(ACCOUNT_BALANCE);
+   if(!HistorySelect((datetime)(fromMsc / 1000), TimeTradeServer() + 86400)) return bal;
+   for(int i = HistoryDealsTotal() - 1; i >= 0; i--)
+     {
+      ulong t = HistoryDealGetTicket(i);
+      if(HistoryDealGetInteger(t, DEAL_TIME_MSC) <= fromMsc) continue;
+      bal -= HistoryDealGetDouble(t, DEAL_PROFIT) + HistoryDealGetDouble(t, DEAL_COMMISSION) +
+             HistoryDealGetDouble(t, DEAL_SWAP) + HistoryDealGetDouble(t, DEAL_FEE);
+     }
+   return bal;
+  }
+
+// A closed position rebuilt from history the way it looked at its first fill, as the bridge would have seen it then.
+bool PosFromHistory(long id, TPos &p)
+  {
+   if(!HistorySelectByPosition(id)) return false;
+   ulong first = 0;
+   long firstMsc = 0;
+   for(int i = 0; i < HistoryDealsTotal(); i++)
+     {
+      ulong t = HistoryDealGetTicket(i);
+      if(HistoryDealGetInteger(t, DEAL_ENTRY) != DEAL_ENTRY_IN) continue;
+      long tm = HistoryDealGetInteger(t, DEAL_TIME_MSC);
+      if(first == 0 || tm < firstMsc) { first = t; firstMsc = tm; }
+     }
+   if(first == 0) return false;
+   p.id = id;
+   p.symbol = HistoryDealGetString(first, DEAL_SYMBOL);
+   p.dir = (HistoryDealGetInteger(first, DEAL_TYPE) == DEAL_TYPE_BUY ? 1 : -1);
+   p.entry = HistoryDealGetDouble(first, DEAL_PRICE);
+   p.volume = HistoryDealGetDouble(first, DEAL_VOLUME);
+   p.openMsc = firstMsc;
+   p.slInit = 0; p.tpInit = 0; p.requested = 0;
+   ulong order = (ulong)HistoryDealGetInteger(first, DEAL_ORDER);
+   if(HistoryOrderSelect(order))
+     {
+      long ot = HistoryOrderGetInteger(order, ORDER_TYPE);
+      if(ot != ORDER_TYPE_BUY && ot != ORDER_TYPE_SELL) p.requested = HistoryOrderGetDouble(order, ORDER_PRICE_OPEN);
+      p.slInit = HistoryOrderGetDouble(order, ORDER_SL);
+      p.tpInit = HistoryOrderGetDouble(order, ORDER_TP);
+     }
+   SymbolSelect(p.symbol, true);
+   if(p.requested <= 0) p.requested = QuoteAtOrder(order, p.symbol, p.dir);
+   p.sl = p.slInit; p.tp = p.tpInit;
+   p.mae = 0; p.mfe = 0; p.lastTickMsc = 0; p.outDeals = 0; p.missingSince = 0;
+   p.riskMoney = RiskMoney(p.symbol, p.dir, p.volume, p.entry, p.slInit);
+   p.balance = BalanceAfter(firstMsc);
+   return true;
+  }
+
+// E.g. a pending order that filled and hit its stop while MT5 was closed. Reported like a close the bridge had been
+// waiting for; the app builds the trade from the close event.
+void Backfill(long sinceMsc)
+  {
+   if(sinceMsc <= 0) return;
+   long from = sinceMsc - 120000;
+   if(!HistorySelect((datetime)(from / 1000), TimeTradeServer() + 86400)) return;
+   long ids[];
+   for(int i = 0; i < HistoryDealsTotal(); i++)
+     {
+      ulong t = HistoryDealGetTicket(i);
+      if(HistoryDealGetInteger(t, DEAL_ENTRY) != DEAL_ENTRY_IN) continue;
+      long type = HistoryDealGetInteger(t, DEAL_TYPE);
+      if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL) continue;
+      if(HistoryDealGetInteger(t, DEAL_TIME_MSC) < from) continue;
+      long id = HistoryDealGetInteger(t, DEAL_POSITION_ID);
+      bool seen = false;
+      for(int k = 0; k < ArraySize(ids); k++) if(ids[k] == id) { seen = true; break; }
+      if(!seen) { int n = ArraySize(ids); ArrayResize(ids, n + 1); ids[n] = id; }
+     }
+   int found = 0;
+   for(int k = 0; k < ArraySize(ids); k++)
+     {
+      if(FindPos(ids[k]) >= 0 || IsOpen(ids[k])) continue;     // tracked or still open: the normal path handles it
+      long closeMsc = CloseTimeMsc(ids[k]);
+      if(closeMsc <= 0) continue;
+      TPos p;
+      if(!PosFromHistory(ids[k], p)) continue;
+      CatchUpTo(p, closeMsc);
+      if(TrySendClose(p)) found++;
+     }
+   if(found > 0) PrintFormat("Ledger bridge: reported %d trade(s) that opened and closed while the bridge was not running.", found);
+  }
+
+//+------------------------------------------------------------------+
 //| held-to-plan after manual exits                                  |
 //+------------------------------------------------------------------+
 void ProcessWatches()
   {
    g_lastWatch = GetTickCount();
-   long nowSrv = (long)TimeTradeServer() * 1000;
+   long nowSrv = NowServerMs();
    for(int i = ArraySize(g_watch) - 1; i >= 0; i--)
      {
       TWatch w = g_watch[i];
@@ -714,37 +847,58 @@ void WriteHeartbeat()
   }
 
 //+------------------------------------------------------------------+
-int OnInit()
+//| session: the account the terminal is logged into                 |
+//+------------------------------------------------------------------+
+void EndSession()
   {
-   g_login = AccountInfoInteger(ACCOUNT_LOGIN);
-   if(g_login == 0) { Print("Ledger bridge: not logged in yet, waiting."); EventSetTimer(5); return INIT_SUCCEEDED; }
-   g_server = AccountInfoString(ACCOUNT_SERVER);
+   if(g_login == 0) return;
+   SaveState();
+   ReleaseGuard();
+   g_login = 0;
+   g_server = "";
+   ArrayResize(g_pos, 0);
+   ArrayResize(g_watch, 0);
+  }
+
+// Starts tracking the logged-in account, or switches when the terminal changes account (an EA was restarted by MT5
+// on a login change; a service is not). Returns false while there is no account to track yet.
+bool EnsureSession()
+  {
+   long login = AccountInfoInteger(ACCOUNT_LOGIN);
+   string server = AccountInfoString(ACCOUNT_SERVER);
+   if(login == g_login && server == g_server && login != 0) return true;
+   if(g_login != 0) EndSession();
+   if(login == 0 || !TerminalInfoInteger(TERMINAL_CONNECTED))
+     {
+      if(!g_waitPrinted) { Print("Ledger bridge: waiting for MT5 to log in to an account."); g_waitPrinted = true; }
+      return false;
+     }
+   g_waitPrinted = false;
+   g_login = login;
+   g_server = server;
    string dp = TerminalInfoString(TERMINAL_DATA_PATH);
    string parts[];
    int np = StringSplit(dp, '\\', parts);
    g_terminalId = (np > 0 ? parts[np - 1] : "terminal") + "_" + JL(g_login);
 
-   // one bridge per terminal: a second copy on another chart would double-report every trade
-   string gv = "LedgerBridge.owner." + JL(g_login);
-   if(GlobalVariableCheck(gv))
+   if(!HoldGuard())
      {
-      long owner = (long)GlobalVariableGet(gv);
-      if(owner != ChartID() && ChartSymbol(owner) != "")
-        {
-         Alert("Ledger bridge is already running on another chart in this terminal. This copy will be removed.");
-         ExpertRemove();
-         return INIT_SUCCEEDED;
-        }
+      PrintFormat("Ledger bridge: another LedgerBridge service is already running for account %I64d. This copy stops; remove it under Navigator > Services.", g_login);
+      g_login = 0;
+      g_quit = true;
+      return false;
      }
-   GlobalVariableSet(gv, (double)ChartID());
-   g_owner = true;
 
    FolderCreate(ROOT + "inbox", FILE_COMMON);
    FolderCreate(ROOT + "heartbeat", FILE_COMMON);
    FolderCreate(ROOT + "state", FILE_COMMON);
-   g_stateFile = ROOT + "state\\" + JL(g_login) + "_" + Sanitize(g_server) + ".txt";
+   g_stateFile = ROOT + "state\\svc_" + JL(g_login) + "_" + Sanitize(g_server) + ".txt";
+   // first start after the chart EA (1.x): carry over its open positions and held-to-plan watches
+   string eaState = ROOT + "state\\" + JL(g_login) + "_" + Sanitize(g_server) + ".txt";
+   if(!FileIsExist(g_stateFile, FILE_COMMON) && FileIsExist(eaState, FILE_COMMON)) FileCopy(eaState, FILE_COMMON, g_stateFile, FILE_COMMON);
    ReadConfig();
    LoadState();
+   Sleep(2000);   // let positions and history finish loading after the connection
 
    // Re-announce open positions (the app ignores duplicates) and catch closes that happened while MT5 was off.
    // Positions that closed meanwhile are brought up to their close time in Reconcile, never past it.
@@ -760,59 +914,45 @@ int OnInit()
       else SendOpen(g_pos[k], PositionGetString(POSITION_COMMENT), PositionGetInteger(POSITION_MAGIC));
      }
    Reconcile();
+   Backfill(g_lastAlive);
+   g_lastAlive = NowServerMs();
    SaveState();
    WriteHeartbeat();
-   EventSetMillisecondTimer(MathMax(50, InpTimerMs));
    PrintFormat("Ledger bridge %s running: account %I64d on %s, %d open position(s) tracked.", EA_VERSION, g_login, g_server, ArraySize(g_pos));
-   return INIT_SUCCEEDED;
+   return true;
   }
 
-void OnDeinit(const int reason)
+// One pass of the tracking loop. Returns false when this copy must stop.
+bool Step()
   {
-   EventKillTimer();
-   if(g_login != 0 && g_owner)
+   if(!HoldGuard())
      {
-      SaveState();
-      string gv = "LedgerBridge.owner." + JL(g_login);
-      if(GlobalVariableCheck(gv) && (long)GlobalVariableGet(gv) == ChartID()) GlobalVariableDel(gv);
+      PrintFormat("Ledger bridge: another LedgerBridge service took over account %I64d. This copy stops.", g_login);
+      return false;
      }
-  }
-
-void OnTimer()
-  {
-   if(g_login == 0)
-     {
-      if(AccountInfoInteger(ACCOUNT_LOGIN) != 0) { EventKillTimer(); OnInit(); }
-      return;
-     }
-   if(!g_owner) return;
    for(int k = 0; k < ArraySize(g_pos); k++) if(IsOpen(g_pos[k].id)) UpdateExtremes(g_pos[k]);
    Reconcile();
+   g_lastAlive = NowServerMs();
    uint now = GetTickCount();
    if(ArraySize(g_watch) > 0 && now - g_lastWatch >= 1000) ProcessWatches();
-   if(now - g_lastHeartbeat >= 30000) WriteHeartbeat();
+   if(now - g_lastHeartbeat >= 30000) { WriteHeartbeat(); SaveState(); }
    if(now - g_lastConfig >= 60000) ReadConfig();
    if(g_dirty && now - g_lastSave >= 5000) SaveState();
+   return true;
   }
 
-void OnTick() { }
-
-// Requested prices for market orders: the request price, or the quote when the order reached the server.
-void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request, const MqlTradeResult &result)
+//+------------------------------------------------------------------+
+void OnStart()
   {
-   if(trans.type == TRADE_TRANSACTION_REQUEST)
+   MathSrand((uint)(GetMicrosecondCount() & 0x7FFFFFFF) ^ GetTickCount());
+   g_token = 1.0 + MathRand() * 32768.0 + MathRand();
+   PrintFormat("Ledger bridge service %s started.", EA_VERSION);
+   while(!IsStopped() && !g_quit)
      {
-      if(request.action == TRADE_ACTION_DEAL && request.position == 0 && request.price > 0) RememberRequest(result.order, request.price);
+      if(EnsureSession() && !Step()) { g_login = 0; break; }
+      Sleep(g_login != 0 ? TRACK_MS : 1000);
      }
-   else if(trans.type == TRADE_TRANSACTION_ORDER_ADD)
-     {
-      if((trans.order_type == ORDER_TYPE_BUY || trans.order_type == ORDER_TYPE_SELL) && RequestedFor(trans.order) <= 0 && trans.position == 0)
-        {
-         MqlTick t;
-         if(SymbolInfoTick(trans.symbol, t)) RememberRequest(trans.order, trans.order_type == ORDER_TYPE_BUY ? t.ask : t.bid);
-        }
-     }
-   // react to new deals immediately rather than waiting for the next timer tick
-   if(trans.type == TRADE_TRANSACTION_DEAL_ADD && g_owner && g_login != 0) Reconcile();
+   EndSession();
+   Print("Ledger bridge service stopped.");
   }
 //+------------------------------------------------------------------+

@@ -83,23 +83,25 @@ Why not fork TradeSlate: this spec's core (trade decisions across accounts, R-fi
 
 Goal: capture every trade with full context, and review it. Without this, no later module has trustworthy data.
 
-## 1.1 MT5 real-time bridge (EA, MQL5)
+## 1.1 MT5 real-time bridge (MQL5 service)
 
-- `OnTradeTransaction()` detects opens, partial closes, closes, SL/TP modifications
-- Tick-by-tick floating P/L per open position → MAE/MFE reported at close
+- **Runs as an MT5 service, not on a chart:** added once per terminal (Navigator → Services → Add service), it has no chart to close or template to lose, and MT5 restarts it with the terminal. (Until 1.5 it was a chart EA, and closing its chart or applying a template silently stopped it.)
+- Polls the terminal every 250 ms: detects opens, partial closes, closes, SL/TP modifications
+- Every tick of each open position, from tick history → MAE/MFE reported at close
+- On start it reports trades that opened and closed while it was not running (e.g. a pending order filled and stopped out while MT5 was closed)
 - Reads the setup timeframe from the order comment when it names one (the QuickLot position sizer writes e.g. "h4"), otherwise guesses it from the lowest open chart of the symbol; the entry prompt can change it. MT5 report imports read the opening order's comment the same way
-- Reads account ID, risk at entry (from SL distance and lot size; the app adds the commission), requested vs. filled price, spread, commission and swap
+- Reads account ID, risk at entry (from SL distance and lot size; the app adds the commission), requested vs. filled price (requested = the order's price for pending orders, the quote when the order reached the server for market orders), spread, commission and swap
 - Records every stop/target modification
 - **After a manual exit, keeps tracking the price** until the original stop or target would have been hit (or a time limit, default 7 days), and reports the held-to-plan result
 - **Connection method — DECIDED: shared folder.** The EA writes each event as a small file into MT5's shared Common Files folder (`%APPDATA%\MetaQuotes\Terminal\Common\Files\TradeJournal\`). The app watches that folder, picks up each file within a second, imports it, and archives it
   - Every MT5 terminal on the computer shares this folder, so all accounts work with no per-terminal setup
   - No MT5 settings to change (no allowed-URL whitelist), no network ports
   - **Nothing is lost if the app is closed:** files wait in the folder and are imported the next time the app starts
-  - The EA also writes a heartbeat file every 30 seconds; the app shows each terminal's EA as connected/disconnected
-- The same EA runs on every MT5 terminal/account. Each payload carries the account ID and broker, so all accounts feed one journal
+  - The bridge also writes a heartbeat file every 30 seconds. The app checks every minute which MT5 terminals are open; one that is open with no heartbeat for 2 minutes gets a Windows notification (at most hourly) and shows red in the sidebar
+- The same bridge runs on every MT5 terminal/account. Each payload carries the account ID and broker, so all accounts feed one journal
 - New accounts are registered automatically the first time they send a trade
 - Non-MT5 platforms are covered by file import (1.5) until a bridge exists for them
-- No chart UI and no screenshot capture. The EA only detects and sends data; all human input happens in the app
+- No chart UI and no screenshot capture. The bridge only detects and sends data; all human input happens in the app
 
 ## 1.2 Quick-entry prompt (app)
 
@@ -214,8 +216,8 @@ All from EA data; every figure shows n, and comparisons show confidence interval
 ### Range of outcomes and stability of returns
 
 - Monte Carlo at the recommended risk per trade: sample paths with the **best, median and worst** of 1,000 runs highlighted; final capital distribution; probability of profit; median, 95th percentile and worst max drawdown
-- Comparison table (worst / 5th pct / median / 95th pct / best): total return, max drawdown, return ÷ max drawdown, Sharpe and Sortino per trade, Ulcer index, stability (R² of log equity), longest losing streak, longest time underwater
-- Summary tiles: median and 90% range of return ÷ drawdown, stability and Sharpe across all runs; share of runs ending at a loss
+- **One card per metric** (stability, return ÷ max drawdown, max drawdown, Ulcer index, Sharpe and Sortino per trade, total return, longest losing streak, longest time underwater): what it measures in plain words; the median run, the middle 90% of runs and the best/worst run; a range bar against rule-of-thumb zones (e.g. stability: falling / choppy / moderate / smooth) with the share of runs in each zone; and a plain reading of the numbers, labelled as inference. The zones are conventions for reading the numbers, not statistical tests. The section states how many decisions the runs are built from and that the true edge is uncertain, so real outcomes can spread wider
+- Comparison table of five whole runs ranked by final capital (worst / 5th pct / median / 95th pct / best), with a note that a column's numbers belong to one run and so differ from the per-metric ranges
 - Note: best and worst are single extreme runs that change on every re-run; the percentile columns are the reliable comparison. The gap between them shows how much of a result is down to trade order alone
 
 ## 2.5 Trade review

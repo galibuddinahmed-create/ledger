@@ -292,3 +292,38 @@ textarea.input { font-family: var(--sans); width: 100%; resize: vertical; min-he
 @media (max-width: 1100px) { .prow { grid-template-columns: 110px minmax(0, 1fr) 70px 130px; } }
 .explain { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; line-height: 1.65; }
 .explain b { color: var(--text); }
+
+/* Monte Carlo metric cards (Is my curve normal? > Range of outcomes) */
+.mcm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }
+.mcm { background: var(--surface2); border: 1px solid var(--line); border-radius: 10px; padding: 16px 16px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.mcm-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.mcm-title { font-size: 14.5px; font-weight: 600; }
+.mcm-sub { font-size: 11.5px; color: var(--muted); font-family: var(--mono); margin-top: 2px; }
+.mcm-chip { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+.mcm-what { font-size: 12.5px; line-height: 1.55; color: var(--muted); }
+.mcm-nums { display: flex; gap: 8px 22px; flex-wrap: wrap; align-items: flex-end; }
+.mcm-nums .k { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+.mcm-nums .v { font-family: var(--mono); font-size: 22px; font-weight: 500; line-height: 1.1; }
+.mcm-nums .v2 { font-family: var(--mono); font-size: 13px; line-height: 1.6; }
+.mcm-strip { position: relative; height: 22px; border-radius: 6px; background: var(--surface); overflow: hidden; margin-top: 2px; }
+.mcm-strip .zone { position: absolute; top: 0; bottom: 0; }
+.mcm-strip .r90 { position: absolute; top: 9px; height: 4px; border-radius: 2px; background: var(--text); opacity: .4; }
+.mcm-strip .r50 { position: absolute; top: 6px; height: 10px; border-radius: 3px; background: var(--text); opacity: .7; }
+.mcm-strip .ext { position: absolute; top: 8px; width: 6px; height: 6px; border-radius: 50%; border: 1.5px solid var(--text); opacity: .55; box-sizing: border-box; }
+.mcm-strip .med { position: absolute; top: 2px; bottom: 2px; width: 3px; border-radius: 2px; background: var(--gold); box-shadow: 0 0 0 2px var(--surface2); }
+.mcm-ticks { position: relative; height: 14px; margin-top: -4px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.mcm-ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.mcm-ticks span.first { transform: none; }
+.mcm-ticks span.last { transform: translateX(-100%); }
+.mcm-shares { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; }
+.mcm-shares i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.mcm-shares b { font-family: var(--mono); font-weight: 500; }
+.mcm-read { font-size: 13px; line-height: 1.6; border-top: 1px solid var(--line); padding-top: 10px; margin-top: auto; }
+.mcm-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; font-size: 11.5px; color: var(--muted); margin: 4px 0 12px; }
+.mcm-legend i { display: inline-block; vertical-align: middle; margin-right: 6px; }
+.mcm-legend .l90 { width: 22px; height: 4px; border-radius: 2px; background: var(--text); opacity: .4; }
+.mcm-legend .l50 { width: 16px; height: 10px; border-radius: 3px; background: var(--text); opacity: .7; }
+.mcm-legend .lmed { width: 3px; height: 14px; border-radius: 2px; background: var(--gold); }
+.mcm-legend .lext { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--text); opacity: .55; }
+.mcm-legend .lzone { width: 30px; height: 12px; border-radius: 3px; background: linear-gradient(90deg,
+  color-mix(in srgb, var(--neg) 22%, transparent) 0 33%, color-mix(in srgb, var(--gold) 22%, transparent) 33% 66%, color-mix(in srgb, var(--pos) 22%, transparent) 66%); }

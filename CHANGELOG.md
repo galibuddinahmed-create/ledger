@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.5.1 — 2026-10-18
+- *Is my curve normal? → Range of outcomes*: the one-line "stability of returns" tiles are replaced by a card for
+  each Monte Carlo metric (stability, return ÷ max drawdown, max drawdown, Ulcer, Sharpe, Sortino, total return,
+  losing streak, time underwater). Each card says what the metric measures, gives the median run, the middle 90%
+  and the best/worst run, draws the runs against rule-of-thumb zones with the share of runs in each, and reads
+  the numbers in plain words (e.g. whether up or down is close to a coin toss, what a 1-in-20 losing streak costs
+  at your risk per trade). The five-run table stays, with a note on why its numbers differ from the cards.
+
+## 1.5.0 — 2026-10-17
+- The MT5 bridge is now a service (LedgerBridge 2.0) instead of an EA on a chart. It runs in the background,
+  so closing charts, switching profiles or applying templates can no longer stop it, and MT5 starts it again by
+  itself every time the terminal opens. Set up once per terminal: *Settings → MT5 connection → Install into
+  all*, then in MT5 Navigator → Services → right-click LedgerBridge → Add service. Installing removes the old
+  TradeJournalBridge EA files; take the old bridge off its chart.
+- When MT5 starts, the bridge reports trades that opened and closed while it was not running (e.g. a pending
+  order that filled and hit its stop while MT5 was closed). Before, only an MT5 report import found those.
+- Requested price for market orders is now the quote when the order reached the server, read from tick history.
+- Ledger checks every minute which MT5 terminals are open. One that is open with no bridge reporting for
+  2 minutes gets a Windows notification (at most once an hour) and the sidebar turns red; Settings → MT5
+  connection shows each terminal as recording / not recording.
+- Fix: at start-up, old heartbeat files no longer show a terminal as connected for a minute and a half.
+
 ## 1.4.2 — 2026-10-17
 - 1R now includes commission: it is what a trade loses if its initial stop is hit, commission in and out included,
   the way QuickLot sizes a trade. A full stop-out is -1R (it showed about -1.1R on FX), and the actual risk % now

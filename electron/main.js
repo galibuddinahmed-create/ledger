@@ -7,7 +7,8 @@ import { Store } from './db.js';
 import { Ingestor, DERIVE_VERSION } from './ingest.js';
 import { BridgeWatcher, defaultBridgeDir } from './watcher.js';
 import { readImportFile, importPositions } from './importer.js';
-import { findTerminals, installEa } from './ea-install.js';
+import { findTerminals, installBridge } from './ea-install.js';
+import { runningTerminals, terminalStatus } from './mt5-watch.js';
 import { tradesToCsv } from './export.js';
 import { createBackupZip, extractBackupZip, inspectDb, swapInJournal, backupFileName, fmtSize } from './backup.js';
 import { AiService, ANTHROPIC_MODELS, reviewPrompt } from './ai.js';
@@ -171,6 +172,32 @@ function onTradeClosed(tradeId) {
   send('prompt:exit', payload);
   const r = t.r_multiple != null ? `${t.r_multiple > 0 ? '+' : ''}${t.r_multiple.toFixed(2)}R` : 'closed';
   if (shouldNotify()) queueNotification({ title: `${t.symbol} ${t.direction} closed · ${r}`, body: 'Click to add exit notes and rule flags.', channel: 'prompt:exit', payload });
+}
+
+// ---------- open MT5 terminals without a bridge ----------
+// Checked every minute. A terminal that is open while no bridge reports from it loses its trades, so it gets a
+// Windows notification (at most once an hour per terminal) and shows red in the sidebar.
+let mt5 = { known: false, terminals: [] };
+const warnedAt = new Map();
+async function checkTerminals() {
+  const running = await runningTerminals();
+  if (!store) return;
+  mt5 = running == null ? { known: false, terminals: [] }
+    : { known: true, terminals: terminalStatus({ running, terminals: findTerminals(), heartbeats: store.listTerminals() }) };
+  for (const t of mt5.terminals.filter(x => x.silent)) {
+    if (Date.now() - (warnedAt.get(t.dir) || 0) < 3600000) continue;
+    warnedAt.set(t.dir, Date.now());
+    if (process.env.LEDGER_NO_NOTIFY || !Notification.isSupported()) continue;
+    const n = new Notification({
+      title: `Ledger bridge isn't running in ${t.name}`,
+      body: t.installed ? 'Trades there aren’t being recorded. In MT5: Navigator → Services → right-click LedgerBridge → Start.'
+        : 'Trades there aren’t being recorded. Click to install the bridge.',
+      icon: iconPath(),
+    });
+    n.on('click', () => { showWindow(); send('navigate', 'settings'); });
+    n.show();
+  }
+  send('mt5:status', mt5);
 }
 
 // Development aid (LEDGER_AI_FAKE=1): a scripted stand-in for the Claude API, so the panel can be
@@ -356,8 +383,9 @@ function registerIpc() {
   h('folder:open', which => shell.openPath(which === 'bridge' ? watcher.dir : store.dataDir));
 
   h('ea:terminals', () => findTerminals());
-  h('ea:install', ids => installEa(ids, resourcePath('ea')));
-  h('ea:openSource', () => shell.showItemInFolder(path.join(resourcePath('ea'), 'TradeJournalBridge.mq5')));
+  h('mt5:status', () => mt5);
+  h('ea:install', ids => installBridge(ids, resourcePath('ea')));
+  h('ea:openSource', () => shell.showItemInFolder(path.join(resourcePath('ea'), 'LedgerBridge.mq5')));
   h('events:recent', () => store.recentEvents(60));
 
   // ---------- AI analysis (spec 2.6) ----------
@@ -422,6 +450,7 @@ app.whenReady().then(() => {
   try { refreshConnector(); startConnectorWatch(); } catch (e) { console.error('connector refresh failed', e); }
   // re-evaluate EA connection status regularly
   setInterval(() => send('status:tick'), 15000);
+  setTimeout(() => { checkTerminals(); setInterval(checkTerminals, 60000); }, 5000);
 });
 
 app.on('before-quit', () => { quitting = true; watcher?.stop(); store?.close(); });

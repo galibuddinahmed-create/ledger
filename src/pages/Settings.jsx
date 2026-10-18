@@ -185,38 +185,49 @@ function MT5({ m, info, now, toast }) {
   const [terms, setTerms] = useState(null);
   const [events, setEvents] = useState([]);
   const [showLog, setShowLog] = useState(false);
-  const refresh = () => { api.eaTerminals().then(setTerms); api.recentEvents().then(setEvents); };
+  const [mt5, setMt5] = useState({ known: false, terminals: [] });
+  const refresh = () => { api.eaTerminals().then(setTerms); api.recentEvents().then(setEvents); api.mt5Status().then(setMt5); };
   useEffect(refresh, [m.trades.length]);
+  useEffect(() => api.on('mt5:status', setMt5), []);
   const status = eaStatus(m.terminals, now);
+  const openRow = t => mt5.terminals.find(x => x.id === t.id);
   const install = async ids => {
-    const r = await api.installEa(ids);
+    const r = await api.installBridge(ids);
     const ok = r.filter(x => x.ok).length;
-    toast(ok ? `EA installed in ${ok} terminal${ok > 1 ? 's' : ''}. Restart MT5 or refresh its Navigator.` : 'Install failed: ' + (r[0]?.error || 'unknown error'));
+    toast(ok ? `Bridge installed in ${ok} terminal${ok > 1 ? 's' : ''}. Now add it as a service in each MT5 (step 2).` : 'Install failed: ' + (r[0]?.error || 'unknown error'));
     refresh();
   };
   return (
     <Card title="MT5 connection" sub="shared Common Files folder · no MT5 settings to change">
       <ol style={{ margin: '0 0 14px', paddingLeft: 20, lineHeight: 1.8, fontSize: 13.5 }}>
-        <li>Install the bridge EA into your terminals below.</li>
-        <li>In each MT5 terminal: Navigator → Expert Advisors → right-click → <b>Refresh</b>, then drag <b>TradeJournalBridge</b> onto <b>one</b> chart (any symbol). Click OK.</li>
-        <li>The terminal shows up here as connected within 30 seconds. Keep that chart open; it works with Algo Trading on or off, and never trades.</li>
+        <li>Install the bridge into your terminals below.</li>
+        <li>Once in each MT5 terminal: Navigator → <b>Services</b> → right-click → <b>Refresh</b>, then right-click <b>LedgerBridge</b> → <b>Add service</b> → OK.
+          It runs in the background with no chart, so closing charts or applying templates can't remove it, and MT5 starts it again by itself every time it opens.</li>
+        <li>The terminal shows <span className="pos">recording</span> here within 30 seconds. If you still have the old bridge (TradeJournalBridge) on a chart, remove it from the chart.</li>
       </ol>
       <div className="two">
         <div>
           <div className="subhead">Terminals on this computer</div>
           {terms == null ? <div className="note">Looking…</div> : terms.length === 0 ? <div className="note">No MT5 terminals found in %APPDATA%\MetaQuotes\Terminal.</div> : (
             <>
-              <table><tbody>{terms.map(t => (
-                <tr key={t.id}><td style={{ whiteSpace: 'normal' }}>{t.name}</td><td>{t.installed ? <span className="pos">installed</span> : <span className="muted">not installed</span>}</td>
-                  <td className="num"><button className="btn ghost small" onClick={() => install([t.id])}>{t.installed ? 'Update' : 'Install'}</button></td></tr>
-              ))}</tbody></table>
+              <table><thead><tr><th>Terminal</th><th>Bridge</th><th>MT5</th><th /></tr></thead><tbody>{terms.map(t => {
+                const o = openRow(t);
+                return (
+                  <tr key={t.id}><td style={{ whiteSpace: 'normal' }}>{t.name}</td>
+                    <td>{t.installed ? <span className="pos">installed</span> : t.legacyEa ? <span className="neg">old chart EA</span> : <span className="muted">not installed</span>}</td>
+                    <td>{!mt5.known ? <span className="muted">—</span> : !o ? <span className="muted">closed</span>
+                      : o.reporting ? <span className="pos">open · recording</span> : o.silent ? <span className="neg">open · not recording</span> : <span className="muted">open · starting</span>}</td>
+                    <td className="num"><button className="btn ghost small" onClick={() => install([t.id])}>{t.installed ? 'Update' : 'Install'}</button></td></tr>
+                );
+              })}</tbody></table>
               <button className="btn small" style={{ marginTop: 10 }} onClick={() => install(terms.map(t => t.id))}>Install into all</button>
+              {mt5.terminals.some(x => x.silent && x.installed) && <div className="note" style={{ marginTop: 8 }}>An open terminal that is not recording: in that MT5, open Navigator → Services and check that LedgerBridge is there and running (right-click → Start).</div>}
             </>
           )}
         </div>
         <div>
-          <div className="subhead">EA status</div>
-          {status.length === 0 ? <div className="note">No EA has checked in yet.</div> : (
+          <div className="subhead">Bridge status (by account)</div>
+          {status.length === 0 ? <div className="note">No bridge has checked in yet.</div> : (
             <table><tbody>{status.map(t => (
               <tr key={t.id}><td><span className="conn"><span className={'dot ' + (t.connected ? 'on' : 'off')} />{t.account_name || `${(t.broker || '').split(' ')[0]} ${t.login}`}</span></td>
                 <td className="muted">{t.connected ? `${t.open_positions ?? 0} open` : 'last seen ' + fDateTime(t.last_seen)}</td><td className="muted">v{t.ea_version}</td></tr>
@@ -224,7 +235,7 @@ function MT5({ m, info, now, toast }) {
           )}
           <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
             <button className="btn ghost small" onClick={() => api.openFolder('bridge')}>Open bridge folder</button>
-            <button className="btn ghost small" onClick={() => api.openEaSource()}>Show EA source</button>
+            <button className="btn ghost small" onClick={() => api.openEaSource()}>Show bridge source</button>
             <button className="btn ghost small" onClick={() => setShowLog(!showLog)}>{showLog ? 'Hide' : 'Show'} event log</button>
           </div>
         </div>

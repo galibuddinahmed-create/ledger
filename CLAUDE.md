@@ -43,7 +43,9 @@ language, verify before claiming something works, and say plainly what was not t
   `LEDGER_SHOTS_QUIT=1` exits afterwards, `LEDGER_EVAL=<js>` runs a snippet on each page and prints the result).
 - `LEDGER_AI_FAKE=1` replaces the Claude API with a scripted stand-in (no key, no cost).
 - `node tools/test-mcp.mjs <ledger.db> [exe] [server.js]` drives the Claude desktop connector over stdio.
-- Compile the EA after any change to `ea/TradeJournalBridge.mq5` and commit the `.ex5` too (README has the command).
+- Compile the bridge after any change to `ea/LedgerBridge.mq5` and commit the `.ex5` too (README has the command).
+  It is an MT5 *service* (`#property service`): only `OnStart()` runs, as a polling loop; no OnTimer/OnTick/
+  OnTradeTransaction/chart. MT5 can't be driven from here: compile cleanly, then ask the owner to check it in MT5.
 
 ## Windows gotchas met while building this
 

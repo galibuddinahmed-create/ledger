@@ -35,6 +35,24 @@ const PAGES = [
 ];
 const FILTERED_PAGES = ['overview', 'edge', 'execution', 'normality', 'review', 'patterns', 'optional'];
 
+const shortName = n => String(n || '').replace(/\s*(MetaTrader 5|MT5 Terminal|MT5)$/i, '');
+
+// Sidebar line: which MT5 terminals are open and whether each one's bridge is recording.
+// Falls back to bridge heartbeats alone when the open terminals could not be listed.
+function Mt5Status({ mt5, terms, connected, onClick }) {
+  let dot, text;
+  if (mt5.known) {
+    const open = mt5.terminals, silent = open.filter(t => t.silent), rec = open.filter(t => t.reporting);
+    if (silent.length) { dot = 'off'; text = `Bridge off: ${silent.map(t => shortName(t.name)).join(', ')}`; }
+    else if (open.length) { dot = 'on'; text = `MT5: ${open.length} open · ${rec.length} recording`; }
+    else { dot = ''; text = 'MT5 not open'; }
+  } else {
+    dot = connected.length ? 'on' : terms.length ? 'off' : '';
+    text = terms.length === 0 ? 'No MT5 bridge seen yet' : `MT5: ${connected.length}/${terms.length} connected`;
+  }
+  return <div className={'conn' + (dot === 'off' ? ' neg' : '')} style={{ cursor: 'pointer' }} title="MT5 connection settings" onClick={onClick}><span className={'dot ' + dot} />{text}</div>;
+}
+
 export default function App() {
   const [data, setData] = useState(null);
   const [page, setPage] = useState('overview');
@@ -44,12 +62,16 @@ export default function App() {
   const [reviewId, setReviewId] = useState(null);
   const [toast, setToast] = useState(null);
   const [now, setNow] = useState(Date.now());
+  const [mt5, setMt5] = useState({ known: false, terminals: [] });   // open MT5 terminals and their bridges
 
   const load = useCallback(async () => { setData(await api.all()); setNow(Date.now()); }, []);
   useEffect(() => {
     load();
+    api.mt5Status().then(setMt5);
     const offs = [
       api.on('data:changed', load),
+      api.on('mt5:status', setMt5),
+      api.on('navigate', setPage),
       api.on('status:tick', () => setNow(Date.now())),
       api.on('prompt:entry', ({ decisionId }) => setEntryQueue(q => (q.includes(decisionId) ? q : [...q, decisionId]))),
       api.on('prompt:exit', ({ decisionId }) => setExitQueue(q => (q.includes(decisionId) ? q : [...q, decisionId]))),
@@ -68,7 +90,8 @@ export default function App() {
 
   if (!model) return <div className="empty" style={{ paddingTop: 120 }}>Opening the journal…</div>;
 
-  const terms = eaStatus(model.terminals, now);
+  // without the list of open terminals, ignore bridges not heard from in two weeks (old logins, retired terminals)
+  const terms = eaStatus(model.terminals, now).filter(t => t.last_seen && now - t.last_seen < 14 * 86400000);
   const connected = terms.filter(t => t.connected);
   const opts = {
     accounts: model.accounts.map(a => ({ value: a.id, label: accountLabel(a) })),
@@ -102,8 +125,7 @@ export default function App() {
         ))}
         </nav>
         <div className="side-foot">
-          <div className="conn"><span className={'dot ' + (connected.length ? 'on' : terms.length ? 'off' : '')} />
-            {terms.length === 0 ? 'No MT5 EA seen yet' : `MT5: ${connected.length}/${terms.length} connected`}</div>
+          <Mt5Status mt5={mt5} terms={terms} connected={connected} onClick={() => setPage('settings')} />
           <div>{model.decisions.length} decisions · {model.open.length} open</div>
           <div>Risk/trade <span style={{ color: 'var(--gold)' }}>{model.rec.perTrade.toFixed(2)}%</span>{!model.rec.confirmed && ' (test)'}</div>
         </div>

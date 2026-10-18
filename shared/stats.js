@@ -255,6 +255,9 @@ export function monteCarlo(rs, { capital = 100000, riskPct = 0.5, trades = 150, 
     ddMedian: quantile(dds, 0.5), dd95: quantile(dds, 0.95), ddWorst: Math.max(...dds),
     retDD: dist('retDD'), stability: dist('stability'), sharpe: dist('sharpe'),
     pLoss: runs.filter(x => x.totalRet <= 0).length / sims * 100,
+    // every run's value of each path metric, for the per-metric breakdown (shared/mc-metrics.js)
+    values: Object.fromEntries(['totalRet', 'maxDD', 'retDD', 'stability', 'sharpe', 'sortino', 'ulcer', 'maxLossRun', 'maxUnder']
+      .map(k => [k, runs.map(x => x[k])])),
     samplePaths: runs.slice(0, keepPaths).map(x => x.path),
     finals,
   };

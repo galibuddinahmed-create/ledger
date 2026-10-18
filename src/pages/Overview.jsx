@@ -22,8 +22,8 @@ export default function Overview({ m, setPage, openReview, openEntry }) {
         <Card>
           <Empty>
             <b>No trades yet.</b><br />
-            1. Go to <a className="link" onClick={() => setPage('settings')}>Settings → MT5 connection</a> and install the bridge EA into your MT5 terminals.<br />
-            2. In each terminal, drag <b>TradeJournalBridge</b> from the Navigator onto any one chart.<br />
+            1. Go to <a className="link" onClick={() => setPage('settings')}>Settings → MT5 connection</a> and install the bridge into your MT5 terminals.<br />
+            2. In each terminal, Navigator → Services → right-click <b>LedgerBridge</b> → Add service. It then starts by itself with MT5.<br />
             3. Or bring in past trades from <a className="link" onClick={() => setPage('import')}>Import history</a>.
           </Empty>
         </Card>

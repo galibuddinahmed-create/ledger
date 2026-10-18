@@ -29,12 +29,12 @@ let seq = 0;
 function write(acc, type, position, sentAt = Date.now()) {
   seq++;
   const name = `${String(sentAt).padStart(13, '0')}_${String(seq).padStart(6, '0')}_${acc.login}.json`;
-  const ev = { v: 1, type, ea: '1.0', sent: sentAt, terminal: 'SIM' + acc.login, account: { ...acc, equity: acc.balance, leverage: 100, tz_offset_min: 180 }, position };
+  const ev = { v: 1, type, ea: '2.0', sent: sentAt, terminal: 'SIM' + acc.login, account: { ...acc, equity: acc.balance, leverage: 100, tz_offset_min: 180 }, position };
   fs.writeFileSync(path.join(INBOX, name + '.tmp'), JSON.stringify(ev));
   fs.renameSync(path.join(INBOX, name + '.tmp'), path.join(INBOX, name));
 }
 function heartbeat() {
-  for (const acc of ACCOUNTS) fs.writeFileSync(path.join(HB, `SIM${acc.login}.json`), JSON.stringify({ v: 1, type: 'heartbeat', ea: '1.0', sent: Date.now(), terminal: 'SIM' + acc.login, open_positions: 0, account: acc }));
+  for (const acc of ACCOUNTS) fs.writeFileSync(path.join(HB, `SIM${acc.login}.json`), JSON.stringify({ v: 1, type: 'heartbeat', ea: '2.0', sent: Date.now(), terminal: 'SIM' + acc.login, open_positions: 0, account: acc }));
 }
 
 function makeTrade(t0, accounts, { open = false } = {}) {
