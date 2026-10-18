@@ -22,7 +22,7 @@ function listen() {
 
 const TOOL_LABEL = {
   get_summary_stats: 'summary stats', list_trades: 'trade list', get_trade: 'trade detail', get_edge_verification: 'edge verification',
-  get_variance_check: 'equity-curve check', get_sizing: 'sizing', get_consistency: 'account/market consistency', get_execution: 'execution', get_trade_screenshot: 'screenshot',
+  get_variance_check: 'equity-curve check', get_sizing: 'sizing', get_consistency: 'account/market consistency', get_execution: 'execution', get_trade_screenshot: 'screenshot', get_returns: 'returns & compounding',
 };
 function toolText(t) {
   const f = t.input?.filters || {};

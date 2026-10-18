@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.6.0 — 2026-10-18
+- New page *Returns & compounding* (Deeper analysis): how fast the account compounds at a risk per trade and pace
+  you choose (defaults: the recommended risk and your history's pace).
+  - Growth per decision, week, month and year (CAGR) and time to double, each with a 95% range, plus what 0.1R
+    more or less per decision is worth in a year.
+  - A one-year projection that redraws your edge in every run (switchable), so thin data gives honestly wide
+    ranges: fan chart and a table for 1 week to 1 year, chance to double, chance of being down over 10%.
+  - Your actual weekly, monthly and yearly returns at the chosen risk, with a month-by-year grid.
+  - Each account's real % per week or month from its own balance, unaffected by deposits and withdrawals.
+- Ask AI and the Claude connector get the same numbers through a new `get_returns` tool.
+
 ## 1.5.1 — 2026-10-18
 - *Is my curve normal? → Range of outcomes*: the one-line "stability of returns" tiles are replaced by a card for
   each Monte Carlo metric (stability, return ÷ max drawdown, max drawdown, Ulcer, Sharpe, Sortino, total return,

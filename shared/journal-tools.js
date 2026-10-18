@@ -5,6 +5,7 @@
 import { summarize, slices, rolling, sizing, recentVsExpected, orderTests, monteCarlo, mean, quantile, bootMeanCI, sum, riskAdjusted } from './stats.js';
 import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk, riskOf } from './decisions.js';
 import { exposureLegs } from './symbols.js';
+import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowth, accountPeriodReturns } from './growth.js';
 import { analysePatterns, analyseOptional, CONF_BAND_LABEL } from './patterns.js';
 
 // Rules every AI client is given (connector instructions and panel system prompt).
@@ -120,6 +121,11 @@ export const TOOL_DEFS = [
   { name: 'get_pattern_scan', description: 'Phase 3 pattern scan (verification only): expectancy by time of day, day of week, number of confirmations, confirmation pairs and exact combinations. Each slice has n, a 95% range and a Bonferroni-adjusted range across its family, plus whether it differs from the rest after adjustment. Report a slice as different only if differs_from_rest is "better" or "worse".',
     input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA, time_mode: { type: 'string', enum: ['hour2', 'session', 'hour'], description: '2-hour local blocks (default), market sessions in UTC, or hourly' } }, additionalProperties: false } },
   { name: 'get_fundamental_and_physiology', description: 'Optional analyses: whether the confidence score (1-10) given at entry predicts results (rank correlation with R and its range, expectancy for low 1-4, medium 5-7 and high 8-10), expectancy of fundamentally aligned vs neutral/against trades with the difference and its 95% range (to judge whether raising size on aligned trades is supported), and heart rate / HRV vs results (thirds of the reading and a rank correlation with its range), only when enough trades carry a reading.', input_schema: filterOnly },
+  { name: 'get_returns', description: 'Answer "How fast does my account compound?": growth per decision, week, month and year (CAGR) and time to double at a risk per trade and pace of trading, each with a 95% range; a one-year projection (median, middle 50% and 90%, chance up after 1 week, 1/3/6 months and 1 year, chance to double, chance of being down over 10%) in which every run first redraws the edge itself; actual returns per week, month or year at that risk; and each account\'s real % per period against its balance at each entry. Defaults: the recommended risk and the pace of the history.',
+    input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA,
+      risk_pct: { type: 'number', description: 'Risk per trade in %. Default: the recommended risk per trade' },
+      decisions_per_week: { type: 'number', description: 'Pace of trading. Default: decisions per week in the history' },
+      period: { type: 'string', enum: ['week', 'month', 'year'], description: 'Period for actual returns. Default month' } }, additionalProperties: false } },
   { name: 'get_diary', description: 'Daily session review notes (diary) with a 1-5 rating of how well the plan was traded, plus the closed decisions and net R for that day. Only available when note sharing is on.',
     input_schema: { type: 'object', properties: { from: { type: 'string', description: 'YYYY-MM-DD' }, to: { type: 'string', description: 'YYYY-MM-DD inclusive' } }, additionalProperties: false } },
 ];
@@ -270,6 +276,51 @@ export function runTool(journal, name, input = {}, opts = {}) {
       };
     }
 
+    case 'get_returns': {
+      const ft = applyFilters(j, filters);
+      const closed = ft.filter(t => t.status === 'closed');
+      const decs = buildDecisions(closed.filter(t => t.r_multiple != null));
+      const rs = decs.map(d => d.r);
+      const rec = sizing(decisionOutcomes(j.trades.filter(t => t.status === 'closed')).map(d => d.r), { N: S.N, testSize: S.testSize });
+      const riskPct = Number(input.risk_pct) > 0 ? Number(input.risk_pct) : rec.perTrade;
+      const freq = tradeFrequency(decs);
+      const givenPace = Number(input.decisions_per_week) > 0;
+      const perWeek = givenPace ? Number(input.decisions_per_week) : freq.perWeek;
+      const rateWeeks = givenPace ? null : freq.weeks;
+      const period = ['week', 'month', 'year'].includes(input.period) ? input.period : 'month';
+      const rows = periodReturns(decs, { riskPct, period });
+      const sum = periodSummary(rows, { minN });
+      const gr = growthRates(rs, { riskPct, perWeek, rateWeeks });
+      const proj = projectGrowth(rs, { riskPct, perWeek, rateWeeks });
+      const g = (k, d) => ({ value_pct: r3(gr[k]), ci95_pct: ci(...gr.ranges[k]) });
+      return {
+        filters: describeFilter(filters), counted_by: 'trade decision', decisions: rs.length, min_sample: minN, insufficient: rs.length < minN,
+        risk_per_trade_pct: r3(riskPct), risk_source: Number(input.risk_pct) > 0 ? 'given' : (rec.confirmed ? 'recommended' : 'test size: edge not confirmed'),
+        pace: { decisions_per_week: r3(perWeek), source: givenPace ? 'given' : 'history', history_per_week: r3(freq.perWeek),
+          history_ci95: ci(...freq.range), history_weeks: r3(freq.weeks) },
+        growth: gr ? {
+          per_decision: g('perTrade'), per_week: g('week'), per_month: g('month'), per_year_cagr: g('year'),
+          time_to_double_weeks: Number.isFinite(gr.doubleWeeks) ? r3(gr.doubleWeeks) : 'never at this edge',
+          share_of_plausible_edges_growing_over_a_year_pct: r3(gr.pGrowth),
+        } : 'needs 2+ decisions and a pace above zero',
+        projection: proj ? {
+          simulated_years: proj.sims, edge_redrawn_each_run: proj.edgeUncertainty,
+          horizons: proj.horizons.map(h => ({ after: h.label, median_pct: r3(h.p50), middle50_pct: ci(h.p25, h.p75), middle90_pct: ci(h.p5, h.p95), chance_up_pct: r3(h.up) })),
+          chance_to_double_within_a_year_pct: r3(proj.pDouble), chance_down_over_10pct_at_a_year_pct: r3(proj.pDown10),
+        } : 'needs 5+ decisions',
+        actual: {
+          period, periods: rows.length, positive: sum.up, positive_ci95_pct: ci(...sum.upRange),
+          average_pct: sum.insufficient ? `not enough data (${rows.length} of ${minN} ${period}s)` : r3(sum.mean),
+          average_ci95_pct: sum.insufficient ? null : ci(...sum.meanRange),
+          best: sum.best && { [period]: sum.best.key, return_pct: r3(sum.best.pct) }, worst: sum.worst && { [period]: sum.worst.key, return_pct: r3(sum.worst.pct) },
+          rows: rows.slice(-24).map(r => ({ [period]: r.key, decisions: r.n, net_r: r3(r.sumR), return_pct: r3(r.pct) })),
+        },
+        per_account_real: accountPeriodReturns(closed, { period: period === 'year' ? 'month' : period }).slice(0, 12).map(r => ({
+          period: r.key, accounts: Object.entries(r.byAccount).map(([id, x]) => ({ account: acctName(j, Number(id)), trades: x.n, pnl: r3(x.pnl), return_pct: x.pct == null ? null : r3(x.pct) })),
+        })),
+        note: 'Actual returns are certain. Growth rates and the projection are inference: they assume the future resembles these decisions; the projection redraws the edge in every run, so with few decisions its ranges are wide. Dollar P/L is per account only.',
+      };
+    }
     case 'get_sizing': {
       const closedAll = j.trades.filter(t => t.status === 'closed');
       const allRs = decisionOutcomes(closedAll).map(d => d.r);

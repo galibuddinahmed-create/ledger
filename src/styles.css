@@ -327,3 +327,8 @@ textarea.input { font-family: var(--sans); width: 100%; resize: vertical; min-he
 .mcm-legend .lext { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--text); opacity: .55; }
 .mcm-legend .lzone { width: 30px; height: 12px; border-radius: 3px; background: linear-gradient(90deg,
   color-mix(in srgb, var(--neg) 22%, transparent) 0 33%, color-mix(in srgb, var(--gold) 22%, transparent) 33% 66%, color-mix(in srgb, var(--pos) 22%, transparent) 66%); }
+
+/* Returns & compounding: month-by-year grid */
+.calgrid td, .calgrid th { padding: 7px 8px; white-space: nowrap; }
+.calgrid td { font-family: var(--mono); font-size: 12px; border-radius: 4px; }
+.calgrid td.yr { font-weight: 600; border-left: 1px solid var(--line); }

@@ -47,7 +47,7 @@ test('journal tools return n and ranges, respect filters and privacy', () => {
   assert.equal(runTool(j2, 'get_trade', { trade_id: 1 }, { shareNotes: true }).notes, 'secret thesis');
   assert.ok(runTool(j2, 'get_trade_screenshot', { trade_id: 1 }).error, 'screenshots blocked unless shared');
   assert.equal(toolDefs().some(t => t.name === 'get_trade_screenshot'), false);
-  for (const name of ['get_variance_check', 'get_sizing', 'get_consistency', 'get_execution', 'list_trades']) {
+  for (const name of ['get_variance_check', 'get_sizing', 'get_consistency', 'get_execution', 'list_trades', 'get_returns']) {
     const out = runTool(j2, name, {});
     assert.ok(!out.error, name);
     assert.ok(JSON.stringify(out).length < 20000, name + ' stays compact');

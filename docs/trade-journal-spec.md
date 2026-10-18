@@ -172,6 +172,15 @@ Each section of the app answers one question, gives a plain-language verdict, an
 - Plain-language summary: share of full-Kelly growth captured at one trade, and with all N slots filled; median drawdown at each
 - Your **measured** average risk per trade (from the EA) shown against the recommendation
 
+### Returns and compounding (own page, *Returns & compounding*)
+
+How fast the account grows at a given risk per trade and pace of trading. Inputs: risk per trade (default the recommendation), decisions per week (default the history's pace, with its 95% Poisson range), starting capital for the $ figures, and whether to include uncertainty about the edge (default on). Follows the page filters.
+- **Growth rate:** compounded growth per decision, week, month and year (CAGR), from the mean log growth per decision at that risk, and time to double; each with a 95% bootstrap range that also redraws the pace when it comes from the history. Plain reading: what 0.1R more or less per decision is worth in a year at this risk and pace, and how precisely the average result is known with n decisions
+- **Projection:** 2,000 simulated years, day by day (weekends have no trades; each weekday draws a Poisson number of trades). With edge uncertainty on, every run first redraws a plausible edge (a bootstrap resample of the decisions) and pace, so the spread covers not knowing the edge, not only luck. Fan chart of account value by month (log scale, middle 50% and 90%), and for 1 week, 1/3/6 months and 1 year: median, middle 50% and 90%, chance of being up, median value; chance to double within a year; chance of being down over 10% at a year
+- **Actual returns:** the real decisions per week, month or year at the chosen risk (all accounts combined in R, compounded within the period), empty periods shown as 0; bar chart and a month-by-year grid with yearly totals; positive periods with a Wilson range; average per period with a bootstrap range, or "not enough data" below the minimum sample of periods; best and worst period
+- **Each account's real %:** per account and week or month, dollar P/L and the % from each trade's P/L against the balance when it was entered, compounded, so deposits and withdrawals don't count as gains or losses
+- Actual returns are labelled certain; growth rates and the projection are inference. The same figures are available to the AI as `get_returns`
+
 ### Concurrent exposure
 
 - Risk is a percentage of each account, so the budget and N apply **per account**
