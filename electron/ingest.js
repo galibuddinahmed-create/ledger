@@ -36,10 +36,22 @@ export function commissionCost(t) {
   return c > 0 ? c : 0;
 }
 
+// Worst / best price a position reached, widened by prices it was actually filled at (exits, partial closes).
+// The bridge reads MT5's tick history on this PC, which can miss the broker quote a stop or target filled on.
+export function widenByFills(t, prices) {
+  const dir = t.direction === 'long' ? 1 : -1;
+  let mae = num(t.mae_price), mfe = num(t.mfe_price);
+  for (const p of prices.map(num).filter(v => v > 0)) {
+    if (mae != null) mae = dir > 0 ? Math.min(mae, p) : Math.max(mae, p);
+    if (mfe != null) mfe = dir > 0 ? Math.max(mfe, p) : Math.min(mfe, p);
+  }
+  return { mae_price: mae, mfe_price: mfe };
+}
+
 // Recompute every derived figure from the raw fields. Pure: returns a patch.
 // 1R = what the trade loses if the initial stop is hit, commission included (risk_total), the way the position
-// sizer budgets the risk. risk_money is only the stop distance × size; *_r figures measured in stop distances are
-// scaled by risk_money / risk_total so that every R in the journal is the same unit.
+// sizer budgets the risk. risk_money is only the stop distance × size. Results (R, held-to-plan, slippage) are in
+// that R; MAE / MFE are price excursions in stop distances (−1 = the initial stop was reached).
 export function derive(t) {
   const out = {};
   const dir = t.direction === 'long' ? 1 : -1;
@@ -61,8 +73,10 @@ export function derive(t) {
   } else { out.net_pnl = null; out.r_multiple = null; }
 
   if (riskDist) {
-    out.mae_r = num(t.mae_price) != null ? Math.min(0, (t.mae_price - entry) * dir / riskDist * toR) : null;
-    out.mfe_r = num(t.mfe_price) != null ? Math.max(0, (t.mfe_price - entry) * dir / riskDist * toR) : null;
+    // the exit price was traded, so the excursions reach at least that far
+    const x = widenByFills(t, t.status === 'closed' ? [t.exit_price] : []);
+    out.mae_r = x.mae_price != null ? Math.min(0, (x.mae_price - entry) * dir / riskDist) : null;
+    out.mfe_r = x.mfe_price != null ? Math.max(0, (x.mfe_price - entry) * dir / riskDist) : null;
   } else { out.mae_r = null; out.mfe_r = null; }
 
   const req = num(t.requested_price);
@@ -88,8 +102,8 @@ export function derive(t) {
 }
 
 // Bump when derive() changes what a stored figure means; the journal is then recomputed once at start-up.
-// 1: 1R includes commission (v1.4.2).
-export const DERIVE_VERSION = 1;
+// 1: 1R includes commission (v1.4.2). 2: MAE / MFE in stop distances and widened by the fill prices (v1.6.1).
+export const DERIVE_VERSION = 2;
 
 export class Ingestor {
   constructor(store, hooks = {}) {
@@ -110,6 +124,10 @@ export class Ingestor {
     this.store.tx(() => {
       for (const t of trades) {
         const patch = t.status !== 'closed' && t.commission_est == null ? { commission_est: this.commissionEstimate(t.account_id, t) } : {};
+        if (t.status === 'closed') {
+          const fills = this.store.all("SELECT price FROM deals WHERE trade_id=? AND entry IN ('out','out_by','inout')", [t.id]).map(d => d.price);
+          Object.assign(patch, widenByFills(t, [...fills, t.exit_price]));
+        }
         this.store.updateTrade(t.id, { ...patch, ...derive({ ...t, ...patch }) });
       }
       this.store.setDeriveVersion(DERIVE_VERSION);
@@ -333,6 +351,7 @@ export class Ingestor {
       'digits', 'point', 'tick_size', 'tick_value', 'spread_points']) if (t[k] == null && f[k] != null) patch[k] = f[k];
     if (f.mae_price != null) patch.mae_price = f.mae_price;
     if (f.mfe_price != null) patch.mfe_price = f.mfe_price;
+    Object.assign(patch, widenByFills({ ...t, ...patch }, outs.map(d => d.price)));   // partial closes included
     if (p.volume_total) patch.volume = num(p.volume_total);
     const scaled = this.scaledRisk(t, { ...t, ...patch }, p.deals || [], num(p.risk_money));
     if (scaled != null) patch.risk_money = scaled;

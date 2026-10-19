@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.6.1 — 2026-10-19
+- MAE / MFE fixed. They now always reach the prices the trade was actually filled at (exit and partial closes):
+  MT5's tick history on the PC can miss the broker quote a stop or target filled on, so 9 of 23 stop-outs never
+  showed the stop being reached and 5 of 14 target hits never showed the target.
+- MAE / MFE are shown in stop distances again: reaching the initial stop = −1.00, a move of twice the stop
+  distance in your favour = +2.00. Since 1.4.2 they had been scaled into R including commission, so a clean
+  stop-out read about −0.86. Results stay in R including commission. Exit efficiency, profit given back and the
+  best-point chart convert the excursion to R before comparing it with the result.
+- First start recomputes the journal once (a copy is saved first in the data folder's backups folder).
+  CSV export columns renamed `mae_stops` / `mfe_stops`.
+
 ## 1.6.0 — 2026-10-18
 - New page *Returns & compounding* (Deeper analysis): how fast the account compounds at a risk per trade and pace
   you choose (defaults: the recommended risk and your history's pace).

@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { mean, quantile, bootMeanCI, sum } from '../../shared/stats.js';
-import { ideasByAccount, riskOf } from '../../shared/decisions.js';
+import { ideasByAccount, riskOf, stopsToR } from '../../shared/decisions.js';
 import { fR, fPct, fNum, fRange, cls, accountLabel, plural, isNum, EXIT_LABEL } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, Inference, Certain } from '../components/ui.jsx';
 
@@ -14,7 +14,7 @@ export default function Execution({ m }) {
   const x = useMemo(() => {
     const wins = T.filter(t => t.r_multiple > 0), losses = T.filter(t => t.r_multiple <= 0);
     const effW = wins.filter(t => t.mfe_r > 0);
-    const eff = effW.map(t => Math.min(1, t.r_multiple / t.mfe_r) * 100);
+    const eff = effW.map(t => Math.min(1, t.r_multiple / stopsToR(t, t.mfe_r)) * 100);
     const heatW = wins.filter(t => t.mae_r != null).map(t => Math.abs(t.mae_r));
     const gave = losses.filter(t => t.mfe_r != null && t.mfe_r >= 1);
     const manual = T.filter(t => t.exit_type === 'manual');
@@ -35,7 +35,7 @@ export default function Execution({ m }) {
     }).filter(r => r.n > 0);
     return {
       wins, losses, eff, effMean: mean(eff), effCI: ci(eff, 101), heat90: quantile(heatW, 0.9), heatN: heatW.length,
-      gave, gaveBack: sum(gave.map(t => t.mfe_r - t.r_multiple)),
+      gave, gaveBack: sum(gave.map(t => stopsToR(t, t.mfe_r) - t.r_multiple)),
       manual, manualDone, diff, diffMean: mean(diff), diffCI: ci(diff, 102),
       manualR: mean(manualDone.map(t => t.r_multiple)), heldR: mean(manualDone.map(t => t.held_r)),
       planned, onPlan: dev.filter(d => Math.abs(d) <= 0.1).length, over: dev.filter(d => d > 0.1).length,
@@ -46,10 +46,10 @@ export default function Execution({ m }) {
   const scatter = useMemo(() => {
     const pts = T.filter(t => t.mfe_r != null);
     if (!pts.length) return null;
-    const mx = Math.max(1, ...pts.map(t => t.mfe_r));
+    const mx = Math.max(1, ...pts.map(t => stopsToR(t, t.mfe_r)));
     return { type: 'scatter', data: { datasets: [
-      { label: 'Winners', data: pts.filter(t => t.r_multiple > 0).map(t => ({ x: t.mfe_r, y: t.r_multiple })), backgroundColor: c.pos, pointRadius: 3.5 },
-      { label: 'Losers', data: pts.filter(t => t.r_multiple <= 0).map(t => ({ x: t.mfe_r, y: t.r_multiple })), backgroundColor: c.neg, pointRadius: 3.5, pointStyle: 'rectRot' },
+      { label: 'Winners', data: pts.filter(t => t.r_multiple > 0).map(t => ({ x: stopsToR(t, t.mfe_r), y: t.r_multiple })), backgroundColor: c.pos, pointRadius: 3.5 },
+      { label: 'Losers', data: pts.filter(t => t.r_multiple <= 0).map(t => ({ x: stopsToR(t, t.mfe_r), y: t.r_multiple })), backgroundColor: c.neg, pointRadius: 3.5, pointStyle: 'rectRot' },
       { label: 'Perfect exit', data: [{ x: 0, y: 0 }, { x: mx, y: mx }], borderColor: c.muted, borderDash: [4, 4], borderWidth: 1, pointRadius: 0, showLine: true },
     ] }, options: { plugins: { legend: legend(c), tooltip: { callbacks: { label: k => `${k.dataset.label}: best +${k.parsed.x.toFixed(2)}R → closed ${fR(k.parsed.y)}` } } },
       scales: { x: axis(c, { type: 'linear', min: 0, title: 'Best point reached, MFE (R)' }), y: axis(c, { title: 'Result (R)' }) } } };
@@ -70,15 +70,15 @@ export default function Execution({ m }) {
         <Card title="Execution quality" sub={`${plural(T.length, 'fill')} with R`}>
           <Tiles>
             <Tile l="Exit efficiency (winners)" v={fPct(x.effMean, 0)} d={`share of best point captured · n=${x.eff.length} · 95% ${fPct(x.effCI[0], 0)}–${fPct(x.effCI[1], 0)}`} />
-            <Tile l="Heat taken by winners" v={isNum(x.heat90) ? '−' + x.heat90.toFixed(2) + 'R' : '—'} d={`90% of winners stayed above this · n=${x.heatN}`} />
-            <Tile l="Losers that were +1R first" v={x.gave.length} c={x.gave.length ? 'neg' : ''} d={`${x.losses.length ? (x.gave.length / x.losses.length * 100).toFixed(0) : 0}% of losers · ${fR(x.gaveBack, 1)} given back`} />
+            <Tile l="Heat taken by winners" v={isNum(x.heat90) ? '−' + x.heat90.toFixed(2) + ' stop' : '—'} d={`in stop distances · 90% of winners stayed above this · n=${x.heatN}`} />
+            <Tile l="Losers that were up a full stop first" v={x.gave.length} c={x.gave.length ? 'neg' : ''} d={`${x.losses.length ? (x.gave.length / x.losses.length * 100).toFixed(0) : 0}% of losers · ${fR(x.gaveBack, 1)} given back`} />
             <Tile l="Manual exits vs holding" v={fR(x.diffMean)} c={cls(x.diffMean)} d={`per manual exit · n=${x.manualDone.length}${x.manual.length > x.manualDone.length ? ` (+${x.manual.length - x.manualDone.length} still tracking)` : ''} · 95% ${fRange(...x.diffCI)}`} />
             <Tile l="Risk on plan (±10%)" v={x.planned.length ? fPct(x.onPlan / x.planned.length * 100, 0) : '—'} d={`${plural(x.over, 'trade')} oversized · n=${x.planned.length}`} c={x.over ? 'warn' : ''} />
           </Tiles>
           <div className="implic">
             {x.eff.length > 0 && <>Winners captured on average <b>{fPct(x.effMean, 0)}</b> of their best point <Certain />. </>}
-            {x.gave.length > 0 && <><b>{x.gave.length}</b> trades reached +1R and still closed as losses, giving back <b>{fR(x.gaveBack, 1)}</b> of open profit in total. </>}
-            {isNum(x.heat90) && <>90% of winners went no further than <b>−{x.heat90.toFixed(2)}R</b> against you before working; a stop tighter than that would have cut some of them <Inference />. This is information for stop placement, never applied automatically. </>}
+            {x.gave.length > 0 && <><b>{x.gave.length}</b> trades moved a full stop distance in profit and still closed as losses, giving back <b>{fR(x.gaveBack, 1)}</b> of open profit in total. </>}
+            {isNum(x.heat90) && <>90% of winners went no further than <b>{x.heat90.toFixed(2)} of the stop distance</b> against you before working; a stop tighter than that would have cut some of them <Inference />. This is information for stop placement, never applied automatically. </>}
             {x.manualDone.length > 0 && <>On {plural(x.manualDone.length, 'manual exit')} you averaged <b>{fR(x.manualR)}</b>; the same trades held to their original stop or target would have averaged <b>{fR(x.heldR)}</b>, so stepping in {x.diffMean >= 0 ? 'added' : 'cost'} about <b>{fR(Math.abs(x.diffMean))}</b> per manual exit{x.manualDone.length < minN ? <> — below the minimum sample, so treat as <Inference /></> : ''}.</>}
           </div>
         </Card>

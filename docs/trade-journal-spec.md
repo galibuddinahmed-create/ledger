@@ -23,7 +23,7 @@ The app is organised around these four questions: one section each, in this orde
 
 **R is the common unit:** account sizes and currencies differ, so dollar P/L can't be compared across accounts. All edge, variance and sizing analysis uses R multiples. Dollar figures appear only in per-account views.
 
-**1R = what the trade loses if its initial stop is hit, commission included** (round trip), the way the position sizer budgets a trade. A full stop-out is about −1R and risk % includes the commission. MAE, MFE, slippage and held-to-plan results use the same unit.
+**1R = what the trade loses if its initial stop is hit, commission included** (round trip), the way the position sizer budgets a trade. A full stop-out is about −1R and risk % includes the commission. Slippage and held-to-plan results use the same unit. **MAE and MFE are price excursions in stop distances** (−1 = the initial stop was reached), and always reach at least the prices the trade was filled at: MT5's tick history on the PC can miss the broker quote a stop or target filled on. Where an excursion is compared with a result (exit efficiency, profit given back, best point vs result), it is converted to R first.
 
 **One decision, one data point:** the same trade idea placed on several accounts (same instrument, direction and setup within a short time window) is grouped as one **trade decision**. Edge and variance statistics count decisions, not fills. Otherwise one idea copied to three accounts would count as three independent trades, inflating the sample size and making the edge look more certain than it is.
 

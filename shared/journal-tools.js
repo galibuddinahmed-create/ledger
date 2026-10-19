@@ -3,7 +3,7 @@
 // Every statistic carries its sample size and confidence range; figures come from shared/stats.js,
 // the same code the app's screens use.
 import { summarize, slices, rolling, sizing, recentVsExpected, orderTests, monteCarlo, mean, quantile, bootMeanCI, sum, riskAdjusted } from './stats.js';
-import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk, riskOf } from './decisions.js';
+import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk, riskOf, stopsToR } from './decisions.js';
 import { exposureLegs } from './symbols.js';
 import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowth, accountPeriodReturns } from './growth.js';
 import { analysePatterns, analyseOptional, CONF_BAND_LABEL } from './patterns.js';
@@ -18,6 +18,7 @@ Rules:
 - Edge and variance questions count trade decisions, not fills: one idea placed on several accounts is one decision.
 - R multiples are the common unit across accounts. Dollar figures only make sense per account.
 - 1R is what a trade loses if its initial stop is hit, commission included, so a full stop-out is about -1R and risk % includes commission.
+- MAE and MFE (mae_in_stops, mfe_in_stops) are price excursions in stop distances: -1 means price reached the initial stop.
 - Analysis and review only: never give trade signals, market calls or predictions about instruments.
 - Be concise. Lead with the answer, then the supporting numbers.`;
 
@@ -189,7 +190,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
         id: t.id, decision_id: t.decision_id, account: acctName(j, t.account_id), symbol: t.symbol_norm, market: t.market, direction: t.direction,
         opened: iso(t.open_time), closed: iso(t.close_time), status: t.status, exit_type: t.exit_type,
         r: r3(t.r_multiple), net_pnl: r3(t.net_pnl), currency: t.account_currency, risk_pct: r3(t.risk_pct), planned_risk_pct: r3(t.planned_risk_pct),
-        mae_r: r3(t.mae_r), mfe_r: r3(t.mfe_r), held_to_plan_r: r3(t.held_r),
+        mae_in_stops: r3(t.mae_r), mfe_in_stops: r3(t.mfe_r), held_to_plan_r: r3(t.held_r),
         setup: t.setup, timeframe: t.timeframe, confirmations: t.tag_ids.map(id => tagName(j, id)), confidence_1_to_10: t.confidence ?? null,
         rules_followed: t.rules_followed == null ? null : !!t.rules_followed, rules_broken: t.rule_break_ids.map(id => tagName(j, id)),
         context: t.context, screenshots: t.screenshots.length,
@@ -213,7 +214,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
         commission_estimated: t.status !== 'closed' && t.commission_est != null, risk_pct: r3(t.risk_pct), planned_risk_pct: r3(t.planned_risk_pct),
         gross_pnl: t.gross_pnl, commission: t.commission, swap: t.swap, net_pnl: r3(t.net_pnl), currency: t.account_currency, r: r3(t.r_multiple),
         spread_points: t.spread_points, slippage_pips: r3(t.slippage_pips), slippage_r: r3(t.slippage_r),
-        mae_r: r3(t.mae_r), mfe_r: r3(t.mfe_r), held_to_plan: t.exit_type === 'manual' ? { status: t.held_status, r: r3(t.held_r) } : 'not a manual exit',
+        mae_in_stops: r3(t.mae_r), mfe_in_stops: r3(t.mfe_r), held_to_plan: t.exit_type === 'manual' ? { status: t.held_status, r: r3(t.held_r) } : 'not a manual exit',
         setup: t.setup, timeframe: t.timeframe, confirmations: t.tag_ids.map(id => tagName(j, id)),
         rules_followed: t.rules_followed == null ? 'not reviewed' : !!t.rules_followed, rules_broken: t.rule_break_ids.map(id => tagName(j, id)),
         confidence_1_to_10: t.confidence ?? null, fundamental_alignment: t.fundamental, hr: t.hr, hrv: t.hrv, context: t.context,
@@ -381,7 +382,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
     case 'get_execution': {
       const T = applyFilters(j, filters).filter(t => t.status === 'closed' && t.r_multiple != null);
       const wins = T.filter(t => t.r_multiple > 0), losses = T.filter(t => t.r_multiple <= 0);
-      const eff = wins.filter(t => t.mfe_r > 0).map(t => Math.min(1, t.r_multiple / t.mfe_r) * 100);
+      const eff = wins.filter(t => t.mfe_r > 0).map(t => Math.min(1, t.r_multiple / stopsToR(t, t.mfe_r)) * 100);
       const heat = wins.filter(t => t.mae_r != null).map(t => Math.abs(t.mae_r));
       const gave = losses.filter(t => t.mfe_r != null && t.mfe_r >= 1);
       const manual = T.filter(t => t.exit_type === 'manual'), md = manual.filter(t => t.held_r != null);
@@ -396,8 +397,8 @@ export function runTool(journal, name, input = {}, opts = {}) {
       return {
         filters: describeFilter(filters), counted_by: 'fill', fills: T.length, min_sample: minN,
         exit_efficiency_winners_pct: { value: r3(mean(eff)), ci95: c(eff, 101), n: eff.length, meaning: 'share of the best point (MFE) winners captured' },
-        heat_taken_by_winners_r: { p90: r3(quantile(heat, 0.9)), n: heat.length, meaning: '90% of winners went no further against you than this (inference for stop placement, never applied automatically)' },
-        losers_that_were_plus_1r_first: { count: gave.length, of_losers: losses.length, open_profit_given_back_r: r3(sum(gave.map(t => t.mfe_r - t.r_multiple))) },
+        heat_taken_by_winners_in_stops: { p90: r3(quantile(heat, 0.9)), n: heat.length, meaning: '90% of winners went no further against you than this share of the stop distance (inference for stop placement, never applied automatically)' },
+        losers_that_were_up_a_full_stop_first: { count: gave.length, of_losers: losses.length, open_profit_given_back_r: r3(sum(gave.map(t => stopsToR(t, t.mfe_r) - t.r_multiple))) },
         manual_exits_vs_holding: { n: md.length, still_tracking: manual.length - md.length, avg_actual_r: r3(mean(md.map(t => t.r_multiple))), avg_held_to_plan_r: r3(mean(md.map(t => t.held_r))),
           difference_per_exit_r: r3(mean(diff)), ci95: c(diff, 102), insufficient: md.length < minN },
         expectancy_by_exit_type: Object.entries(exits).map(([k, rs], i) => ({ exit_type: k, n: rs.length, expectancy_r: r3(mean(rs)), ci95_r: c(rs, 300 + i), insufficient: rs.length < minN })),

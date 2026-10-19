@@ -82,8 +82,8 @@ test('EA events: open, group across accounts, close, R and costs', () => {
   assert.equal(t.risk_total, 107, '1R = the loss at the stop (100) + the round-trip commission (7)');
   assert.ok(Math.abs(t.risk_pct - 1.07) < 1e-9);
   assert.ok(Math.abs(t.r_multiple - 193 / 107) < 1e-9);
-  assert.ok(Math.abs(t.mfe_r - 2.5 * 100 / 107) < 1e-6, 'excursions are in the same R as the result');
-  assert.ok(Math.abs(t.mae_r + 0.5 * 100 / 107) < 1e-6);
+  assert.ok(Math.abs(t.mfe_r - 2.5) < 1e-6, 'excursions are in stop distances');
+  assert.ok(Math.abs(t.mae_r + 0.5) < 1e-6);
   assert.equal(t.held_r, t.r_multiple, 'target exit is held to plan');
   assert.equal(closed.length, 1);
 
@@ -194,7 +194,7 @@ test('MT5 HTML report import with duplicate protection', () => {
   assert.equal(ea.close_time, serverToUtc('2026.03.02 11:00:00'));
   assert.ok(Math.abs(ea.r_multiple - 193 / 107) < 1e-9, 'R from the EA risk (100 + 7 commission) and the report P/L (200 - 7)');
   assert.equal(ea.timeframe, 'M5', 'what the EA recorded at entry is kept');
-  assert.ok(Math.abs(ea.mfe_r - 2 * 100 / 107) < 1e-9, 'the exit price counts as reached');
+  assert.ok(Math.abs(ea.mfe_r - 2) < 1e-9, 'the exit price counts as reached');
   assert.equal(store.listTrades().filter(t => t.position_id === '900001').length, 1);
   const r2 = importPositions(store, ing, { info: parsed.info, positions: pos, hash: 'abc', fileName: 'r.html', kind: 'mt5' });
   assert.deepEqual([r2.added, r2.skipped, r2.closed, r2.reimport], [0, 3, 0, true]);

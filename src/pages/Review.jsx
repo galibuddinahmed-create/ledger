@@ -80,6 +80,7 @@ function Detail({ id, m, openEntry, openExit, toast }) {
   const stopR = t.risk_money > 0 && t.risk_total > 0 ? t.risk_money / t.risk_total : 1;
   const plannedR = t.sl_initial && t.tp_initial && t.entry_price ? Math.abs(t.tp_initial - t.entry_price) / Math.abs(t.entry_price - t.sl_initial) * stopR - (1 - stopR) : null;
   const money = v => fMoney(v, t.account_currency).replace('+', '');
+  const fStops = v => (isNum(v) ? (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2) : '—');   // MAE / MFE in stop distances
   const comm = t.risk_total > 0 && t.risk_money > 0 ? t.risk_total - t.risk_money : 0;
   const riskMoney = !t.risk_money ? '' : comm > 0.005
     ? ` · ${money(t.risk_total)} (${money(t.risk_money)} to the stop + ${money(comm)} commission${t.status !== 'closed' ? ', estimated' : ''})`
@@ -99,7 +100,7 @@ function Detail({ id, m, openEntry, openExit, toast }) {
     ['Stop / target', `${fPrice(t.sl_initial, t.digits)} / ${fPrice(t.tp_initial, t.digits)}${plannedR ? ` · planned ${plannedR.toFixed(2)}R` : ''}`],
     ['Result', <span className={cls(t.r_multiple)}>{fR(t.r_multiple)} · {fMoney(t.net_pnl, t.account_currency)}</span>],
     ['Costs', `${fMoney((t.commission || 0) + (t.swap || 0) + (t.fee || 0), t.account_currency)} (comm. ${fMoney(t.commission, t.account_currency)}, swap ${fMoney(t.swap, t.account_currency)})`],
-    ['MAE / MFE', `${fR(t.mae_r)} / ${fR(t.mfe_r)}`],
+    ['MAE / MFE', isNum(t.mae_r) || isNum(t.mfe_r) ? `${fStops(t.mae_r)} / ${fStops(t.mfe_r)} × stop distance` : '—'],
     ...(t.exit_type === 'manual' ? [['Held to plan', t.held_r != null ? <span className={cls(t.held_r)}>{fR(t.held_r)} ({t.held_status === 'timeout' ? 'time limit' : t.held_status === 'sl' ? 'stop would have hit' : 'target would have hit'})</span> : t.held_status === 'tracking' ? 'EA still tracking…' : 'not available']] : []),
     ['Risk', `${fPct(t.risk_pct, 2)} actual · ${fPct(t.planned_risk_pct, 2)} planned${riskMoney}`],
     ['Slippage', isNum(t.slippage_pips) ? `${t.slippage_pips.toFixed(2)} pips · ${fR(t.slippage_r, 3)}` : '—'],

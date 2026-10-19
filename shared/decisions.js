@@ -7,6 +7,10 @@ const accountKey = t => t.account_id ?? `t${t.id}`;
 // Risk behind one R: the loss at the stop including commission (risk_total); older rows may only have risk_money.
 export const riskOf = t => (t.risk_total > 0 ? t.risk_total : t.risk_money);
 
+// MAE / MFE are in stop distances; this converts one to the R of the result (which includes commission), so the
+// best point reached can be compared with what the trade closed at.
+export const stopsToR = (t, v) => (v == null ? null : v * (t.risk_money > 0 && t.risk_total > 0 ? t.risk_money / t.risk_total : 1));
+
 // R of one account's fills in a decision. Falls back to the plain average when money figures are missing.
 export function accountR(fills) {
   if (fills.length === 1) return fills[0].r_multiple;

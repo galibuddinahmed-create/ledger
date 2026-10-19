@@ -30,7 +30,7 @@ test('a full stop-out is -1R and risk % includes the commission', () => {
   assert.ok(Math.abs(t.risk_total - 49.43) < 1e-9);
   assert.ok(Math.abs(t.risk_pct - 0.4943) < 1e-9, '$49.43 of a $10,000 balance');
   assert.ok(Math.abs(t.r_multiple + 1) < 1e-9);
-  assert.ok(Math.abs(t.mae_r + 43.81 / 49.43) < 1e-9, 'the stop itself is a little short of -1R; the commission makes up the rest');
+  assert.ok(Math.abs(t.mae_r + 1) < 1e-9, 'reaching the stop is -1 in stop distances, whatever the commission');
 });
 
 test('an open trade uses the commission per lot of the account\'s recent trades', () => {
@@ -97,4 +97,48 @@ test('derive: a rebate is not a cost, and fills combine by their full risk', () 
   assert.equal(d.r_multiple, -0.98);
   const r = accountR([{ net_pnl: -104.5, risk_money: 100, risk_total: 104.5, r_multiple: -1 }, { net_pnl: 205, risk_money: 100, risk_total: 105, r_multiple: 205 / 105 }]);
   assert.ok(Math.abs(r - 100.5 / 209.5) < 1e-12);
+});
+
+test('a stop filled on a quote missing from tick history still counts as reaching the stop', () => {
+  const store = new Store(tmp());
+  const ing = new Ingestor(store);
+  const p = pos(1, T0);                                             // long 1.1000, stop 1.0990
+  open(ing, 1, p);
+  // the bridge's tick history only saw 1.09903, but the stop filled at 1.0990
+  ing.handle({ type: 'close', account: acct(1), position: { ...p, close_time: T0 + 3600000, exit_price: 1.099, mae_price: 1.09903, mfe_price: 1.1004,
+    gross_profit: -100, commission: -4.5, swap: 0, fee: 0, exit_reason: 'sl',
+    deals: [{ ticket: '11', time: T0, entry: 'in', volume: 1, price: 1.1, profit: 0, commission: -2.25 },
+      { ticket: '12', time: T0 + 3600000, entry: 'out', volume: 1, price: 1.099, profit: -100, commission: -2.25, reason: 'sl' }] } });
+  const t = byPos(store, 1);
+  assert.ok(Math.abs(t.mae_r + 1) < 1e-9, 'MAE reaches the stop');
+  assert.ok(Math.abs(t.mfe_r - 0.4) < 1e-9);
+  assert.equal(t.mae_price, 1.099, 'the stored worst price includes the fill');
+});
+
+test('a partial close beyond the tracked best price widens MFE', () => {
+  const store = new Store(tmp());
+  const ing = new Ingestor(store);
+  const p = pos(1, T0, { volume: 2 });
+  open(ing, 1, p);
+  ing.handle({ type: 'close', account: acct(1), position: { ...p, close_time: T0 + 7200000, exit_price: 1.1015, mae_price: 1.0998, mfe_price: 1.1016,
+    gross_profit: 300, commission: -9, swap: 0, fee: 0, exit_reason: 'client', volume_total: 2,
+    deals: [{ ticket: '21', time: T0, entry: 'in', volume: 2, price: 1.1 },
+      { ticket: '22', time: T0 + 3600000, entry: 'out', volume: 1, price: 1.1022 },                 // a spike the ticks missed
+      { ticket: '23', time: T0 + 7200000, entry: 'out', volume: 1, price: 1.1008 }] } });
+  assert.ok(Math.abs(byPos(store, 1).mfe_r - 2.2) < 1e-9);
+});
+
+test('upgrading recomputes past trades in stop distances, widened by their recorded fills', () => {
+  const store = new Store(tmp());
+  const ing = new Ingestor(store);
+  const p = pos(1, T0);
+  open(ing, 1, p);
+  close(ing, 1, p);                                                  // stop at 1.0990, MAE 1.0990
+  // as 1.6.0 stored it: MAE short of the fill (tick gap) and scaled by commission
+  store.run('UPDATE trades SET mae_price = 1.09906, mae_r = -0.9');
+  store.run("UPDATE meta SET value='1' WHERE key='derive'");
+  ing.rederiveAll();
+  const t = byPos(store, 1);
+  assert.equal(t.mae_price, 1.099);
+  assert.ok(Math.abs(t.mae_r + 1) < 1e-9);
 });

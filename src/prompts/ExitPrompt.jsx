@@ -34,7 +34,7 @@ export default function ExitPrompt({ m, decisionId, queued, onClose, toast }) {
           {queued > 0 && <span className="flag ghost" style={{ marginLeft: 'auto' }}>+{queued} more waiting</span>}</h4>
         <div className="sub2">
           {EXIT_LABEL[first.exit_type] || 'Closed'} · held {fDuration(first.close_time - first.open_time)}
-          {first.mfe_r != null ? ` · best point +${first.mfe_r.toFixed(2)}R` : ''}{first.mae_r != null ? ` · worst ${first.mae_r.toFixed(2)}R` : ''}
+          {first.mfe_r != null ? ` · best point +${first.mfe_r.toFixed(2)}× stop` : ''}{first.mae_r != null ? ` · worst ${first.mae_r.toFixed(2)}× stop` : ''}
           {first.exit_type === 'manual' ? ' · the EA keeps watching to see what holding to plan would have returned' : ''}
         </div>
         <div className="fills">

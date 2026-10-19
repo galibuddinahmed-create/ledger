@@ -11,7 +11,7 @@ export function tradesToCsv(trades, tags) {
     ['sl', t => t.sl_initial], ['tp', t => t.tp_initial], ['exit_type', t => t.exit_type],
     ['balance', t => t.balance_at_entry], ['risk_money', t => t.risk_money], ['risk_incl_commission', t => t.risk_total], ['risk_pct', t => t.risk_pct], ['planned_risk_pct', t => t.planned_risk_pct],
     ['profit', t => t.gross_pnl], ['commission', t => t.commission], ['swap', t => t.swap], ['net_pnl', t => t.net_pnl], ['r', t => t.r_multiple],
-    ['mae_r', t => t.mae_r], ['mfe_r', t => t.mfe_r], ['held_r', t => t.held_r], ['slippage_pips', t => t.slippage_pips], ['slippage_r', t => t.slippage_r],
+    ['mae_stops', t => t.mae_r], ['mfe_stops', t => t.mfe_r], ['held_r', t => t.held_r], ['slippage_pips', t => t.slippage_pips], ['slippage_r', t => t.slippage_r],
     ['timeframe', t => t.timeframe], ['setup', t => t.setup], ['confirmations', t => t.tag_ids.map(id => tagName.get(id)).join('; ')],
     ['rules_followed', t => t.rules_followed], ['rules_broken', t => t.rule_break_ids.map(id => tagName.get(id)).join('; ')],
     ['confidence', t => t.confidence], ['fundamental', t => t.fundamental], ['hr', t => t.hr], ['hrv', t => t.hrv], ['notes', t => t.notes], ['exit_notes', t => t.exit_notes],
