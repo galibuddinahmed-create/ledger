@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.6.2 — 2026-10-19
+Fixes from a full review of the app.
+- Claude connector: works when Ledger is installed under a folder with a space or accent in its name (e.g. a
+  Windows user called "John Smith"); it failed to start there.
+- Restore: the backup is staged next to the journal and swapped in with one rename, retrying for a few seconds if
+  OneDrive or the Claude app holds the file. If it still fails, the journal is left as it was and Ledger restarts
+  on it, instead of staying open with a closed journal.
+- A close reported twice (bridge restart, or two bridges at once) keeps a held-to-plan result already received
+  and no longer shows the exit prompt again.
+- Returns & compounding: with a date filter, the trading pace is measured up to the filter's last day, not today.
+  The risk per trade now follows the recommendation when it changes.
+- The planned risk stored on new trades uses R including commission for scaled-in trades, like the screens.
+- Trade review: the original stop accepts a comma decimal (1,0850) and refuses text that is not a price instead of
+  silently clearing the stop and R. Sorting the log with empty values is consistent. "Incomplete (n)" follows the
+  page filter.
+- Bridge heartbeats refresh only the MT5 status and balances, so the screens no longer reload every trade and
+  re-run their statistics every 30 seconds per terminal.
+- A trade event that fails is retried for a few seconds before it is set aside.
+- Exit prompt: a double click no longer saves twice (duplicate screenshots).
+- CSV import: an account without a server name joins an existing login only when exactly one account has it.
+- Gold and silver slippage in pips uses 0.10 / 0.01 whatever the broker's digits (journal recomputed once on
+  first start, after a copy is saved in backups).
+- AI reviews and the AI's "today" use your local date, not UTC.
+- Close-by partial closes are flagged as partial closes. Clearing a number field restores its value instead of
+  committing 0.
+- MT5 bridge 2.1: trade times before a broker's clock change are converted with that period's offset (New York
+  close servers), not today's; a timer no longer stalls after 49 days of uptime. Install it with *Settings → MT5
+  connection → Install into all*, then in each MT5 Navigator → Services → right-click LedgerBridge → Stop, then
+  Start (or restart MT5).
+
 ## 1.6.1 — 2026-10-19
 - MAE / MFE fixed. They now always reach the prices the trade was actually filled at (exit and partial closes):
   MT5's tick history on the PC can miss the broker quote a stop or target filled on, so 9 of 23 stop-outs never

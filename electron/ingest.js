@@ -103,7 +103,8 @@ export function derive(t) {
 
 // Bump when derive() changes what a stored figure means; the journal is then recomputed once at start-up.
 // 1: 1R includes commission (v1.4.2). 2: MAE / MFE in stop distances and widened by the fill prices (v1.6.1).
-export const DERIVE_VERSION = 2;
+// 3: pip size for gold and silver (slippage in pips) (v1.6.2).
+export const DERIVE_VERSION = 3;
 
 export class Ingestor {
   constructor(store, hooks = {}) {
@@ -155,7 +156,7 @@ export class Ingestor {
   recommendation() {
     if (this._rec && (!this._recDirty || Date.now() - this._recAt < 30000)) return this._rec;
     const s = this.store.getSettings();
-    const rs = decisionOutcomes(this.store.all(`SELECT decision_id, account_id, r_multiple, net_pnl, risk_money, open_time, id FROM trades WHERE status='closed' AND r_multiple IS NOT NULL ORDER BY open_time, id`)).map(d => d.r);
+    const rs = decisionOutcomes(this.store.all(`SELECT decision_id, account_id, r_multiple, net_pnl, risk_money, risk_total, open_time, id FROM trades WHERE status='closed' AND r_multiple IS NOT NULL ORDER BY open_time, id`)).map(d => d.r);
     this._rec = sizing(rs, { N: s.N, testSize: s.testSize });
     this._recDirty = false;
     this._recAt = Date.now();
@@ -317,7 +318,7 @@ export class Ingestor {
     let t = this.store.tradeByPosition(accountId, p.id);
     if (!t) { this.onOpen(accountId, p); t = this.store.tradeByPosition(accountId, p.id); }
     if (p.deal) this.insertDeal(t.id, p.deal);
-    if (p.deal && p.deal.entry === 'out') this.store.updateTrade(t.id, { partials: 1 });
+    if (p.deal && (p.deal.entry === 'out' || p.deal.entry === 'out_by')) this.store.updateTrade(t.id, { partials: 1 });
     return { id: t.id };
   }
 
@@ -342,10 +343,14 @@ export class Ingestor {
     for (const d of p.deals || []) this.insertDeal(t.id, d);
     const outs = (p.deals || []).filter(d => d.entry === 'out' || d.entry === 'out_by' || d.entry === 'inout');
     const f = this.baseFields(p);
+    // A close can arrive twice (the bridge re-reports after a restart, or two bridges ran at once): the second
+    // one refreshes the figures but keeps a held-to-plan result already received and doesn't prompt again.
+    const again = t.status === 'closed';
+    const manual = exitTypeFromReason(p.exit_reason) === 'manual';
     const patch = { status: 'closed', close_time: num(p.close_time), exit_price: num(p.exit_price),
       gross_pnl: num(p.gross_profit), commission: num(p.commission), swap: num(p.swap), fee: num(p.fee),
       exit_type: exitTypeFromReason(p.exit_reason), partials: outs.length > 1 ? 1 : t.partials,
-      held_status: exitTypeFromReason(p.exit_reason) === 'manual' ? (p.held_tracking ? 'tracking' : 'na') : null };
+      held_status: again && manual && t.held_status ? t.held_status : manual ? (p.held_tracking ? 'tracking' : 'na') : null };
     // fill raw fields the open event did not have; never overwrite what is known
     for (const k of ['entry_price', 'requested_price', 'sl_initial', 'tp_initial', 'risk_money', 'balance_at_entry', 'volume', 'open_time',
       'digits', 'point', 'tick_size', 'tick_value', 'spread_points']) if (t[k] == null && f[k] != null) patch[k] = f[k];
@@ -357,7 +362,7 @@ export class Ingestor {
     if (scaled != null) patch.risk_money = scaled;
     const merged = { ...t, ...patch };
     this.store.updateTrade(t.id, { ...patch, ...derive(merged) });
-    return { id: t.id, notify: 'closed', isNew };
+    return { id: t.id, notify: again ? null : 'closed', isNew };
   }
 
   // One position added to over time (netting accounts): the risk recorded at the open covers the first fill only.
@@ -410,7 +415,10 @@ export class Ingestor {
   // Original stop entered by hand (imported trades whose report had no stop on the opening order).
   // Applies to this fill only; risk and R are recomputed from it.
   setOriginalStop(t, value) {
-    const sl = num(value) > 0 ? num(value) : null;
+    // empty clears the stop; anything else must be a price (a comma decimal such as 1,0850 is accepted)
+    const text = value == null ? '' : String(value).trim().replace(',', '.');
+    const sl = text === '' ? null : num(text);
+    if (text !== '' && !(sl > 0)) throw new Error(`"${value}" is not a price. Enter the stop like 1.0850.`);
     if (sl != null && t.entry_price != null && (t.entry_price - sl) * (t.direction === 'long' ? 1 : -1) <= 0) {
       throw new Error('The original stop must be on the losing side of the entry price.');
     }

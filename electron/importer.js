@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { serverToUtc } from '../shared/time.js';
-import { derive, riskFromPnl } from './ingest.js';
+import { derive, riskFromPnl, widenByFills } from './ingest.js';
 import { normalizeSymbol, classifyMarket, timeframeFromComment } from '../shared/symbols.js';
 
 const numOf = s => {
@@ -255,14 +255,11 @@ const EXIT_TYPE = { sl: 'stop', tp: 'target', so: 'stopout', client: 'manual' };
 // the report. What the EA measured is kept (stop, risk, slippage, comment, context); missing fields are filled.
 function closeFromReport(store, t, p) {
   const exitType = EXIT_TYPE[p.exit_reason] || null;
-  const dir = t.direction === 'short' ? -1 : 1;
-  // The exit price was traded, so the trade's worst and best prices reached at least that far.
-  const worst = (a, x) => (a == null ? x : dir > 0 ? Math.min(a, x) : Math.max(a, x));
-  const best = (a, x) => (a == null ? x : dir > 0 ? Math.max(a, x) : Math.min(a, x));
   const patch = { status: 'closed', close_time: p.close_time, exit_price: p.exit_price,
     gross_pnl: p.gross_profit, commission: p.commission, swap: p.swap, fee: t.fee ?? 0, exit_type: exitType,
     held_status: exitType === 'manual' ? 'na' : null, // held-to-plan needs the EA watching after the exit
-    mae_price: worst(t.mae_price, p.exit_price), mfe_price: best(t.mfe_price, p.exit_price) };
+    // the exit price was traded, so the tracked worst / best prices reach at least that far (none tracked: none)
+    ...widenByFills(t, [p.exit_price]) };
   for (const [k, v] of [['sl_initial', p.sl_initial], ['tp_initial', p.tp_initial], ['risk_money', p.risk_money], ['balance_at_entry', p.balance], ['volume', p.volume]])
     if (t[k] == null && v != null) patch[k] = v;
   store.updateTrade(t.id, { ...patch, ...derive({ ...t, ...patch }) });

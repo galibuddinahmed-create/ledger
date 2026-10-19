@@ -1,26 +1,9 @@
 import React, { useMemo } from 'react';
 import { growthPerTrade, medianDD, mean } from '../../shared/stats.js';
 import { exposureLegs } from '../../shared/symbols.js';
-import { decisionRisk } from '../../shared/decisions.js';
+import { decisionRisk, concurrency } from '../../shared/decisions.js';
 import { fR, fPct, cls, accountLabel, plural, isNum, api } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain } from '../components/ui.jsx';
-
-// Per account: how many trades were open when each trade opened, and the open risk at that moment.
-export function concurrency(trades) {
-  const out = new Map();
-  const byAcct = new Map();
-  for (const t of trades) { if (t.open_time == null) continue; if (!byAcct.has(t.account_id)) byAcct.set(t.account_id, []); byAcct.get(t.account_id).push(t); }
-  for (const list of byAcct.values()) {
-    list.sort((a, b) => a.open_time - b.open_time);
-    let active = [];
-    for (const t of list) {
-      active = active.filter(o => (o.close_time ?? Infinity) > t.open_time);
-      active.push(t);
-      out.set(t.id, { count: new Set(active.map(o => o.decision_id ?? 't' + o.id)).size, risk: active.reduce((a, o) => a + (o.risk_pct || 0), 0) });
-    }
-  }
-  return out;
-}
 
 export default function Sizing({ m, reload }) {
   const c = useColors();

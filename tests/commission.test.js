@@ -136,7 +136,8 @@ test('upgrading recomputes past trades in stop distances, widened by their recor
   close(ing, 1, p);                                                  // stop at 1.0990, MAE 1.0990
   // as 1.6.0 stored it: MAE short of the fill (tick gap) and scaled by commission
   store.run('UPDATE trades SET mae_price = 1.09906, mae_r = -0.9');
-  store.run("UPDATE meta SET value='1' WHERE key='derive'");
+  store.setDeriveVersion(1);                                         // a journal last opened by 1.4.2–1.6.0
+  assert.equal(store.deriveVersion(), 1);
   ing.rederiveAll();
   const t = byPos(store, 1);
   assert.equal(t.mae_price, 1.099);

@@ -87,7 +87,7 @@ export function buildModel(data, filter) {
   const prevRs = decisionOutcomes(closedAll.filter(t => (t.close_time || t.open_time) < monthAgo)).map(d => d.r);
   const prevRec = cachedSizing(prevRs, { N: settings.N, testSize: settings.testSize });
   return {
-    ...data, tagById, acctById, filtered, closed, withR, decisions, rs, rec, prevRec, allRs,
+    ...data, filter, tagById, acctById, filtered, closed, withR, decisions, rs, rec, prevRec, allRs,
     open: trades.filter(t => t.status === 'open'),
     noR: closed.filter(t => t.r_multiple == null),
     pending: trades.filter(t => t.context === 'pending'),

@@ -196,7 +196,8 @@ export function NumField({ label, value, onCommit, step = 1, min, max, width = 1
   useEffect(() => setV(String(value ?? '')), [value]);
   const commit = () => {
     let n = Number(v);
-    if (!Number.isFinite(n)) { setV(String(value)); return; }
+    // an emptied field means "not finished typing": put the old value back rather than committing 0
+    if (String(v).trim() === '' || !Number.isFinite(n)) { setV(String(value ?? '')); return; }
     if (min != null) n = Math.max(min, n);
     if (max != null) n = Math.min(max, n);
     setV(String(n));

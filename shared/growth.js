@@ -68,11 +68,13 @@ export function periodSummary(rows, { minN = 30, seed = 91 } = {}) {
 
 // ---------- how often decisions come ----------
 // Decisions per week from the first decision until now (at least one week), with an approximate 95% Poisson range.
-export function tradeFrequency(decisions, { now = Date.now() } = {}) {
+// `until`: the end of a date filter, so a past period is measured over its own length, not up to today.
+export function tradeFrequency(decisions, { now = Date.now(), until = null } = {}) {
   const ts = decisions.map(d => d.open_time).filter(Number.isFinite).sort((a, b) => a - b);
   const n = ts.length;
   if (!n) return { n: 0, weeks: 0, perWeek: NaN, range: [NaN, NaN] };
-  const weeks = Math.max(1, (Math.max(now, ts[n - 1]) - ts[0]) / WEEK);
+  const end = Number.isFinite(until) ? Math.min(now, until) : now;
+  const weeks = Math.max(1, (Math.max(end, ts[n - 1]) - ts[0]) / WEEK);
   const lo = Math.max(0, Math.sqrt(n) - 0.98) ** 2, hi = (Math.sqrt(n + 1) + 0.98) ** 2;
   return { n, weeks, perWeek: n / weeks, range: [lo / weeks, hi / weeks] };
 }

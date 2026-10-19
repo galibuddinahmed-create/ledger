@@ -77,10 +77,29 @@ export function extractBackupZip(zipPath) {
   });
 }
 
-// Replaces the live journal files with a restored database and merges the screenshots.
+// A file operation that OneDrive or a reader (the Claude connector) may block for a moment: retry for ~5 s.
+function retry(fn, tries = 25, waitMs = 200) {
+  for (let i = 1; ; i++) {
+    try { return fn(); }
+    catch (e) {
+      if (i >= tries || !['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
+    }
+  }
+}
+
+// Replaces the live journal files with a restored database and merges the screenshots. The restored copy is
+// staged next to the journal first and then swapped in with one rename, so a failure leaves the journal as it was.
 export function swapInJournal(dataDir, dbFile, screenshotsDir) {
-  for (const f of ['ledger.db', 'ledger.db-wal', 'ledger.db-shm']) fs.rmSync(path.join(dataDir, f), { force: true });
-  fs.copyFileSync(dbFile, path.join(dataDir, 'ledger.db'));
+  const live = path.join(dataDir, 'ledger.db'), staged = live + '.restore';
+  fs.copyFileSync(dbFile, staged);
+  try {
+    for (const f of ['ledger.db-wal', 'ledger.db-shm']) retry(() => fs.rmSync(path.join(dataDir, f), { force: true }));
+    retry(() => fs.renameSync(staged, live));
+  } catch (e) {
+    fs.rmSync(staged, { force: true });
+    throw e;
+  }
   if (screenshotsDir && fs.existsSync(screenshotsDir)) fs.cpSync(screenshotsDir, path.join(dataDir, 'screenshots'), { recursive: true });
 }
 

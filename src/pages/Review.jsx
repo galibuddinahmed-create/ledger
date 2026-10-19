@@ -18,7 +18,13 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
     if (show === 'noctx') r = r.filter(t => t.context === 'none');
     if (day) r = r.filter(t => new Date(t.open_time).toDateString() === day);
     const k = sort.k;
-    return [...r].sort((a, b) => ((a[k] ?? -Infinity) > (b[k] ?? -Infinity) ? 1 : (a[k] ?? -Infinity) < (b[k] ?? -Infinity) ? -1 : b.id - a.id) * sort.dir);
+    // empty values always last; text compared as text, numbers as numbers; ties newest first
+    const cmp = (x, y) => (typeof x === 'string' || typeof y === 'string' ? String(x).localeCompare(String(y)) : x - y);
+    return [...r].sort((a, b) => {
+      const x = a[k] ?? null, y = b[k] ?? null;
+      if (x == null || y == null) return x == null && y == null ? b.id - a.id : x == null ? 1 : -1;
+      return cmp(x, y) * sort.dir || b.id - a.id;
+    });
   }, [m.filtered, sort, show, day]);
 
   useEffect(() => { if (reviewId == null && rows.length) setReviewId(rows[0].id); }, [reviewId, rows, setReviewId]);
@@ -33,7 +39,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
           <Card title="Trade log" sub={`${rows.length} of ${m.trades.length} fills`}>
             <div className="controls" style={{ marginBottom: 10 }}>
               <div className="seg">
-                {[['all', 'All'], ['pending', `Incomplete (${m.pending.length})`], ['open', 'Open'], ['noctx', 'No context']].map(([k, l]) =>
+                {[['all', 'All'], ['pending', `Incomplete (${m.filtered.filter(t => t.context === 'pending').length})`], ['open', 'Open'], ['noctx', 'No context']].map(([k, l]) =>
                   <button key={k} className={show === k ? 'on' : ''} onClick={() => { setShow(k); setPageN(1); }}>{l}</button>)}
               </div>
               {day && <button className="link" onClick={() => setDay(null)}>showing {day} · clear</button>}
@@ -186,7 +192,7 @@ function Editor({ t, m, toast }) {
     const patch = { setup_tag_id: setup, tag_ids: tags, timeframe: tf, notes, exit_notes: exitNotes, market, fundamental: fund, confidence: conf };
     if (reviewed) patch.rule_break_ids = breaks; else patch.rules_followed = null;
     if (t.context === 'pending' && (tags.length || setup)) patch.context = 'complete';
-    if (stopEditable && String(stop).trim() !== String(t.sl_initial ?? '')) patch.sl_initial = String(stop).trim() === '' ? null : Number(stop);
+    if (stopEditable && String(stop).trim() !== String(t.sl_initial ?? '')) patch.sl_initial = String(stop).trim();   // checked in the main process
     try { await api.editTrade(t.id, patch); }
     catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); return; }
     toast('Trade updated' + (t.decision_id ? ' (all fills of this decision)' : ''));

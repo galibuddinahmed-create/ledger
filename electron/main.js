@@ -39,6 +39,13 @@ const iconPath = () => (app.isPackaged ? path.join(process.resourcesPath, 'icon.
 function send(channel, payload) { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); }
 let changeTimer = null;
 function notifyChange() { clearTimeout(changeTimer); changeTimer = setTimeout(() => send('data:changed'), 150); }
+// A heartbeat only changes bridge status and balances: send those alone, so the screens don't reload every trade
+// and re-run their statistics every 30 seconds per terminal.
+let statusTimer = null;
+function notifyStatus() {
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => { try { send('status:changed', { terminals: store.listTerminals(), accounts: store.listAccounts() }); } catch { /* journal closing */ } }, 150);
+}
 
 function showWindow() {
   if (!win) createWindow();
@@ -181,9 +188,11 @@ let mt5 = { known: false, terminals: [] };
 const warnedAt = new Map();
 async function checkTerminals() {
   const running = await runningTerminals();
-  if (!store) return;
+  if (!store || quitting) return;
+  let heartbeats;
+  try { heartbeats = store.listTerminals(); } catch { return; }   // the journal is closing (restore, data-folder move)
   mt5 = running == null ? { known: false, terminals: [] }
-    : { known: true, terminals: terminalStatus({ running, terminals: findTerminals(), heartbeats: store.listTerminals() }) };
+    : { known: true, terminals: terminalStatus({ running, terminals: findTerminals(), heartbeats }) };
   for (const t of mt5.terminals.filter(x => x.silent)) {
     if (Date.now() - (warnedAt.get(t.dir) || 0) < 3600000) continue;
     warnedAt.set(t.dir, Date.now());
@@ -332,10 +341,16 @@ function registerIpc() {
     await createBackupZip(store, safety, { appVersion: app.getVersion() });
     watcher.stop();
     store.close();
-    swapInJournal(store.dataDir, dbFile, screenshotsDir);
+    let failed = null;
+    try { swapInJournal(store.dataDir, dbFile, screenshotsDir); } catch (e) { failed = e; }
     cleanup?.();
+    // the journal is closed either way, so Ledger restarts: on the restored journal, or on the unchanged one
+    if (failed) {
+      await dialog.showMessageBox(win, { type: 'error', message: 'The backup could not be restored',
+        detail: `${failed.message}\n\nYour journal was not changed. Another program (for example OneDrive or the Claude app) was using the file. Ledger will restart; then try the restore again.` });
+    }
     quitting = true; app.relaunch(); app.exit(0);
-    return { ok: true };
+    return failed ? { error: failed.message } : { ok: true };
   }
 
   h('backup:restore', async () => {
@@ -411,7 +426,7 @@ app.on('second-instance', () => showWindow());
 
 app.whenReady().then(() => {
   store = new Store(dataDir());
-  ingestor = new Ingestor(store, { onTradeOpened, onTradeClosed, onChange: notifyChange, onHeartbeat: notifyChange, onAccountAdded: notifyChange });
+  ingestor = new Ingestor(store, { onTradeOpened, onTradeClosed, onChange: notifyChange, onHeartbeat: notifyStatus, onAccountAdded: notifyChange });
   // An upgrade that changes how R is computed recomputes the whole journal once. Keep a copy of it as it was.
   if (store.deriveVersion() < DERIVE_VERSION && store.get('SELECT COUNT(*) c FROM trades').c > 0) {
     try {
@@ -450,7 +465,8 @@ app.whenReady().then(() => {
   try { refreshConnector(); startConnectorWatch(); } catch (e) { console.error('connector refresh failed', e); }
   // re-evaluate EA connection status regularly
   setInterval(() => send('status:tick'), 15000);
-  setTimeout(() => { checkTerminals(); setInterval(checkTerminals, 60000); }, 5000);
+  const check = () => checkTerminals().catch(e => console.error('MT5 terminal check failed', e));
+  setTimeout(() => { check(); setInterval(check, 60000); }, 5000);
 });
 
 app.on('before-quit', () => { quitting = true; watcher?.stop(); store?.close(); });

@@ -12,16 +12,20 @@ export const ANTHROPIC_MODELS = [
 ];
 const MAX_TOOL_ROUNDS = 12;
 
+// Local calendar date: the journal's date filters are local days, so a UTC date would be off by one in the
+// hours around midnight.
+const localDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
 function systemPrompt(settings, now = new Date()) {
   return `${AI_RULES}
 Minimum sample for a sliced statistic: ${settings.minSample}. Max concurrent trades per account (N): ${settings.N}.
 Format answers in Markdown: short paragraphs, bullet lists, and small tables where they help. Mark interpretation with "(inference)".
-Today is ${now.toISOString().slice(0, 10)}.`;
+Today is ${localDate(now)}.`;
 }
 
 export function reviewPrompt(kind, now = new Date()) {
   const days = kind === 'monthly' ? 30 : 7;
-  const from = new Date(now.getTime() - days * 86400000).toISOString().slice(0, 10), to = now.toISOString().slice(0, 10);
+  const from = localDate(new Date(now.getTime() - days * 86400000)), to = localDate(now);
   return `Write my ${kind} trading review for ${from} to ${to}.
 Use the tools with filters from=${from}, to=${to} for this period, and compare with the full history where useful.
 Cover, in this order, each as a short section:

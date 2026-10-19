@@ -59,6 +59,27 @@ export function ideasByAccount(trades) {
   });
 }
 
+// Per account: how many trade ideas were open when each fill opened (scaled-in fills of one idea count once),
+// and the summed risk % open at that moment. Returns Map(trade id -> { count, risk }).
+export function concurrency(trades) {
+  const out = new Map(), byAcct = new Map();
+  for (const t of trades) {
+    if (t.open_time == null) continue;
+    if (!byAcct.has(t.account_id)) byAcct.set(t.account_id, []);
+    byAcct.get(t.account_id).push(t);
+  }
+  for (const list of byAcct.values()) {
+    list.sort((a, b) => a.open_time - b.open_time);
+    let active = [];
+    for (const t of list) {
+      active = active.filter(o => (o.close_time ?? Infinity) > t.open_time);
+      active.push(t);
+      out.set(t.id, { count: new Set(active.map(o => o.decision_id ?? `t${o.id}`)).size, risk: active.reduce((a, o) => a + (o.risk_pct || 0), 0) });
+    }
+  }
+  return out;
+}
+
 // Open risk of one decision: the largest per-account total across its accounts.
 export function decisionRisk(fills) {
   return Math.max(0, ...ideasByAccount(fills).map(i => i.risk_pct || 0));

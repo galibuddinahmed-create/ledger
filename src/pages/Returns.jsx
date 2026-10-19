@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowth, accountPeriodReturns } from '../../shared/growth.js';
 import { bootMeanCI } from '../../shared/stats.js';
 import { fR, fMoney, isNum, accountLabel, plural } from '../lib.js';
@@ -20,8 +20,11 @@ const label = (row, period) => {
 export default function Returns({ m }) {
   const c = useColors();
   const decs = m.decisions, rs = m.rs, minN = m.settings.minSample;
-  const freq = useMemo(() => tradeFrequency(decs), [decs]);
+  // with a date filter, the pace is measured up to the filter's last day, not today
+  const until = m.filter?.to ? new Date(m.filter.to + 'T23:59:59').getTime() : null;
+  const freq = useMemo(() => tradeFrequency(decs, { until }), [decs, until]);
   const [p, setP] = useState({ riskPct: +m.rec.perTrade.toFixed(2), perWeek: null, capital: 10000, edge: true });
+  useEffect(() => { setP(x => ({ ...x, riskPct: +m.rec.perTrade.toFixed(2) })); }, [m.rec.perTrade]);   // follow the recommendation, like Normality
   const perWeek = p.perWeek ?? (isNum(freq.perWeek) ? +freq.perWeek.toFixed(1) : 0);
   const rateWeeks = p.perWeek == null ? freq.weeks : null;   // the rate is uncertain only when it comes from history
   const gr = useMemo(() => growthRates(rs, { riskPct: p.riskPct, perWeek, rateWeeks }), [rs, p.riskPct, perWeek, rateWeeks]);

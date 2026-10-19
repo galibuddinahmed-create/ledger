@@ -3,7 +3,7 @@
 // Every statistic carries its sample size and confidence range; figures come from shared/stats.js,
 // the same code the app's screens use.
 import { summarize, slices, rolling, sizing, recentVsExpected, orderTests, monteCarlo, mean, quantile, bootMeanCI, sum, riskAdjusted } from './stats.js';
-import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk, riskOf, stopsToR } from './decisions.js';
+import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk, riskOf, stopsToR, concurrency } from './decisions.js';
 import { exposureLegs } from './symbols.js';
 import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowth, accountPeriodReturns } from './growth.js';
 import { analysePatterns, analyseOptional, CONF_BAND_LABEL } from './patterns.js';
@@ -89,21 +89,6 @@ function summaryOf(rs, minN) {
   };
 }
 
-function concurrency(trades) {
-  const out = new Map(), by = new Map();
-  for (const t of trades) { if (t.open_time == null) continue; if (!by.has(t.account_id)) by.set(t.account_id, []); by.get(t.account_id).push(t); }
-  for (const list of by.values()) {
-    list.sort((a, b) => a.open_time - b.open_time);
-    let active = [];
-    for (const t of list) {
-      active = active.filter(o => (o.close_time ?? Infinity) > t.open_time);
-      active.push(t);
-      out.set(t.id, { count: new Set(active.map(o => o.decision_id ?? `t${o.id}`)).size, risk: sum(active.map(o => o.risk_pct || 0)) });
-    }
-  }
-  return out;
-}
-
 // ---------- tool definitions ----------
 const filterOnly = { type: 'object', properties: { filters: FILTER_SCHEMA }, additionalProperties: false };
 
@@ -186,7 +171,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
       let ft = applyFilters(j, filters);
       if (input.status === 'closed') ft = ft.filter(t => t.status === 'closed');
       if (input.status === 'open') ft = ft.filter(t => t.status === 'open');
-      const rows = [...ft].sort((a, b) => b.open_time - a.open_time).slice(0, limit).map(t => ({
+      const rows = [...ft].sort((a, b) => (b.open_time ?? 0) - (a.open_time ?? 0) || b.id - a.id).slice(0, limit).map(t => ({
         id: t.id, decision_id: t.decision_id, account: acctName(j, t.account_id), symbol: t.symbol_norm, market: t.market, direction: t.direction,
         opened: iso(t.open_time), closed: iso(t.close_time), status: t.status, exit_type: t.exit_type,
         r: r3(t.r_multiple), net_pnl: r3(t.net_pnl), currency: t.account_currency, risk_pct: r3(t.risk_pct), planned_risk_pct: r3(t.planned_risk_pct),
@@ -284,7 +269,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
       const rs = decs.map(d => d.r);
       const rec = sizing(decisionOutcomes(j.trades.filter(t => t.status === 'closed')).map(d => d.r), { N: S.N, testSize: S.testSize });
       const riskPct = Number(input.risk_pct) > 0 ? Number(input.risk_pct) : rec.perTrade;
-      const freq = tradeFrequency(decs);
+      const freq = tradeFrequency(decs, { until: filters.to ? Date.parse(filters.to + 'T23:59:59') : null });
       const givenPace = Number(input.decisions_per_week) > 0;
       const perWeek = givenPace ? Number(input.decisions_per_week) : freq.perWeek;
       const rateWeeks = givenPace ? null : freq.weeks;

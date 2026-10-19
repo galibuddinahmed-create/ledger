@@ -236,7 +236,12 @@ export class Store {
   ensureAccount(a) {
     const login = String(a.login), server = a.server || '';
     let row = this.get('SELECT * FROM accounts WHERE login=? AND server=?', [login, server]);
-    if (!row && !server) row = this.get('SELECT * FROM accounts WHERE login=? ORDER BY id LIMIT 1', [login]);
+    if (!row && !server) {
+      // no server given (CSV import): use the account with this login only when exactly one exists, since two
+      // brokers can issue the same login number
+      const same = this.all('SELECT * FROM accounts WHERE login=?', [login]);
+      if (same.length === 1) row = same[0];
+    }
     if (!row && server) {
       // an imported account may have been created without a server name
       row = this.get("SELECT * FROM accounts WHERE login=? AND server=''", [login]);

@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
+const MAX_ATTEMPTS = 5;   // an event that fails this many passes in a row (about 5 s) goes to failed/
+
 export function defaultBridgeDir() {
   const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
   return path.join(appData, 'MetaQuotes', 'Terminal', 'Common', 'Files', 'TradeJournal');
@@ -24,6 +26,7 @@ export class BridgeWatcher {
     this.busy = false;
     this.again = false;
     this.hbSeen = new Map();
+    this.attempts = new Map();   // event file -> failed tries so far
   }
 
   start() {
@@ -76,7 +79,12 @@ export class BridgeWatcher {
       try {
         this.onEvent(ev, f);
         this.moveTo(full, this.archiveFor(ev), f);
+        this.attempts.delete(f);
       } catch (e) {
+        // a passing problem (journal busy or being reopened) gets retried on the next passes before giving up
+        const n = (this.attempts.get(f) || 0) + 1;
+        if (n < MAX_ATTEMPTS) { this.attempts.set(f, n); this.log(`event ${f} failed (try ${n}), retrying: ${e.message}`); continue; }
+        this.attempts.delete(f);
         this.moveTo(full, this.failed, f);
         this.onError(f, e, ev);
       }

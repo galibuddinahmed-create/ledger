@@ -5,11 +5,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+// fileURLToPath decodes the URL, so install folders with spaces or accents (e.g. C:\Users\John Smith) work
+const here = path.dirname(fileURLToPath(import.meta.url));
 // shared/ sits next to this file in the installed app and one level up in the source tree
 const sharedDir = fs.existsSync(path.join(here, 'shared', 'journal-tools.js')) ? path.join(here, 'shared') : path.join(here, '..', 'shared');
-const toUrl = f => 'file:///' + path.join(sharedDir, f).replace(/\\/g, '/');
+const toUrl = f => pathToFileURL(path.join(sharedDir, f)).href;
 const { TOOL_DEFS, SCREENSHOT_TOOL, AI_RULES, runTool } = await import(toUrl('journal-tools.js'));
 const { loadJournal, loadSettings, loadTradeExtras } = await import(toUrl('journal-read.js'));
 

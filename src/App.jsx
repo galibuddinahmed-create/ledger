@@ -65,13 +65,15 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [now, setNow] = useState(Date.now());
   const [mt5, setMt5] = useState({ known: false, terminals: [] });   // open MT5 terminals and their bridges
+  const [live, setLive] = useState(null);   // bridge status and balances from heartbeats, newer than `data`
 
-  const load = useCallback(async () => { setData(await api.all()); setNow(Date.now()); }, []);
+  const load = useCallback(async () => { setData(await api.all()); setLive(null); setNow(Date.now()); }, []);
   useEffect(() => {
     load();
     api.mt5Status().then(setMt5);
     const offs = [
       api.on('data:changed', load),
+      api.on('status:changed', s => { setLive(s); setNow(Date.now()); }),
       api.on('mt5:status', setMt5),
       api.on('navigate', setPage),
       api.on('status:tick', () => setNow(Date.now())),
@@ -81,7 +83,9 @@ export default function App() {
     return () => offs.forEach(f => f());
   }, [load]);
 
-  const model = useMemo(() => (data ? buildModel(data, filter) : null), [data, filter]);
+  const built = useMemo(() => (data ? buildModel(data, filter) : null), [data, filter]);
+  // heartbeats swap in fresh terminal rows and balances without rebuilding the model, so pages keep their statistics
+  const model = useMemo(() => (built && live ? { ...built, ...live } : built), [built, live]);
   const theme = data?.settings?.theme || 'system';
   // set before children render so charts read the right colours on their first paint
   if (theme === 'system') delete document.documentElement.dataset.theme;

@@ -183,8 +183,11 @@ test('MT5 HTML report import with duplicate protection', () => {
 
   const store = new Store(tmp());
   const ing = new Ingestor(store);
-  // the EA captured the opening of position 900001 on the same account but missed its close (bridge not running)
-  ing.handle({ ...openEv(5550001, 900001), account: { ...acct(5550001, 'FusionMarkets-Live') } });
+  // the EA captured the opening of position 900001 on the same account but missed its close (bridge not running);
+  // it had tracked prices up to 1.1005 before it stopped
+  const seen = openEv(5550001, 900001);
+  Object.assign(seen.position, { mae_price: 1.0998, mfe_price: 1.1005 });
+  ing.handle({ ...seen, account: { ...acct(5550001, 'FusionMarkets-Live') } });
   const r1 = importPositions(store, ing, { info: parsed.info, positions: pos, hash: 'abc', fileName: 'r.html', kind: 'mt5' });
   assert.deepEqual([r1.added, r1.skipped, r1.closed], [2, 0, 1]);
   const ea = store.listTrades().find(t => t.position_id === '900001');

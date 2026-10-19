@@ -13,11 +13,11 @@
 //+------------------------------------------------------------------+
 #property service
 #property copyright   "Ledger"
-#property version     "2.00"
+#property version     "2.10"
 #property description "Ledger trade journal bridge. Sends every trade on this account to the Ledger app."
 #property description "Read-only service: add it once under Navigator > Services; it starts with MT5."
 
-#define EA_VERSION   "2.0"
+#define EA_VERSION   "2.1"
 #define ROOT         "TradeJournal\\"
 #define TRACK_MS     250
 #define MAX_TICKS    200000
@@ -96,7 +96,38 @@ int ServerOffsetSec()
    long d = (long)TimeTradeServer() - (long)TimeGMT();
    return (int)(MathRound(d / 900.0) * 900);   // nearest 15 minutes
   }
-long ToUtcMs(long serverMsc) { return serverMsc - (long)ServerOffsetSec() * 1000; }
+// n-th Sunday of a month, at 00:00 (server calendar)
+datetime NthSunday(int year, int month, int n)
+  {
+   MqlDateTime d;
+   ZeroMemory(d);
+   d.year = year; d.mon = month; d.day = 1;
+   datetime first = StructToTime(d);
+   MqlDateTime f;
+   TimeToStruct(first, f);
+   return first + (datetime)(((7 - f.day_of_week) % 7 + 7 * (n - 1)) * 86400);
+  }
+
+// "New York close" servers (GMT+2 in winter, GMT+3 in summer) run at New York time + 7 h, so they change with
+// US daylight saving: 02:00 New York = 09:00 server, from the 2nd Sunday of March to the 1st Sunday of November.
+bool NyDstAt(datetime server)
+  {
+   MqlDateTime t;
+   TimeToStruct(server, t);
+   return server >= NthSunday(t.year, 3, 2) + 9 * 3600 && server < NthSunday(t.year, 11, 1) + 9 * 3600;
+  }
+
+// Server offset from UTC at a past moment. Today's offset is right only for times on the same side of a clock
+// change, so when the server follows the New York close pattern, past times use that calendar instead.
+int OffsetSecAt(long serverMsc)
+  {
+   int now = ServerOffsetSec();
+   bool dstNow = NyDstAt(TimeTradeServer());
+   if(now != (dstNow ? 3 : 2) * 3600) return now;              // another time-zone rule: today's offset
+   return (NyDstAt((datetime)(serverMsc / 1000)) ? 3 : 2) * 3600;
+  }
+
+long ToUtcMs(long serverMsc) { return serverMsc - (long)OffsetSecAt(serverMsc) * 1000; }
 long NowUtcMs() { return (long)TimeGMT() * 1000; }
 long NowServerMs() { return (long)TimeTradeServer() * 1000; }
 
@@ -686,8 +717,8 @@ void Reconcile()
       long closeMsc = CloseTimeMsc(g_pos[k].id);
       if(closeMsc > 0) CatchUpTo(g_pos[k], closeMsc);
       if(TrySendClose(g_pos[k])) { RemovePos(k); continue; }
-      if(g_pos[k].missingSince == 0) g_pos[k].missingSince = (long)GetTickCount();
-      else if((long)GetTickCount() - g_pos[k].missingSince > 120000)
+      if(g_pos[k].missingSince == 0) g_pos[k].missingSince = (long)GetTickCount64();   // 64-bit: no 49-day wrap
+      else if((long)GetTickCount64() - g_pos[k].missingSince > 120000)
         {
          PrintFormat("Ledger bridge: position %I64d left the terminal without a full close in history; it will not be reported.", g_pos[k].id);
          RemovePos(k);

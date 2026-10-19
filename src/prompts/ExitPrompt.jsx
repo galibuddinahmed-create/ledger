@@ -10,6 +10,7 @@ export default function ExitPrompt({ m, decisionId, queued, onClose, toast }) {
   const [notes, setNotes] = useState(first?.exit_notes ?? '');
   const [breaks, setBreaks] = useState(first?.rule_break_ids ?? []);
   const [shots, setShots] = useState([]);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     const k = e => { if (e.key === 'Escape') onClose(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save(); };
@@ -22,6 +23,8 @@ export default function ExitPrompt({ m, decisionId, queued, onClose, toast }) {
   const stillOpen = fills.length - closed.length;
 
   async function save() {
+    if (saving) return;   // a double click or Ctrl+Enter twice must not attach the screenshots twice
+    setSaving(true);
     await api.saveExit({ tradeIds: closed.map(f => f.id), exitNotes: notes.trim(), ruleBreakIds: breaks, screenshots: shots });
     toast(breaks.length ? `Saved: ${breaks.length} rule${breaks.length > 1 ? 's' : ''} flagged as broken` : 'Saved: plan followed');
     onClose();
@@ -53,7 +56,7 @@ export default function ExitPrompt({ m, decisionId, queued, onClose, toast }) {
           <span className="note"><span className="kbd">Ctrl</span> + <span className="kbd">Enter</span> saves</span>
           <div className="right">
             <button className="btn ghost" onClick={onClose}>Skip</button>
-            <button className="btn" onClick={save}>{breaks.length ? 'Save with rule breaks' : 'Plan followed — save'}</button>
+            <button className="btn" onClick={save} disabled={saving}>{breaks.length ? 'Save with rule breaks' : 'Plan followed — save'}</button>
           </div>
         </div>
       </div>

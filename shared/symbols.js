@@ -70,13 +70,15 @@ export function exposureLegs(symbol, direction) {
   return [[s, sign]];
 }
 
-// Pip size. With the symbol's digits (from the EA) a 3/5-digit quote has a pip of 10 points.
+// Pip size. With the symbol's digits (from the EA) a 3/5-digit quote has a pip of 10 points. Gold and silver use
+// the market convention (0.10 and 0.01) whatever the broker's digits, so slippage in pips reads the same from the
+// EA and from a report import.
 export function pipSize(symbol, digits, point) {
-  if (point && digits != null) return (digits === 3 || digits === 5) ? point * 10 : point;
   const s = normalizeSymbol(symbol);
-  if (classifyMarket(s) === 'FX') return s.endsWith('JPY') ? 0.01 : 0.0001;
   if (s.startsWith('XAU')) return 0.1;
   if (s.startsWith('XAG')) return 0.01;
+  if (point && digits != null) return (digits === 3 || digits === 5) ? point * 10 : point;
+  if (classifyMarket(s) === 'FX') return s.endsWith('JPY') ? 0.01 : 0.0001;
   return null;
 }
 
