@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.7.0 — 2026-10-21
+- New page *Risk of ruin & drawdown* (Deeper analysis): how likely the account is to fall a given distance at a
+  risk per trade you choose (default the recommendation; one click tries the full budget of N trades at once).
+  - Risk of ruin: the chance of falling the ruin level below today's balance within a horizon (default one year
+    of decisions at your pace) and in the long run, the share of plausible edges that shrink the account at that
+    risk, and how many full stop-outs in a row it takes. A chart shows how the chance climbs with risk per trade,
+    marking the recommendation and full Kelly.
+  - Risk of drawdown: the deepest fall to expect (median run, 1 in 4, 1 in 20, 1 in 100), your own history's
+    deepest drawdown replayed at that risk, and a chart of the chance of falling at least each depth.
+  - A table for 5% to 50%: chance of that drawdown from a high and of that fall below today's balance, stop-outs
+    in a row, the gain needed to recover and how many decisions that takes at your average growth.
+  - Every run first redraws a plausible edge from your decisions, so each chance has a 90% range that includes
+    not knowing the edge exactly, not only luck.
+- New setting *Ruin level* (default 10%), also editable on the page.
+- *Using it efficiently?* links to the new page. Ask AI and the Claude connector get the same numbers through a new
+  `get_risk_of_ruin` tool.
+
 ## 1.6.2 — 2026-10-19
 Fixes from a full review of the app.
 - Claude connector: works when Ledger is installed under a folder with a space or accent in its name (e.g. a

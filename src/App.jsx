@@ -16,6 +16,7 @@ import Patterns from './pages/Patterns.jsx';
 import Optional from './pages/Optional.jsx';
 import Diary from './pages/Diary.jsx';
 import Returns from './pages/Returns.jsx';
+import Ruin from './pages/Ruin.jsx';
 import EntryPrompt from './prompts/EntryPrompt.jsx';
 import ExitPrompt from './prompts/ExitPrompt.jsx';
 
@@ -26,6 +27,7 @@ const PAGES = [
   { id: 'execution', label: 'How is my execution?', num: '3', group: 'The four questions' },
   { id: 'normality', label: 'Is my curve normal?', num: '4', group: 'The four questions' },
   { id: 'returns', label: 'Returns & compounding', group: 'Deeper analysis' },
+  { id: 'ruin', label: 'Risk of ruin & drawdown', group: 'Deeper analysis' },
   { id: 'patterns', label: 'Pattern scan', group: 'Deeper analysis' },
   { id: 'optional', label: 'Confidence & fundamentals', group: 'Deeper analysis' },
   { id: 'ask', label: 'Ask AI', group: 'Deeper analysis' },
@@ -35,7 +37,7 @@ const PAGES = [
   { id: 'import', label: 'Import history', group: 'Trades' },
   { id: 'settings', label: 'Settings', group: 'App' },
 ];
-const FILTERED_PAGES = ['overview', 'edge', 'execution', 'normality', 'review', 'patterns', 'optional', 'returns'];
+const FILTERED_PAGES = ['overview', 'edge', 'execution', 'normality', 'review', 'patterns', 'optional', 'returns', 'ruin'];
 
 const shortName = n => String(n || '').replace(/\s*(MetaTrader 5|MT5 Terminal|MT5)$/i, '');
 
@@ -169,6 +171,7 @@ export default function App() {
           {page === 'optional' && <Optional {...props} />}
           {page === 'diary' && <Diary {...props} />}
           {page === 'returns' && <Returns {...props} />}
+          {page === 'ruin' && <Ruin {...props} />}
         </div>
       </main>
 

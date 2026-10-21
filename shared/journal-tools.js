@@ -7,6 +7,7 @@ import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk, riskOf,
 import { exposureLegs } from './symbols.js';
 import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowth, accountPeriodReturns } from './growth.js';
 import { analysePatterns, analyseOptional, CONF_BAND_LABEL } from './patterns.js';
+import { riskOfRuin, defaultHorizon } from './ruin.js';
 
 // Rules every AI client is given (connector instructions and panel system prompt).
 export const AI_RULES = `You are analysing a personal trade journal (momentum trading on timeframes from M5 to monthly, multi-timeframe technical analysis, several prop and personal accounts combined).
@@ -112,6 +113,11 @@ export const TOOL_DEFS = [
       risk_pct: { type: 'number', description: 'Risk per trade in %. Default: the recommended risk per trade' },
       decisions_per_week: { type: 'number', description: 'Pace of trading. Default: decisions per week in the history' },
       period: { type: 'string', enum: ['week', 'month', 'year'], description: 'Period for actual returns. Default month' } }, additionalProperties: false } },
+  { name: 'get_risk_of_ruin', description: 'Answer "How likely is the account to fall a given distance?" at a fixed risk per trade: risk of ruin (falling the ruin level below today\'s balance) within a horizon of decisions and in the long run (an upper bound), the share of plausible edges that shrink the account at this risk, full stop-outs in a row to ruin, the deepest drawdown to expect (median, 1 in 4, 1 in 20, 1 in 100), and for each depth from 5% to 50%: the chance of a drawdown that deep from a high and of falling that far below today\'s balance, the gain needed to recover and the decisions that takes at the average growth. Every chance has a 90% range across plausible edges. Defaults: the recommended risk, the ruin level setting, one year of decisions at the history\'s pace.',
+    input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA,
+      risk_pct: { type: 'number', description: 'Risk per trade in %. Default: the recommended risk per trade' },
+      ruin_pct: { type: 'number', description: 'Fall below today\'s balance that counts as ruin, in %. Default: the ruin level setting' },
+      horizon_decisions: { type: 'integer', description: 'Number of future decisions. Default: one year at the history\'s pace' } }, additionalProperties: false } },
   { name: 'get_diary', description: 'Daily session review notes (diary) with a 1-5 rating of how well the plan was traded, plus the closed decisions and net R for that day. Only available when note sharing is on.',
     input_schema: { type: 'object', properties: { from: { type: 'string', description: 'YYYY-MM-DD' }, to: { type: 'string', description: 'YYYY-MM-DD inclusive' } }, additionalProperties: false } },
 ];
@@ -305,6 +311,41 @@ export function runTool(journal, name, input = {}, opts = {}) {
           period: r.key, accounts: Object.entries(r.byAccount).map(([id, x]) => ({ account: acctName(j, Number(id)), trades: x.n, pnl: r3(x.pnl), return_pct: x.pct == null ? null : r3(x.pct) })),
         })),
         note: 'Actual returns are certain. Growth rates and the projection are inference: they assume the future resembles these decisions; the projection redraws the edge in every run, so with few decisions its ranges are wide. Dollar P/L is per account only.',
+      };
+    }
+
+    case 'get_risk_of_ruin': {
+      const decs = buildDecisions(applyFilters(j, filters).filter(t => t.status === 'closed' && t.r_multiple != null));
+      const rs = decs.map(d => d.r);
+      const rec = sizing(decisionOutcomes(j.trades.filter(t => t.status === 'closed')).map(d => d.r), { N: S.N, testSize: S.testSize });
+      const riskPct = Number(input.risk_pct) > 0 ? Number(input.risk_pct) : rec.perTrade;
+      const ruinPct = Number(input.ruin_pct) > 0 && Number(input.ruin_pct) < 100 ? Number(input.ruin_pct) : S.ruinPct;
+      const freq = tradeFrequency(decs, { until: filters.to ? Date.parse(filters.to + 'T23:59:59') : null });
+      const givenH = Number(input.horizon_decisions) >= 1;
+      const horizon = givenH ? Math.min(5000, Math.round(Number(input.horizon_decisions))) : defaultHorizon(freq.perWeek);
+      const res = riskOfRuin(rs, { riskPct, ruinPct, horizon });
+      if (!res) return { filters: describeFilter(filters), decisions: rs.length, error: 'needs at least 5 closed decisions with R' };
+      const c90 = x => ({ chance_pct: r3(x.p), ci90_pct: ci(...x.range) });
+      const dd = x => ({ fall_pct: r3(x.value), ci90_pct: ci(...x.range) });
+      const dec = v => (Number.isFinite(v) ? Math.round(v) : 'never at this edge');
+      return {
+        filters: describeFilter(filters), counted_by: 'trade decision', decisions: rs.length, min_sample: minN, insufficient: rs.length < minN,
+        risk_per_trade_pct: r3(riskPct), risk_source: Number(input.risk_pct) > 0 ? 'given' : (rec.confirmed ? 'recommended' : 'test size: edge not confirmed'),
+        ruin_level_pct_below_todays_balance: r3(ruinPct),
+        horizon_decisions: horizon, horizon_source: givenH ? 'given' : (freq.perWeek > 0 ? `one year at the history's pace of ${r3(freq.perWeek)} decisions a week` : 'default 250'),
+        risk_of_ruin: {
+          within_horizon: c90(res.ruin), long_run_at_most: c90(res.ever),
+          plausible_edges_shrinking_the_account_at_this_risk_pct: r3(res.ever.shrinking),
+          full_stop_outs_in_a_row_to_ruin: res.stopOuts,
+        },
+        deepest_drawdown_within_horizon: { median: dd(res.maxDD.median), one_in_4_deeper_than: dd(res.maxDD.p75), one_in_20_deeper_than: dd(res.maxDD.p95), one_in_100_deeper_than: dd(res.maxDD.p99) },
+        history_replayed_at_this_risk_max_drawdown_pct: r3(res.historyMaxDD),
+        by_depth: res.rows.map(x => ({
+          fall_pct: x.level, drawdown_from_a_high: c90(x.fromHigh), below_todays_balance: c90(x.belowStart),
+          full_stop_outs_in_a_row: x.stopOuts, gain_to_recover_pct: r3(x.gainToRecover),
+          decisions_to_recover_at_average_growth: dec(x.recoverDecisions), decisions_to_recover_ci90: [dec(x.recoverRange[0]), dec(x.recoverRange[1])],
+        })),
+        note: `Inference: ${res.edges} plausible edges (bootstrap resamples of the decisions) × ${res.paths} paths each, trades taken one at a time at a fixed % of the balance, so the account never reaches zero and ruin means the chosen fall below today's balance. Each chance is the average over plausible edges with its 90% range across them. The long-run figure is Lundberg's upper bound for trading this way indefinitely. Stop-outs in a row and gain to recover are certain arithmetic. Correlated trades held together act like one larger bet, so real risk is higher when several are open at once.`,
       };
     }
     case 'get_sizing': {

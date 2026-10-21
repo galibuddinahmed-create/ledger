@@ -163,6 +163,7 @@ The log is UTF-16; the last line should read `Result: 0 errors, 0 warnings`.
 | `electron/export.js`, `preload.cjs` | CSV export, the renderer bridge. |
 | `shared/stats.js` | Statistics: bootstrap ranges, Kelly + range, sizing, risk-adjusted ratios, normality tests, Monte Carlo. Pure and seeded. |
 | `shared/decisions.js` | One decision = one data point; scaling-in and multi-account fills. |
+| `shared/ruin.js` | Risk of ruin and drawdown: simulated chances with 90% ranges across plausible edges, Lundberg's long-run bound, the table by depth. |
 | `shared/patterns.js` | Pattern scan (Bonferroni-adjusted), confidence score, fundamental alignment, HR/HRV. |
 | `shared/journal-tools.js` | Read-only AI tools and the rules the AI is given; used by the connector and the panel. |
 | `shared/journal-read.js`, `defaults.js`, `symbols.js`, `time.js` | Read-only loader, default settings, symbol/timeframe helpers, broker time zones. |

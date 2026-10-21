@@ -22,6 +22,8 @@ export default function Settings({ m, reload, toast, now }) {
             <NumField value={s.minSample} min={5} step={5} width={90} suffix="trades" onCommit={v => save({ minSample: Math.round(v) })} /></Row>
           <Row t="Recent window K" h="Number of most recent decisions tested in the equity-curve check.">
             <NumField value={s.recentK} min={10} step={5} width={90} suffix="trades" onCommit={v => save({ recentK: Math.round(v) })} /></Row>
+          <Row t="Ruin level" h="The fall below today's balance that counts as ruin on the Risk of ruin page, e.g. the room a prop account has left before its maximum loss.">
+            <NumField value={s.ruinPct} min={1} max={95} step={1} width={90} suffix="%" onCommit={v => save({ ruinPct: v })} /></Row>
           <Row t="Trade decision grouping window" h="Same instrument and direction on different accounts within this window counts as one decision. Applies to new trades.">
             <NumField value={s.groupWindowMin} min={0} step={1} width={90} suffix="min" onCommit={v => save({ groupWindowMin: v })} /></Row>
           <Row t="Post-exit tracking limit" h="After a manual exit the EA keeps watching price until the original stop or target would have hit, or this limit. Higher-timeframe stops and targets can take days or weeks to be reached.">

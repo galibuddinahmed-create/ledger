@@ -57,6 +57,7 @@ Why not fork TradeSlate: this spec's core (trade decisions across accounts, R-fi
 - **Minimum sample size** for showing a sliced statistic — default 30
 - **Test size** — risk per trade used while the edge is not confirmed, default 0.25%
 - **Recent window K** for the equity-curve normality check — default 30 trades
+- **Ruin level** — the fall below today's balance that counts as ruin, default 10% (e.g. the room a prop account has left before its maximum loss)
 - **Post-exit tracking limit** for held-to-plan results — default 7 days (up to 90)
 - Start with Windows on/off, data folder location, backup/export
 
@@ -181,6 +182,15 @@ How fast the account grows at a given risk per trade and pace of trading. Inputs
 - **Each account's real %:** per account and week or month, dollar P/L and the % from each trade's P/L against the balance when it was entered, compounded, so deposits and withdrawals don't count as gains or losses
 - Actual returns are labelled certain; growth rates and the projection are inference. The same figures are available to the AI as `get_returns`
 
+### Risk of ruin and drawdown (own page, *Risk of ruin & drawdown*)
+
+How likely the account is to fall a given distance at a fixed risk per trade. Every trade risks the same % of the balance at the time, so the account never reaches zero: **ruin** is falling the ruin level (setting) below today's balance, and a **drawdown** is a fall from the highest balance so far. Inputs: risk per trade (default the recommendation, with one click to the full budget of N trades), ruin level, and horizon in decisions (default one year at the history's pace). Follows the page filters.
+- **Method:** 200 plausible edges (bootstrap resamples of the decisions) × enough runs each for about 8 million simulated trades, one at a time. Each chance is the average over plausible edges with its **90% range across them** (widened to hold the average when a rare event comes from the weakest few edges), so the uncertainty about the edge itself is shown, not only luck
+- **Risk of ruin:** chance within the horizon; in the long run (trading this way indefinitely), Lundberg's upper bound (1 − L)^γ for each plausible edge, averaged; the share of plausible edges that shrink the account at this risk (for those, ruin is only a matter of time); full −1R stop-outs in a row to ruin. Chart of ruin chance against risk per trade (log scale), within the horizon and in the long run, marking the chosen risk, the recommendation and full Kelly
+- **Risk of drawdown:** the deepest fall within the horizon for the median run, 1 run in 4, 1 in 20 and 1 in 100, each with its range; the history's own deepest drawdown replayed in order at this risk; a chart of the chance of falling at least each depth (from a high, with its range, and below today's balance)
+- **Table by depth** (5% to 50% and the ruin level): chance of that drawdown from a high and of that fall below today's balance, with ranges; full stop-outs in a row that make it; the gain needed to recover; decisions to recover at the average growth per decision, with its range
+- Chances are inference; stop-outs in a row, the gain to recover and the replayed history are certain. Notes that trades held together that move together act like one larger bet. The same figures are available to the AI as `get_risk_of_ruin`
+
 ### Concurrent exposure
 
 - Risk is a percentage of each account, so the budget and N apply **per account**
@@ -243,7 +253,7 @@ Two ways to use AI on the journal's data. Both are read-only: AI never changes t
 - The journal includes a small local connector (an MCP server) that the Claude desktop app can talk to. Turned on with one switch in Settings; the app writes the Claude desktop configuration automatically
 - Then, in the Claude desktop app, you ask questions in normal chat: "How has my expectancy on M5 entries changed over the last 100 trades?" Claude pulls the numbers from the journal and answers
 - Uses your existing Claude plan; no extra API cost
-- Tools the connector exposes: summary stats (with n and confidence ranges), trade list with filters, single trade detail (including notes and confirmations), edge verification results, variance/drawdown check, sizing numbers, account/market consistency view
+- Tools the connector exposes: summary stats (with n and confidence ranges), trade list with filters, single trade detail (including notes and confirmations), edge verification results, variance/drawdown check, sizing numbers, returns and compounding, risk of ruin and drawdown, account/market consistency view
 - ChatGPT: its desktop app doesn't currently connect to local connectors the same way, so ChatGPT use goes through option B
 
 **B. Built-in AI panel inside the journal (your own API key)**

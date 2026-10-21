@@ -5,6 +5,7 @@ export const DEFAULT_SETTINGS = {
   minSample: 30,            // minimum n before a sliced statistic is shown
   testSize: 0.25,           // % risk per trade while the edge is unconfirmed
   recentK: 30,              // recent window for the equity-curve check
+  ruinPct: 10,              // risk of ruin: the fall below today's balance that counts as ruin
   heldLimitHours: 168,      // post-exit tracking limit for held-to-plan results (7 days; higher-timeframe trades)
   startWithWindows: true,
   notifyInBackground: true,

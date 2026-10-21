@@ -69,7 +69,8 @@ and the test size. The defaults come from your mockup and are placeholders.
 | 4 Is my curve normal? | Recent results vs expected range, drawdown and streak tests, Monte Carlo |
 | Trade review | Screenshot, details, edit, trade log, calendar |
 | Accounts | Dollar P/L and balance per account |
-
+| Returns & compounding | Growth per week, month and year at a risk per trade, a one-year projection, your actual returns |
+| Risk of ruin & drawdown | Chance of falling your ruin level below today's balance, and of each drawdown depth, at a risk per trade |
 | Pattern scan | Expectancy by time of day, day of week and confirmation combinations (verification only) |
 | Confidence & fundamentals | Do high-confidence or fundamentally aligned trades earn more? Heart rate and HRV vs results |
 | Ask AI | Questions and weekly/monthly reviews answered from the journal's statistics |

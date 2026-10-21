@@ -47,11 +47,25 @@ test('journal tools return n and ranges, respect filters and privacy', () => {
   assert.equal(runTool(j2, 'get_trade', { trade_id: 1 }, { shareNotes: true }).notes, 'secret thesis');
   assert.ok(runTool(j2, 'get_trade_screenshot', { trade_id: 1 }).error, 'screenshots blocked unless shared');
   assert.equal(toolDefs().some(t => t.name === 'get_trade_screenshot'), false);
-  for (const name of ['get_variance_check', 'get_sizing', 'get_consistency', 'get_execution', 'list_trades', 'get_returns']) {
+  for (const name of ['get_variance_check', 'get_sizing', 'get_consistency', 'get_execution', 'list_trades', 'get_returns', 'get_risk_of_ruin']) {
     const out = runTool(j2, name, {});
     assert.ok(!out.error, name);
     assert.ok(JSON.stringify(out).length < 20000, name + ' stays compact');
   }
+});
+
+test('risk of ruin tool: defaults from settings and history, inputs override them, every chance has a range', () => {
+  const { store } = journalWithTrades();
+  const j = loadJournal(store.db);
+  const d = runTool(j, 'get_risk_of_ruin', {});
+  assert.equal(d.ruin_level_pct_below_todays_balance, 10, 'the ruin level setting');
+  assert.match(d.horizon_source, /history's pace/);
+  assert.ok(d.by_depth.length >= 8 && d.by_depth.every(x => x.drawdown_from_a_high.ci90_pct.length === 2 && x.below_todays_balance.ci90_pct.length === 2));
+  assert.equal(d.risk_of_ruin.within_horizon.ci90_pct.length, 2);
+  const given = runTool(j, 'get_risk_of_ruin', { risk_pct: 2, ruin_pct: 12, horizon_decisions: 80 });
+  assert.deepEqual([given.risk_per_trade_pct, given.ruin_level_pct_below_todays_balance, given.horizon_decisions, given.risk_source], [2, 12, 80, 'given']);
+  assert.ok(given.by_depth.some(x => x.fall_pct === 12), 'the ruin level gets its own row');
+  assert.ok(runTool(j, 'get_risk_of_ruin', { filters: { last_n_decisions: 3 } }).error, 'needs 5 decisions');
 });
 
 function fakeAnthropic(script, calls) {

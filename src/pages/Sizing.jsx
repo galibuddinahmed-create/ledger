@@ -5,7 +5,7 @@ import { decisionRisk, concurrency } from '../../shared/decisions.js';
 import { fR, fPct, cls, accountLabel, plural, isNum, api } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain } from '../components/ui.jsx';
 
-export default function Sizing({ m, reload }) {
+export default function Sizing({ m, reload, setPage }) {
   const c = useColors();
   const { N } = m.settings;
   const rec = m.rec;
@@ -136,6 +136,7 @@ export default function Sizing({ m, reload }) {
               {measured && measured.avg > rec.perTrade * 1.1 ? ' Your measured risk per trade is above the recommendation, so real drawdowns will run deeper than shown.' : ''}
             </div>
           )}
+          {curves && <div className="note" style={{ marginTop: 10 }}>The chance of ruin and of each drawdown depth, at any risk per trade: <button className="link" onClick={() => setPage('ruin')}>Risk of ruin & drawdown</button></div>}
         </Card>
 
         <Card title="Concurrent exposure now" sub="per account · risk is a % of each account">
