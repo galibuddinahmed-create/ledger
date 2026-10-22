@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.8.0 — 2026-10-22
+- *Trade review* and *Diary* are one page, **Trade review & diary**, built for reviewing trades one by one on a
+  small screen (tested at 1280×672, a 1080p laptop at 150% scaling).
+  - Day view: click any day in the calendar to see its trades (with screenshot thumbnails) and its diary side by
+    side. Calendar days show net R per trade idea, no longer summed across accounts (one +1R idea on three accounts
+    showed +3R), their numbers no longer clip, and a dot marks days with a diary entry.
+  - Trade view: the screenshot sits beside the details and stays in view while they scroll. Previous / Next, the
+    ← → keys and a strip of the day's trades move through them; Esc goes back. Add confirmations, Exit review and
+    Edit are in the top bar; the day's diary is folded at the bottom.
+  - One row and one review per trade idea: an idea on three accounts is no longer reviewed three times. Account
+    tabs show each account's prices, costs and result. A screenshot added here goes to every account of the idea.
+  - Unsaved diary notes are saved automatically when you leave the day. *All trades* keeps the full sortable log.
+- *Risk of ruin & drawdown* rewritten in plain words: your settings (look ahead 3/6/12/24 months), a picture of
+  what ruin and drawdown mean, a short answer with rule-of-thumb labels and "about 2 in 100", a "What if I risk more
+  or less?" table, and a table of how deep drops get. The long-run figure, charts and method are folded under
+  *More detail*. Same calculations as 1.7.0.
+
 ## 1.7.0 — 2026-10-21
 - New page *Risk of ruin & drawdown* (Deeper analysis): how likely the account is to fall a given distance at a
   risk per trade you choose (default the recommendation; one click tries the full budget of N trades at once).

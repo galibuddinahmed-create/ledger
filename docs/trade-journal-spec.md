@@ -184,12 +184,15 @@ How fast the account grows at a given risk per trade and pace of trading. Inputs
 
 ### Risk of ruin and drawdown (own page, *Risk of ruin & drawdown*)
 
-How likely the account is to fall a given distance at a fixed risk per trade. Every trade risks the same % of the balance at the time, so the account never reaches zero: **ruin** is falling the ruin level (setting) below today's balance, and a **drawdown** is a fall from the highest balance so far. Inputs: risk per trade (default the recommendation, with one click to the full budget of N trades), ruin level, and horizon in decisions (default one year at the history's pace). Follows the page filters.
-- **Method:** 200 plausible edges (bootstrap resamples of the decisions) × enough runs each for about 8 million simulated trades, one at a time. Each chance is the average over plausible edges with its **90% range across them** (widened to hold the average when a rare event comes from the weakest few edges), so the uncertainty about the edge itself is shown, not only luck
-- **Risk of ruin:** chance within the horizon; in the long run (trading this way indefinitely), Lundberg's upper bound (1 − L)^γ for each plausible edge, averaged; the share of plausible edges that shrink the account at this risk (for those, ruin is only a matter of time); full −1R stop-outs in a row to ruin. Chart of ruin chance against risk per trade (log scale), within the horizon and in the long run, marking the chosen risk, the recommendation and full Kelly
-- **Risk of drawdown:** the deepest fall within the horizon for the median run, 1 run in 4, 1 in 20 and 1 in 100, each with its range; the history's own deepest drawdown replayed in order at this risk; a chart of the chance of falling at least each depth (from a high, with its range, and below today's balance)
-- **Table by depth** (5% to 50% and the ruin level): chance of that drawdown from a high and of that fall below today's balance, with ranges; full stop-outs in a row that make it; the gain needed to recover; decisions to recover at the average growth per decision, with its range
-- Chances are inference; stop-outs in a row, the gain to recover and the replayed history are certain. Notes that trades held together that move together act like one larger bet. The same figures are available to the AI as `get_risk_of_ruin`
+How far could the account fall, and how likely is it, at a fixed risk per trade? Every trade risks the same % of the balance at the time, so the account never reaches zero: **ruin** is falling the ruin line (setting) below today's balance, and a **drawdown** is a drop from the highest point so far. Written for plain reading: "trades" rather than decisions (with one note that a trade on several accounts counts once), chances also as natural frequencies ("about 2 in 100"), and the technical parts folded away. Follows the page filters. Top to bottom:
+- **Your settings:** risk per trade (default the recommendation; one click to the full budget of N trades at once), the ruin line, and look ahead as 3 months / 6 months / 1 year / 2 years at the history's pace (or a number of trades; default one year)
+- **What the words mean:** a small picture of an example account line (today's balance, the ruin line, the highest point, a drawdown) and one-line definitions of ruin, drawdown and losing streak
+- **The short answer:** chance of hitting the ruin line in the period, with a rule-of-thumb label (Very low under 1%, Low under 5%, Moderate under 15%, High under 30%, Very high; stated as a convention, not a test) and its likely range; the typical worst drop from a peak and the 1-in-20 one; losing trades in a row to reach the ruin line next to the longest losing streak so far
+- **What if I risk more or less?** A table of 0.25%, 0.5%, 1%, 2%, 3%, the chosen risk, the recommendation, the full budget and full Kelly: chance of ruin with its range and label, typical and 1-in-20 worst drop, losses in a row to ruin. Clicking a row selects that risk
+- **How deep can drops get?** For 5% to 50% and the ruin line's size: chance of that drop from a peak with its range, losses in a row that cause it, the gain needed to get back, trades to get back at the average result (with its range); and the history's own worst drop replayed in order at this risk
+- **More detail** (folded): ruin ever if traded this way indefinitely (Lundberg's upper bound (1 − L)^γ per plausible edge, averaged), the share of plausible edges that shrink the account at this risk, the deepest drawdown so far in R, a chart of ruin chance against risk per trade (log scale) and a chart of the chance of falling at least each depth, and how it is worked out
+- **Method:** 200 plausible edges (bootstrap resamples of the decisions) × enough runs each for about 8 million simulated trades, one at a time; the what-if rows use a lighter run with the same random draws so they stay in order. Each chance is the share of all runs, with the **middle 90% across plausible edges** as its likely range (widened to hold the chance itself when a rare event comes from the weakest few edges), so the uncertainty about the edge itself is shown, not only luck
+- Chances are inference; losses in a row, the gain to get back and the replayed history are certain. Notes that trades held together that move together act like one larger bet. The same figures are available to the AI as `get_risk_of_ruin`
 
 ### Concurrent exposure
 
@@ -239,10 +242,12 @@ All from EA data; every figure shows n, and comparisons show confidence interval
 - Comparison table of five whole runs ranked by final capital (worst / 5th pct / median / 95th pct / best), with a note that a column's numbers belong to one run and so differ from the per-metric ranges
 - Note: best and worst are single extreme runs that change on every re-run; the percentile columns are the reliable comparison. The gap between them shows how much of a result is down to trade order alone
 
-## 2.5 Trade review
+## 2.5 Trade review and diary (one page, *Trade review & diary*)
 
-- Screenshot as the centerpiece; detail panel with entry/exit, exit type, R, MAE/MFE, planned vs. actual risk, slippage, confirmations, rule checklist, rationale
-- Opened from any row in the trade log; trade calendar alongside
+Built for reviewing trades one by one, on a screen as small as 1280×672 (a 1080p laptop at 150% scaling). One row and one review per **trade idea**: the same idea on several accounts is one row (marked ×3), with account tabs inside it. Follows the page filters.
+- **Day view** (opens on the latest trading day): a calendar where every day is clickable, coloured by that day's net R per idea (not summed across accounts), with a dot on days that have a diary entry and the month's total; beside it, the chosen day: its trades (time, instrument, direction, accounts, timeframe and setup, R, flags, a screenshot thumbnail) and its **diary** (1–5 rating of how well the plan was traded, session notes). Previous / next day with trades or notes, and Today. Unsaved diary notes are saved automatically on leaving the day
+- **All trades:** the full log, one row per idea, sortable, with All / Incomplete / Open / No context
+- **Trade view** (from either list, or from a trade on another page): a sticky bar with back, Previous / Next ("trade 2 of 4"), Add confirmations, Exit review and Edit; ← → and Esc on the keyboard; a strip of the day's trades to jump between them. The **screenshot sits beside the details** and stays in view while they scroll (click to enlarge; screenshots added here go to every account of the idea, like the entry prompt). Details: result, exit (with planned R), time held; account tabs, each with its own R; badges and confirmations; rationale, exit notes, rule checklist; plan and result (entry/requested, exit, stop/target, MAE/MFE, held to plan); risk and costs (actual vs planned risk, commission, swap, slippage, spread); stop/target changes; and that day's diary, folded, at the bottom
 
 ## 2.6 AI analysis
 
@@ -286,7 +291,7 @@ Two ways to use AI on the journal's data. Both are read-only: AI never changes t
 - Confidence score: does the score given at entry predict results? Rank correlation with R and its 95% range, and expectancy for low (1–4), medium (5–7) and high (8–10) confidence, each with n and a range ("insufficient data" below the minimum sample). Like fundamental alignment, it must show higher expectancy before any bet size is raised on high-confidence trades
 - Fundamental alignment: expectancy of aligned vs. non-aligned trades, before any bet size is raised on that basis
 - HR/HRV analysis, only if logged on enough trades to compare
-- Diary / session review notes
+- Diary / session review notes: one entry per day, inside *Trade review & diary* (2.5)
 
 ---
 

@@ -14,7 +14,6 @@ import Settings from './pages/Settings.jsx';
 import AskAI from './pages/AskAI.jsx';
 import Patterns from './pages/Patterns.jsx';
 import Optional from './pages/Optional.jsx';
-import Diary from './pages/Diary.jsx';
 import Returns from './pages/Returns.jsx';
 import Ruin from './pages/Ruin.jsx';
 import EntryPrompt from './prompts/EntryPrompt.jsx';
@@ -31,8 +30,7 @@ const PAGES = [
   { id: 'patterns', label: 'Pattern scan', group: 'Deeper analysis' },
   { id: 'optional', label: 'Confidence & fundamentals', group: 'Deeper analysis' },
   { id: 'ask', label: 'Ask AI', group: 'Deeper analysis' },
-  { id: 'review', label: 'Trade review', group: 'Trades' },
-  { id: 'diary', label: 'Diary', group: 'Trades' },
+  { id: 'review', label: 'Trade review & diary', group: 'Trades' },
   { id: 'accounts', label: 'Accounts', group: 'Trades' },
   { id: 'import', label: 'Import history', group: 'Trades' },
   { id: 'settings', label: 'Settings', group: 'App' },
@@ -140,7 +138,7 @@ export default function App() {
       </aside>
 
       <main className="main" key={theme}>
-        <div className="wrap">
+        <div className={'wrap' + (page === 'review' ? ' wide' : '')}>
           {FILTERED_PAGES.includes(page) && (
             <div className="filters">
               <span className="lbl">Filter</span>
@@ -169,7 +167,6 @@ export default function App() {
           {page === 'ask' && <AskAI {...props} />}
           {page === 'patterns' && <Patterns {...props} />}
           {page === 'optional' && <Optional {...props} />}
-          {page === 'diary' && <Diary {...props} />}
           {page === 'returns' && <Returns {...props} />}
           {page === 'ruin' && <Ruin {...props} />}
         </div>

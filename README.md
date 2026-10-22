@@ -162,7 +162,7 @@ The log is UTF-16; the last line should read `Result: 0 errors, 0 warnings`.
 | `electron/ea-install.js`, `mt5-watch.js` | Installs the bridge service into each terminal; checks which MT5 terminals are open and whether their bridge reports. |
 | `electron/export.js`, `preload.cjs` | CSV export, the renderer bridge. |
 | `shared/stats.js` | Statistics: bootstrap ranges, Kelly + range, sizing, risk-adjusted ratios, normality tests, Monte Carlo. Pure and seeded. |
-| `shared/decisions.js` | One decision = one data point; scaling-in and multi-account fills. |
+| `shared/decisions.js` | One decision = one data point; scaling-in and multi-account fills; trade ideas by day for the review page. |
 | `shared/ruin.js` | Risk of ruin and drawdown: simulated chances with 90% ranges across plausible edges, Lundberg's long-run bound, the table by depth. |
 | `shared/patterns.js` | Pattern scan (Bonferroni-adjusted), confidence score, fundamental alignment, HR/HRV. |
 | `shared/journal-tools.js` | Read-only AI tools and the rules the AI is given; used by the connector and the panel. |

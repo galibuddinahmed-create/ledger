@@ -85,6 +85,42 @@ export function decisionRisk(fills) {
   return Math.max(0, ...ideasByAccount(fills).map(i => i.risk_pct || 0));
 }
 
+// ---------- trade review: one row per idea, grouped by day ----------
+const pad = n => String(n).padStart(2, '0');
+// Local calendar day of a time as YYYY-MM-DD, the key the diary uses.
+export const dayKey = ms => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+
+// Every trade idea (fills of one decision together, open ones included), oldest first. R is the decision's R once
+// all its fills are closed (accounts averaged, as in decisionOutcomes), so one idea on three accounts counts once.
+export function reviewIdeas(trades) {
+  const groups = new Map();
+  for (const t of trades) { const k = t.decision_id ?? `t${t.id}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); }
+  return [...groups.entries()].map(([key, fills]) => {
+    fills.sort((a, b) => (a.open_time - b.open_time) || (a.id - b.id));
+    const f = fills[0], open = fills.some(x => x.status === 'open');
+    const done = fills.filter(x => x.status === 'closed' && x.r_multiple != null);
+    return {
+      key, fills, first: f, open_time: f.open_time, day: dayKey(f.open_time), status: open ? 'open' : 'closed',
+      r: !open && done.length ? decisionOutcomes(done)[0].r : null,
+      accounts: new Set(fills.map(x => x.account_id)).size,
+      incomplete: fills.some(x => x.context === 'pending'), noContext: fills.every(x => x.context === 'none'),
+      symbol: f.symbol_norm, direction: f.direction, timeframe: f.timeframe, setup: f.setup, exit_type: f.exit_type,
+    };
+  }).sort((a, b) => (a.open_time - b.open_time) || String(a.key).localeCompare(String(b.key)));
+}
+
+// Ideas by local day (the day the idea opened): day -> { day, ideas, r: net R of its closed ideas, closed }.
+export function ideasByDay(ideas) {
+  const days = new Map();
+  for (const idea of ideas) {
+    let d = days.get(idea.day);
+    if (!d) days.set(idea.day, (d = { day: idea.day, ideas: [], r: 0, closed: 0 }));
+    d.ideas.push(idea);
+    if (idea.r != null) { d.r += idea.r; d.closed++; }
+  }
+  return days;
+}
+
 // Richer decision objects for slicing: labels come from the first fill, tags are the union.
 export function buildDecisions(trades) {
   return decisionOutcomes(trades).map(d => {

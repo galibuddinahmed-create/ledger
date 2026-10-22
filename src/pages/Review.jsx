@@ -1,84 +1,213 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { api, fR, fPct, fPrice, fDate, fDateTime, fDuration, fMoney, cls, accountLabel, shotUrl, isNum, EXIT_LABEL, plural, CONFIDENCE_OPTIONS } from '../lib.js';
-import { Card, PageHead, Empty, Chips, ShotDrop, Lightbox } from '../components/ui.jsx';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { api, fR, fPct, fPrice, fDate, fDateTime, fTime, fDuration, fMoney, cls, accountLabel, shotUrl, isNum, EXIT_LABEL, plural, CONFIDENCE_OPTIONS } from '../lib.js';
+import { Card, PageHead, Chips, ShotDrop, Lightbox } from '../components/ui.jsx';
 import { JOURNAL_TIMEFRAMES } from '../../shared/symbols.js';
+import { reviewIdeas, ideasByDay, dayKey } from '../../shared/decisions.js';
 
 const PAGE = 50;
+const nice = s => new Date(s + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const short = s => new Date(s + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+const sgn = (v, d = 1) => (isNum(v) ? (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(d) : '');
+const RATINGS = [[1, 'Poor'], [2, 'Below par'], [3, 'OK'], [4, 'Good'], [5, 'Excellent']];
+const keyOf = t => t.decision_id ?? `t${t.id}`;
+// screenshots of an idea: each account's fill holds its own copy of the same file, so show each file once
+const ideaShots = idea => { const seen = new Set(); return idea.fills.flatMap(f => f.screenshots || []).filter(s => !seen.has(s.file) && seen.add(s.file)); };
+const ideaR = idea => (idea.status === 'open' ? 'open' : fR(idea.r));
 
+// Trade review & diary: a day view (calendar, that day's trades and its diary) and a trade view (screenshot beside the
+// details, previous / next through the list it was opened from). One row per trade idea; account tabs inside a trade.
 export default function Review({ m, reviewId, setReviewId, openEntry, openExit, toast }) {
-  const [sort, setSort] = useState({ k: 'open_time', dir: -1 });
-  const [show, setShow] = useState('all');
-  const [pageN, setPageN] = useState(1);
-  const [day, setDay] = useState(null);
+  const ideas = useMemo(() => reviewIdeas(m.filtered), [m.filtered]);
+  const days = useMemo(() => ideasByDay(ideas), [ideas]);
+  const diaryDays = useMemo(() => new Map(m.diary.map(d => [d.date, d])), [m.diary]);
+  const fillById = useMemo(() => new Map(m.trades.map(t => [t.id, t])), [m.trades]);
+  const viewed = reviewId != null ? fillById.get(reviewId) : null;
+  // the idea being viewed, even when the filter hides it
+  const idea = useMemo(() => {
+    if (!viewed) return null;
+    const k = keyOf(viewed);
+    return ideas.find(i => i.key === k) || reviewIdeas(m.trades.filter(t => keyOf(t) === k))[0];
+  }, [viewed, ideas, m.trades]);
 
-  const rows = useMemo(() => {
-    let r = m.filtered;
-    if (show === 'pending') r = r.filter(t => t.context === 'pending');
-    if (show === 'open') r = r.filter(t => t.status === 'open');
-    if (show === 'noctx') r = r.filter(t => t.context === 'none');
-    if (day) r = r.filter(t => new Date(t.open_time).toDateString() === day);
+  const [day, setDay] = useState(() => (viewed ? dayKey(viewed.open_time) : ideas.length ? ideas[ideas.length - 1].day : dayKey(Date.now())));
+  const [mode, setMode] = useState('day');          // 'day' | 'all'
+  const [from, setFrom] = useState('day');          // which list the trade view walks
+  const [show, setShow] = useState('all');
+  const [sort, setSort] = useState({ k: 'open_time', dir: -1 });
+  const [pageN, setPageN] = useState(1);
+
+  const allRows = useMemo(() => {
+    let r = ideas;
+    if (show === 'pending') r = r.filter(i => i.incomplete);
+    if (show === 'open') r = r.filter(i => i.status === 'open');
+    if (show === 'noctx') r = r.filter(i => i.noContext);
     const k = sort.k;
     // empty values always last; text compared as text, numbers as numbers; ties newest first
     const cmp = (x, y) => (typeof x === 'string' || typeof y === 'string' ? String(x).localeCompare(String(y)) : x - y);
     return [...r].sort((a, b) => {
       const x = a[k] ?? null, y = b[k] ?? null;
-      if (x == null || y == null) return x == null && y == null ? b.id - a.id : x == null ? 1 : -1;
-      return cmp(x, y) * sort.dir || b.id - a.id;
+      if (x == null || y == null) return x == null && y == null ? b.open_time - a.open_time : x == null ? 1 : -1;
+      return cmp(x, y) * sort.dir || b.open_time - a.open_time;
     });
-  }, [m.filtered, sort, show, day]);
+  }, [ideas, show, sort]);
 
-  useEffect(() => { if (reviewId == null && rows.length) setReviewId(rows[0].id); }, [reviewId, rows, setReviewId]);
+  const dayIdeas = days.get(day)?.ideas || [];
+  const open = (i, list) => { setFrom(list); setReviewId(i.first.id); };
+
+  if (idea) {
+    const list = from === 'all' ? allRows : days.get(idea.day)?.ideas || [];
+    const items = list.some(i => i.key === idea.key) ? list : [idea];
+    return (
+      <Viewer m={m} idea={idea} fill={viewed} list={items} from={from} toast={toast} openEntry={openEntry} openExit={openExit}
+        go={(i, t) => setReviewId((t || i.fills.find(f => f.account_id === viewed.account_id) || i.first).id)}
+        back={() => { if (from === 'day') { setDay(idea.day); setMode('day'); } setReviewId(null); }} />
+    );
+  }
+
+  // days with trades or a diary entry, for previous / next day
+  const known = [...new Set([...days.keys(), ...diaryDays.keys()])].sort();
+  const stepDay = dir => { const i = dir > 0 ? known.find(d => d > day) : [...known].reverse().find(d => d < day); if (i) setDay(i); };
   const th = (k, label, num) => <th className={'sortable' + (num ? ' num' : '')} onClick={() => setSort(s => ({ k, dir: s.k === k ? -s.dir : -1 }))}>{label}{sort.k === k ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</th>;
+  const dayInfo = days.get(day);
 
   return (
     <>
-      <PageHead title="Trade review">Every trade with its screenshot, confirmations and notes. Click a row in the log to open it.</PageHead>
-      <div className="stack">
-        {reviewId != null ? <Detail key={reviewId} id={reviewId} m={m} openEntry={openEntry} openExit={openExit} toast={toast} /> : <Card><Empty>No trades yet.</Empty></Card>}
-        <div className="grid2 log-cal">
-          <Card title="Trade log" sub={`${rows.length} of ${m.trades.length} fills`}>
+      <PageHead title="Trade review & diary" right={
+        <div className="seg">{[['day', 'By day'], ['all', 'All trades']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
+      } />
+      <div className="review-layout">
+        <Calendar days={days} diary={diaryDays} day={day} setDay={d => { setDay(d); setMode('day'); }} />
+        {mode === 'day' ? (
+          <Card className="day-card">
+            <div className="day-head">
+              <div>
+                <div className="day-title">{nice(day)}</div>
+                <div className="note">{dayInfo ? <>{plural(dayInfo.ideas.length, 'trade')}{dayInfo.closed ? <> · <span className={cls(dayInfo.r)}>{fR(dayInfo.r, 1)}</span></> : ''}</> : 'no trades'}</div>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button className="btn ghost small" onClick={() => stepDay(-1)} disabled={!known.some(d => d < day)} title="Previous day with trades or notes">◀</button>
+                <button className="btn ghost small" onClick={() => stepDay(1)} disabled={!known.some(d => d > day)} title="Next day with trades or notes">▶</button>
+                <button className="btn ghost small" onClick={() => setDay(dayKey(Date.now()))}>Today</button>
+              </div>
+            </div>
+            {dayIdeas.length === 0 ? <div className="note" style={{ margin: '6px 0 4px' }}>No trades on this day{m.filtered.length !== m.trades.length ? ' with the current filter' : ''}.</div> : (
+              <>
+                <div className="scroll">
+                  <table className="rows-click daytrades">
+                    <tbody>{dayIdeas.map(i => <IdeaRow key={i.key} i={i} m={m} onClick={() => open(i, 'day')} />)}</tbody>
+                  </table>
+                </div>
+                <div style={{ marginTop: 10 }}><button className="btn" onClick={() => open(dayIdeas[0], 'day')}>Review {dayIdeas.length === 1 ? 'this trade' : `these ${dayIdeas.length} trades`} ▶</button></div>
+              </>
+            )}
+            <div className="subhead" style={{ marginTop: 22 }}>Diary</div>
+            <DiaryBox key={day} m={m} date={day} toast={toast} />
+          </Card>
+        ) : (
+          <Card title="All trades" sub={`${plural(allRows.length, 'trade')} · one row per idea`}>
             <div className="controls" style={{ marginBottom: 10 }}>
               <div className="seg">
-                {[['all', 'All'], ['pending', `Incomplete (${m.filtered.filter(t => t.context === 'pending').length})`], ['open', 'Open'], ['noctx', 'No context']].map(([k, l]) =>
+                {[['all', 'All'], ['pending', `Incomplete (${ideas.filter(i => i.incomplete).length})`], ['open', 'Open'], ['noctx', 'No context']].map(([k, l]) =>
                   <button key={k} className={show === k ? 'on' : ''} onClick={() => { setShow(k); setPageN(1); }}>{l}</button>)}
               </div>
-              {day && <button className="link" onClick={() => setDay(null)}>showing {day} · clear</button>}
             </div>
             <div className="scroll">
               <table className="rows-click log">
-                <thead><tr>{th('open_time', 'Opened')}{th('symbol_norm', 'Instrument')}<th>Dir</th><th>Account</th>{th('timeframe', 'TF')}<th>Setup</th>{th('exit_type', 'Exit')}{th('r_multiple', 'R', true)}<th></th></tr></thead>
+                <thead><tr>{th('open_time', 'Opened')}{th('symbol', 'Instrument')}<th>Dir</th><th>Accounts</th>{th('timeframe', 'TF')}<th>Setup</th>{th('exit_type', 'Exit')}{th('r', 'R', true)}<th></th></tr></thead>
                 <tbody>
-                  {rows.slice(0, pageN * PAGE).map(t => (
-                    <tr key={t.id} className={t.id === reviewId ? 'sel' : ''} onClick={() => setReviewId(t.id)}>
-                      <td>{fDateTime(t.open_time)}</td><td>{t.symbol_norm}</td><td><span className={'dir ' + t.direction}>{t.direction}</span></td>
-                      <td className="muted trunc">{accountLabel(m.acctById.get(t.account_id))}</td><td>{t.timeframe || '—'}</td>
-                      <td className="trunc">{t.setup || <span className="muted">—</span>}</td>
-                      <td>{t.status === 'open' ? <span className="flag open">open</span> : EXIT_LABEL[t.exit_type] || '—'}</td>
-                      <td className={'num ' + cls(t.r_multiple)}>{fR(t.r_multiple)}</td>
-                      <td>{t.context === 'pending' ? <span className="flag" title="Needs confirmations / screenshot">!</span> : t.context === 'none' ? <span className="flag ghost" title="Imported without context">imp</span> : ''}</td>
+                  {allRows.slice(0, pageN * PAGE).map(i => (
+                    <tr key={i.key} onClick={() => open(i, 'all')}>
+                      <td>{fDateTime(i.open_time)}</td><td>{i.symbol}</td><td><span className={'dir ' + i.direction}>{i.direction}</span></td>
+                      <td className="muted trunc">{i.accounts > 1 ? `${i.accounts} accounts` : accountLabel(m.acctById.get(i.first.account_id))}</td><td>{i.timeframe || '—'}</td>
+                      <td className="trunc">{i.setup || <span className="muted">—</span>}</td>
+                      <td>{i.status === 'open' ? <span className="flag open">open</span> : EXIT_LABEL[i.exit_type] || '—'}</td>
+                      <td className={'num ' + cls(i.r)}>{i.status === 'open' ? '' : fR(i.r)}</td>
+                      <td><Flags i={i} /></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            {rows.length > pageN * PAGE && <div style={{ textAlign: 'center', marginTop: 10 }}><button className="btn ghost small" onClick={() => setPageN(n => n + 1)}>Show more</button></div>}
+            {allRows.length > pageN * PAGE && <div style={{ textAlign: 'center', marginTop: 10 }}><button className="btn ghost small" onClick={() => setPageN(n => n + 1)}>Show more</button></div>}
           </Card>
-          <Calendar trades={m.filtered} day={day} setDay={setDay} />
-        </div>
+        )}
       </div>
     </>
   );
 }
 
-function Detail({ id, m, openEntry, openExit, toast }) {
+const Flags = ({ i }) => (i.incomplete ? <span className="flag" title="Needs confirmations / screenshot">!</span> : i.noContext ? <span className="flag ghost" title="Imported without context">imp</span> : null);
+
+function IdeaRow({ i, m, onClick }) {
+  const shot = ideaShots(i)[0];
+  return (
+    <tr onClick={onClick}>
+      <td className="thumb">{shot ? <img src={shotUrl(shot.file)} alt="" /> : <div className="noshot" title="No screenshot" />}</td>
+      <td>{fTime(i.open_time)}</td><td>{i.symbol}</td><td><span className={'dir ' + i.direction}>{i.direction}</span></td>
+      <td className="muted trunc">{i.accounts > 1 ? `×${i.accounts} accounts` : accountLabel(m.acctById.get(i.first.account_id))}</td>
+      <td className="trunc">{[i.timeframe, i.setup].filter(Boolean).join(' · ') || <span className="muted">—</span>}</td>
+      <td className={'num ' + cls(i.r)}>{i.status === 'open' ? <span className="flag open">open</span> : fR(i.r)}</td>
+      <td><Flags i={i} /></td>
+    </tr>
+  );
+}
+
+// ---------- trade view ----------
+function Viewer({ m, idea, fill, list, from, go, back, toast, openEntry, openExit }) {
+  const idx = list.findIndex(i => i.key === idea.key), n = list.length;
+  const top = useRef(null);
+  const t = fill;
+  const [edit, setEdit] = useState(false);
+  useEffect(() => { setEdit(false); }, [t.id]);
+  // each trade starts with the screenshot in view (the filter bar scrolls away)
+  useEffect(() => { top.current?.scrollIntoView({ block: 'start' }); }, [idea.key]);
+  // ← → for previous / next, Esc for back; not while typing, in a prompt or with a screenshot enlarged
+  useEffect(() => {
+    const k = e => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented) return;
+      const tag = e.target?.tagName;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || e.target?.isContentEditable || document.querySelector('.modal, .lightbox')) return;
+      if (e.key === 'ArrowLeft' && idx > 0) { e.preventDefault(); go(list[idx - 1]); }
+      else if (e.key === 'ArrowRight' && idx < n - 1) { e.preventDefault(); go(list[idx + 1]); }
+      else if (e.key === 'Escape') back();
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [idx, n, list, go, back]);
+
+  return (
+    <div className="viewer" ref={top}>
+      <div className="viewer-bar">
+        <button className="btn ghost small" onClick={back} title="Esc">← {from === 'day' ? short(idea.day) : 'All trades'}</button>
+        <button className="btn ghost small" onClick={() => go(list[idx - 1])} disabled={idx <= 0} title="Previous trade (←)">◀ Previous</button>
+        <span className="vb-title"><b>{idea.symbol}</b> <span className={'dir ' + idea.direction}>{idea.direction}</span> <span className={cls(idea.r)}>{ideaR(idea)}</span> <span className="muted">· trade {idx + 1} of {n}</span></span>
+        <button className="btn ghost small" onClick={() => go(list[idx + 1])} disabled={idx >= n - 1} title="Next trade (→)">Next ▶</button>
+        <span style={{ flex: 1 }} />
+        {t.context === 'pending' && <button className="btn small" onClick={() => openEntry(t.decision_id)}>Add confirmations</button>}
+        {t.status === 'closed' && !t.exit_reviewed && <button className="btn small ghost" onClick={() => openExit(t.decision_id)}>Exit review</button>}
+        <button className="btn small ghost" onClick={() => setEdit(!edit)}>{edit ? 'Done editing' : 'Edit'}</button>
+      </div>
+      {n > 1 && n <= 60 && (
+        <div className="strip">{list.map(i => (
+          <button key={i.key} className={'trade-chip' + (i.key === idea.key ? ' on' : '')} onClick={() => go(i)}>
+            {from === 'day' ? fTime(i.open_time) : fDate(i.open_time)} {i.symbol} <span className={cls(i.r)}>{i.status === 'open' ? 'open' : sgn(i.r, 1)}</span>
+          </button>
+        ))}</div>
+      )}
+      <Detail m={m} idea={idea} t={t} edit={edit} pick={f => go(idea, f)} toast={toast} />
+    </div>
+  );
+}
+
+// Not remounted per trade, so the day's diary below stays open and keeps its typing while moving through that day.
+function Detail({ m, idea, t, edit, pick, toast }) {
   const [d, setD] = useState(null);
   const [shot, setShot] = useState(0);
   const [zoom, setZoom] = useState(null);
-  const [edit, setEdit] = useState(false);
-  const t = m.trades.find(x => x.id === id);
-  useEffect(() => { api.tradeDetail(id).then(setD); }, [id, t?.updated_at]);
-  if (!t) return null;
-  const shots = t.screenshots;
+  useEffect(() => { setShot(0); setZoom(null); }, [idea.key]);
+  useEffect(() => { setD(null); }, [t.id]);
+  useEffect(() => { let live = true; api.tradeDetail(t.id).then(x => live && setD(x)); return () => { live = false; }; }, [t.id, t.updated_at]);
+  const shots = ideaShots(idea);
   const cur = shots[Math.min(shot, shots.length - 1)];
   const acct = m.acctById.get(t.account_id);
   const rules = m.tags.filter(x => x.kind === 'rule');
@@ -92,84 +221,95 @@ function Detail({ id, m, openEntry, openExit, toast }) {
     ? ` · ${money(t.risk_total)} (${money(t.risk_money)} to the stop + ${money(comm)} commission${t.status !== 'closed' ? ', estimated' : ''})`
     : ` · ${money(t.risk_money)}`;
 
+  // a screenshot belongs to the whole idea, like one added in the entry prompt: every account's fill gets it
   const addShots = async updater => {
-    const files = updater([]);
-    for (const f of files) await api.attachShot([t.id], f, t.status === 'closed' ? 'exit' : 'entry');
+    for (const f of updater([])) await api.attachShot(idea.fills.map(x => x.id), f, t.status === 'closed' ? 'exit' : 'entry');
+  };
+  const removeShot = s => {
+    if (!confirm('Remove this screenshot from the trade?')) return;
+    for (const x of idea.fills.flatMap(f => f.screenshots || []).filter(x => x.file === s.file)) api.removeShot(x.id);
   };
 
-  const kv = [
-    ['Account', `${accountLabel(acct)}${acct?.broker ? ' · ' + acct.broker : ''}`],
+  const plan = [
     ['Opened', fDateTime(t.open_time)],
-    ['Closed', t.close_time ? `${fDateTime(t.close_time)} · held ${fDuration(t.close_time - t.open_time)}` : 'still open'],
+    ['Closed', t.close_time ? fDateTime(t.close_time) : 'still open'],
     ['Entry', `${fPrice(t.entry_price, t.digits)}${isNum(t.requested_price) ? ` (requested ${fPrice(t.requested_price, t.digits)})` : ''}`],
-    ['Exit', t.exit_price ? `${fPrice(t.exit_price, t.digits)} · ${EXIT_LABEL[t.exit_type] || '—'}${t.partials ? ' · partial closes' : ''}` : '—'],
-    ['Stop / target', `${fPrice(t.sl_initial, t.digits)} / ${fPrice(t.tp_initial, t.digits)}${plannedR ? ` · planned ${plannedR.toFixed(2)}R` : ''}`],
-    ['Result', <span className={cls(t.r_multiple)}>{fR(t.r_multiple)} · {fMoney(t.net_pnl, t.account_currency)}</span>],
-    ['Costs', `${fMoney((t.commission || 0) + (t.swap || 0) + (t.fee || 0), t.account_currency)} (comm. ${fMoney(t.commission, t.account_currency)}, swap ${fMoney(t.swap, t.account_currency)})`],
-    ['MAE / MFE', isNum(t.mae_r) || isNum(t.mfe_r) ? `${fStops(t.mae_r)} / ${fStops(t.mfe_r)} × stop distance` : '—'],
+    ['Exit', t.exit_price ? `${fPrice(t.exit_price, t.digits)}${t.partials ? ' · partial closes' : ''}` : '—'],
+    ['Stop / target', `${fPrice(t.sl_initial, t.digits)} / ${fPrice(t.tp_initial, t.digits)}`],
+    ['MAE / MFE', isNum(t.mae_r) || isNum(t.mfe_r) ? `${fStops(t.mae_r)} / ${fStops(t.mfe_r)} × stop` : '—'],
     ...(t.exit_type === 'manual' ? [['Held to plan', t.held_r != null ? <span className={cls(t.held_r)}>{fR(t.held_r)} ({t.held_status === 'timeout' ? 'time limit' : t.held_status === 'sl' ? 'stop would have hit' : 'target would have hit'})</span> : t.held_status === 'tracking' ? 'EA still tracking…' : 'not available']] : []),
+  ];
+  const costs = [
+    ['Account', `${accountLabel(acct)}${acct?.broker ? ' · ' + acct.broker : ''}`],
     ['Risk', `${fPct(t.risk_pct, 2)} actual · ${fPct(t.planned_risk_pct, 2)} planned${riskMoney}`],
+    ['Costs', `${fMoney((t.commission || 0) + (t.swap || 0) + (t.fee || 0), t.account_currency)} (comm. ${fMoney(t.commission, t.account_currency)}, swap ${fMoney(t.swap, t.account_currency)})`],
     ['Slippage', isNum(t.slippage_pips) ? `${t.slippage_pips.toFixed(2)} pips · ${fR(t.slippage_r, 3)}` : '—'],
     ['Spread at entry', isNum(t.spread_points) ? `${t.spread_points} points` : '—'],
   ];
+  const kv = rows => <div className="kv">{rows.map(([k, v]) => <React.Fragment key={k}><div className="k">{k}</div><div style={{ overflowWrap: 'anywhere' }}>{v}</div></React.Fragment>)}</div>;
 
   return (
-    <Card>
-      <h3>
-        <span><span style={{ fontSize: 17 }}>{t.symbol_norm}</span> <span className={'dir ' + t.direction}>{t.direction}</span>
-          {d?.siblings?.length > 1 && <span className="tagline">one decision · {plural(d.siblings.length, 'fill')}</span>}</span>
-        <span style={{ display: 'flex', gap: 8 }}>
-          {t.context === 'pending' && <button className="btn small" onClick={() => openEntry(t.decision_id)}>Add confirmations</button>}
-          {t.status === 'closed' && !t.exit_reviewed && <button className="btn small ghost" onClick={() => openExit(t.decision_id)}>Exit review</button>}
-          <button className="btn small ghost" onClick={() => setEdit(!edit)}>{edit ? 'Done' : 'Edit'}</button>
-        </span>
-      </h3>
-      <div className="badges">
-        {[t.market, t.timeframe, t.setup, fDate(t.open_time), t.source === 'import' ? 'imported' : 'EA', t.confidence != null ? `confidence ${t.confidence}/10` : null, t.fundamental ? 'fundamentals: ' + t.fundamental : null].filter(Boolean).map(b => <span key={b} className="badge">{b}</span>)}
-        {t.tag_ids.map(id => <span key={id} className="badge" style={{ color: 'var(--gold)' }}>{m.tagName(id)}</span>)}
+    <div className="viewer-body">
+      <div className="shotcol">
+        <div className="shot">
+          {cur ? <img src={shotUrl(cur.file)} alt="" onClick={() => setZoom(shotUrl(cur.file))} title="Click to enlarge" /> : <div className="note" style={{ padding: 40 }}>No screenshot attached</div>}
+        </div>
+        <div className="thumbs">
+          {shots.map((s, i) => (
+            <div key={s.file} className={'th' + (s === cur ? ' on' : '')} onClick={() => setShot(i)} title={s.phase}>
+              <img src={shotUrl(s.file)} alt="" />
+              <button className="x" onClick={e => { e.stopPropagation(); removeShot(s); }}>✕</button>
+            </div>
+          ))}
+        </div>
+        <div style={{ marginTop: 8 }}><ShotDrop files={[]} onChange={addShots} pasteTarget={false} label="Click or drop a screenshot to add it" /></div>
       </div>
-      <div className="review">
-        <div>
-          <div className="shot">
-            {cur ? <img src={shotUrl(cur.file)} alt="" onClick={() => setZoom(shotUrl(cur.file))} /> : <div className="note" style={{ padding: 40 }}>No screenshot attached</div>}
-          </div>
-          <div className="thumbs">
-            {shots.map((s, i) => (
-              <div key={s.id} className={'th' + (s === cur ? ' on' : '')} onClick={() => setShot(i)} title={s.phase}>
-                <img src={shotUrl(s.file)} alt="" />
-                <button className="x" onClick={e => { e.stopPropagation(); if (confirm('Remove this screenshot from the trade?')) api.removeShot(s.id); }}>✕</button>
+
+      <div className="card detcol">
+        <div className="facts">
+          <div><div className="l">Result</div><div className={'v ' + cls(t.r_multiple)}>{t.status === 'open' ? 'open' : fR(t.r_multiple)}</div><div className="s">{fMoney(t.net_pnl, t.account_currency)}</div></div>
+          <div><div className="l">Exit</div><div className="v">{t.status === 'open' ? '—' : EXIT_LABEL[t.exit_type] || '—'}</div><div className="s">{plannedR ? `planned ${plannedR.toFixed(2)}R` : ''}</div></div>
+          <div><div className="l">Held</div><div className="v">{t.close_time ? fDuration(t.close_time - t.open_time) : '—'}</div><div className="s">{t.timeframe || ''}</div></div>
+        </div>
+        {idea.fills.length > 1 && (
+          <div className="acct-tabs">{idea.fills.map(f => (
+            <button key={f.id} className={f.id === t.id ? 'on' : ''} onClick={() => pick(f)}>
+              {accountLabel(m.acctById.get(f.account_id))} <span className={cls(f.r_multiple)}>{f.status === 'open' ? 'open' : fR(f.r_multiple)}</span>
+            </button>
+          ))}</div>
+        )}
+        <div className="badges">
+          {[t.market, t.timeframe, t.setup, fDate(t.open_time), t.source === 'import' ? 'imported' : 'EA', t.confidence != null ? `confidence ${t.confidence}/10` : null, t.fundamental ? 'fundamentals: ' + t.fundamental : null].filter(Boolean).map(b => <span key={b} className="badge">{b}</span>)}
+          {t.tag_ids.map(id => <span key={id} className="badge" style={{ color: 'var(--gold)' }}>{m.tagName(id)}</span>)}
+        </div>
+        {edit ? <Editor key={t.id} t={t} m={m} toast={toast} /> : (
+          <>
+            <div className="subhead">Rationale</div>
+            <div className="prose">{t.notes || <span className="muted">—</span>}</div>
+            {t.exit_notes && <><div className="subhead">Exit notes</div><div className="prose">{t.exit_notes}</div></>}
+            <div className="subhead">Rule checklist</div>
+            {t.rules_followed == null ? <div className="note">Not reviewed yet.</div> : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }}>
+                {rules.filter(r => !r.archived || t.rule_break_ids.includes(r.id)).map(r => (
+                  <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                    <span className={'dot ' + (t.rule_break_ids.includes(r.id) ? 'off' : 'on')} style={{ boxShadow: 'none' }} />{r.name}
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-          <div style={{ marginTop: 10 }}><ShotDrop files={[]} onChange={addShots} pasteTarget={false} label="Click or drop a screenshot to add it" /></div>
-        </div>
-        <div>
-          <div className="kv">{kv.map(([k, v]) => <React.Fragment key={k}><div className="k">{k}</div><div style={{ overflowWrap: 'anywhere' }}>{v}</div></React.Fragment>)}</div>
-          {edit ? <Editor t={t} m={m} toast={toast} /> : (
-            <>
-              <div className="subhead">Rule checklist</div>
-              {t.rules_followed == null ? <div className="note">Not reviewed yet.</div> : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }}>
-                  {rules.filter(r => !r.archived || t.rule_break_ids.includes(r.id)).map(r => (
-                    <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                      <span className={'dot ' + (t.rule_break_ids.includes(r.id) ? 'off' : 'on')} style={{ boxShadow: 'none' }} />{r.name}
-                    </div>
-                  ))}
-                </div>
-              )}
-              <div className="subhead">Rationale</div>
-              <div style={{ fontSize: 13, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{t.notes || <span className="muted">—</span>}</div>
-              {t.exit_notes && <><div className="subhead">Exit notes</div><div style={{ fontSize: 13, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{t.exit_notes}</div></>}
-              {d?.sltp?.length > 1 && (<><div className="subhead">Stop / target changes</div>
-                <div className="note">{d.sltp.map(x => <div key={x.id}>{fDateTime(x.time)} · SL {fPrice(x.sl, t.digits)} · TP {fPrice(x.tp, t.digits)}</div>)}</div></>)}
-              {d?.siblings?.length > 1 && (<><div className="subhead">Other fills of this decision</div>
-                <div className="note">{d.siblings.map(s => <div key={s.id}>{s.account_name || s.account_login}: {s.status === 'open' ? 'open' : fR(s.r_multiple)}</div>)}</div></>)}
-            </>
-          )}
-        </div>
+            )}
+            <div className="subhead">Plan and result</div>{kv(plan)}
+            <div className="subhead">Risk and costs</div>{kv(costs)}
+            {d?.sltp?.length > 1 && (<><div className="subhead">Stop / target changes</div>
+              <div className="note">{d.sltp.map(x => <div key={x.id}>{fDateTime(x.time)} · SL {fPrice(x.sl, t.digits)} · TP {fPrice(x.tp, t.digits)}</div>)}</div></>)}
+          </>
+        )}
+        <details className="daydiary">
+          <summary>Diary for {short(idea.day)}{m.diary.find(x => x.date === idea.day)?.rating ? ` · ${m.diary.find(x => x.date === idea.day).rating}/5` : ''}</summary>
+          <DiaryBox key={idea.day} m={m} date={idea.day} toast={toast} rows={4} />
+        </details>
       </div>
       {zoom && <Lightbox src={zoom} onClose={() => setZoom(null)} />}
-    </Card>
+    </div>
   );
 }
 
@@ -219,41 +359,77 @@ function Editor({ t, m, toast }) {
   );
 }
 
-function Calendar({ trades, day, setDay }) {
-  // open on the month of the most recent trade
-  const [month, setMonth] = useState(() => { const last = Math.max(0, ...trades.map(t => t.open_time || 0)); const d = last ? new Date(last) : new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); });
-  const byDay = useMemo(() => {
-    const g = new Map();
-    for (const t of trades) if (t.status === 'closed' && t.r_multiple != null) {
-      const k = new Date(t.open_time).toDateString();
-      const e = g.get(k) || { r: 0, n: 0 }; e.r += t.r_multiple; e.n++; g.set(k, e);
-    }
-    return g;
-  }, [trades]);
-  const y = month.getFullYear(), mo = month.getMonth();
-  const first = (new Date(y, mo, 1).getDay() + 6) % 7, days = new Date(y, mo + 1, 0).getDate();
-  const cells = [...Array(first).fill(null), ...Array.from({ length: days }, (_, i) => new Date(y, mo, i + 1))];
-  let monthR = 0, monthN = 0;
-  for (const c of cells) if (c) { const e = byDay.get(c.toDateString()); if (e) { monthR += e.r; monthN += e.n; } }
+// ---------- diary ----------
+// One session review per day. Mounted once per day (keyed by date); notes not yet saved are saved when it closes,
+// so moving to another day or opening a trade never loses them.
+function DiaryBox({ m, date, toast, rows = 7 }) {
+  const entry = m.diary.find(d => d.date === date);
+  const [notes, setNotes] = useState(entry?.notes || '');
+  const [rating, setRating] = useState(entry?.rating || null);
+  const pending = useRef(null);    // { date, rating, notes } typed but not saved
+  useEffect(() => { if (!pending.current) { setNotes(entry?.notes || ''); setRating(entry?.rating || null); } }, [entry?.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { if (pending.current) { api.saveDiary(pending.current); toast('Diary saved'); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const change = (n, r) => { setNotes(n); setRating(r); pending.current = { date, rating: r, notes: n }; };
+  const save = async () => {
+    const e = pending.current;
+    if (!e) return;
+    pending.current = null;
+    await api.saveDiary(e);
+    toast(e.notes.trim() || e.rating ? 'Diary saved' : 'Diary entry cleared');
+  };
+  const [, force] = useState(0);
   return (
-    <Card title="Trade calendar" sub="daily net R (fills)">
+    <div className="diary">
+      <div className="note" style={{ marginBottom: 6 }}>How well did I trade the plan this day?</div>
+      <div className="chips">{RATINGS.map(([v, l]) => (
+        <span key={v} className={'chip' + (rating === v ? ' sel' : '')} onClick={() => change(notes, rating === v ? null : v)}>{v} · {l}</span>
+      ))}</div>
+      <textarea className="input" rows={rows} value={notes} onChange={e => change(e.target.value, rating)} style={{ marginTop: 10 }}
+        placeholder="Market conditions, how I felt, what I did well, what to change tomorrow…" />
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 8 }}>
+        <button className="btn small" onClick={async () => { await save(); force(x => x + 1); }} disabled={!pending.current}>Save</button>
+        <span className="note">{pending.current ? 'unsaved · saved automatically when you leave this day' : entry ? 'saved' : 'no entry yet'}</span>
+      </div>
+      <div className="note" style={{ marginTop: 6 }}>Included in backups; shared with the AI only if note sharing is on.</div>
+    </div>
+  );
+}
+
+// ---------- calendar ----------
+function Calendar({ days, diary, day, setDay }) {
+  const monthOf = s => { const d = new Date(s + 'T12:00:00'); return new Date(d.getFullYear(), d.getMonth(), 1); };
+  const [month, setMonth] = useState(() => monthOf(day));
+  useEffect(() => { setMonth(monthOf(day)); }, [day]);
+  const y = month.getFullYear(), mo = month.getMonth();
+  const first = (new Date(y, mo, 1).getDay() + 6) % 7, count = new Date(y, mo + 1, 0).getDate();
+  const cells = [...Array(first).fill(null), ...Array.from({ length: count }, (_, i) => dayKey(new Date(y, mo, i + 1).getTime()))];
+  let monthR = 0, monthN = 0;
+  for (const k of cells) { const e = k && days.get(k); if (e) { monthR += e.r; monthN += e.ideas.length; } }
+  const today = dayKey(Date.now());
+  return (
+    <Card className="cal-card">
       <div className="cal-head">
         <button className="icon-btn" onClick={() => setMonth(new Date(y, mo - 1, 1))}>◀</button>
-        <span>{month.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })} · <span className={cls(monthR)}>{fR(monthR, 1)}</span> <span className="muted">({plural(monthN, 'fill')})</span></span>
+        <span>{month.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</span>
         <button className="icon-btn" onClick={() => setMonth(new Date(y, mo + 1, 1))}>▶</button>
       </div>
       <div className="cal">
         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => <div key={d} className="dow">{d}</div>)}
-        {cells.map((c, i) => {
-          if (!c) return <div key={i} className="day blank" />;
-          const k = c.toDateString(), e = byDay.get(k);
-          const bg = e ? (e.r > 0 ? 'var(--pos-dim)' : e.r < 0 ? 'var(--neg-dim)' : undefined) : undefined;
+        {cells.map((k, i) => {
+          if (!k) return <div key={i} className="day blank" />;
+          const e = days.get(k), note = diary.get(k);
+          const bg = e?.closed ? (e.r > 0 ? 'var(--pos-dim)' : e.r < 0 ? 'var(--neg-dim)' : undefined) : undefined;
           return (
-            <div key={i} className={'day' + (e ? ' has' : '') + (day === k ? ' on' : '')} style={{ background: bg }} onClick={() => e && setDay(day === k ? null : k)} title={e ? `${e.n} fills, ${fR(e.r)}` : ''}>
-              <span className="dn">{c.getDate()}</span>{e && <span className={'dr ' + cls(e.r)}>{fR(e.r, 1)}</span>}
+            <div key={k} className={'day has' + (day === k ? ' on' : '') + (k === today ? ' today' : '')} style={{ background: bg }} onClick={() => setDay(k)}
+              title={[e ? `${plural(e.ideas.length, 'trade')}${e.closed ? `, ${fR(e.r, 2)}` : ''}` : 'no trades', note ? `diary${note.rating ? ` ${note.rating}/5` : ''}` : ''].filter(Boolean).join(' · ')}>
+              <span className="dn">{Number(k.slice(8))}{note && <span className="ddot" />}</span>
+              {e?.closed ? <span className={'dr ' + cls(e.r)}>{sgn(e.r, 1)}</span> : e ? <span className="dr muted">{e.ideas.length}</span> : null}
             </div>
           );
         })}
+      </div>
+      <div className="note" style={{ marginTop: 10 }}>
+        This month: <span className={cls(monthR)}>{fR(monthR, 1)}</span> from {plural(monthN, 'trade')}. Days show net R per trade idea; <span className="ddot" style={{ position: 'static', display: 'inline-block' }} /> = diary entry.
       </div>
     </Card>
   );

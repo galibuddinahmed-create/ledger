@@ -44,8 +44,16 @@ LedgerBridge → Start.
 - **Warnings** appear in the prompt if the trade takes you over N open trades, over your risk budget, or
   above the recommended risk per trade.
 - **When it closes:** flag any broken rules and add exit notes (optional).
-- Skipped a prompt? Click **Later**. The trade is flagged in **Trade review** (the gold number in the sidebar)
-  so you can finish it whenever you like.
+- Skipped a prompt? Click **Later**. The trade is flagged in **Trade review & diary** (the gold number in the
+  sidebar) so you can finish it whenever you like.
+
+## Reviewing a day
+
+Open **Trade review & diary**. Click a day in the calendar to see that day's trades and its diary side by side.
+Click **Review these trades** (or any trade): the screenshot sits beside the details, and **Next ▶ / ◀ Previous**
+(or the ← → keys) move through the day's trades one by one. Esc goes back to the day. A trade placed on several
+accounts appears once, with a tab per account. Write the day's diary in the day view, or in the folded *Diary*
+section at the bottom of a trade; unsaved notes are saved when you move to another day.
 
 ## 4. Past trades
 
@@ -67,14 +75,13 @@ and the test size. The defaults come from your mockup and are placeholders.
 | 2 Using it efficiently? | Kelly range, risk per trade, growth vs drawdown, live and historical exposure |
 | 3 How is my execution? | Exit efficiency, heat, given-back trades, manual exits vs holding, slippage and costs, rule breaks |
 | 4 Is my curve normal? | Recent results vs expected range, drawdown and streak tests, Monte Carlo |
-| Trade review | Screenshot, details, edit, trade log, calendar |
+| Trade review & diary | Calendar, each day's trades and diary; one trade at a time with its screenshot beside the details |
 | Accounts | Dollar P/L and balance per account |
 | Returns & compounding | Growth per week, month and year at a risk per trade, a one-year projection, your actual returns |
-| Risk of ruin & drawdown | Chance of falling your ruin level below today's balance, and of each drawdown depth, at a risk per trade |
+| Risk of ruin & drawdown | In plain words: how likely you are to hit your ruin line, how deep drops get, and what changes if you risk more or less |
 | Pattern scan | Expectancy by time of day, day of week and confirmation combinations (verification only) |
 | Confidence & fundamentals | Do high-confidence or fundamentally aligned trades earn more? Heart rate and HRV vs results |
 | Ask AI | Questions and weekly/monthly reviews answered from the journal's statistics |
-| Diary | One session review per day with a 1–5 rating, next to that day's trades |
 
 ## 6. AI analysis (optional)
 
@@ -99,4 +106,5 @@ Both options are read-only: the AI can look things up but never changes trades o
   earn more, before you raise size on them. The confidence analysis appears once 30+ trades carry a score.
   Heart rate and HRV analysis appears once 30+ trades carry a reading. Log those under
   "+ fundamental alignment, HR / HRV" in the entry prompt.
-- **Diary**: a short session review and a 1–5 rating each day. It's shared with the AI only if note sharing is on.
+- **Diary** (in *Trade review & diary*): a short session review and a 1–5 rating each day. It's shared with the
+  AI only if note sharing is on.

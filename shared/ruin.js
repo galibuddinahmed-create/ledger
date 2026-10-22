@@ -7,8 +7,16 @@ import { rng, mean, quantile } from './stats.js';
 
 export const DD_LEVELS = [5, 10, 15, 20, 25, 30, 40, 50];
 
-// Default horizon: one year of decisions at the history's pace (20 to 2,000), or 250 when the pace is unknown.
-export const defaultHorizon = perWeek => (perWeek > 0 ? Math.min(2000, Math.max(20, Math.round(perWeek * 52 / 10) * 10)) : 250);
+// Decisions in `weeks` at the history's pace, to the nearest 10 (10 to 5,000).
+const tradesIn = (perWeek, weeks) => Math.min(5000, Math.max(10, Math.round(perWeek * weeks / 10) * 10));
+
+// Default horizon: one year of decisions at the history's pace, or 250 when the pace is unknown.
+export const defaultHorizon = perWeek => (perWeek > 0 ? tradesIn(perWeek, 52) : 250);
+
+// Look-ahead choices for the page: 3, 6, 12 and 24 months at the history's pace, or plain trade counts without one.
+export const horizonPresets = perWeek => (perWeek > 0
+  ? [['3 months', 13], ['6 months', 26], ['1 year', 52], ['2 years', 104]].map(([label, w]) => ({ label, trades: tradesIn(perWeek, w) }))
+  : [50, 100, 250, 500].map(t => ({ label: `${t} trades`, trades: t })));
 
 const resample = (r, rs) => { const n = rs.length, out = new Float64Array(n); for (let i = 0; i < n; i++) out[i] = rs[(r() * n) | 0]; return out; };
 // 90% range across plausible edges, widened to hold the average when that sits outside it (a rare event whose
@@ -118,12 +126,12 @@ export function replayMaxDD(rs, riskPct) {
 export const stopOutsTo = (levelPct, riskPct) => (riskPct >= 100 ? 1 : Math.ceil(Math.log(1 - levelPct / 100) / Math.log(1 - riskPct / 100) - 1e-9));
 
 // Everything the Risk of ruin & drawdown page and the AI tool show, for one risk per trade, ruin level and horizon.
-export function riskOfRuin(rs, { riskPct, ruinPct = 10, horizon = 250, levels = DD_LEVELS, edges = 200, seed = 101 } = {}) {
+// `budget`: simulated trades in all (8 million by default, so long horizons stay quick; at least 40 paths per edge).
+export function riskOfRuin(rs, { riskPct, ruinPct = 10, horizon = 250, levels = DD_LEVELS, edges = 200, budget = 8e6, everB = 1000, seed = 101 } = {}) {
   if (rs.length < 5 || !(riskPct > 0) || !(horizon >= 1)) return null;
-  // ~8 million simulated trades in all, so long horizons stay quick; at least 40 paths per edge
-  const paths = Math.max(40, Math.min(250, Math.round(8e6 / (edges * horizon))));
+  const paths = Math.max(40, Math.min(250, Math.round(budget / (edges * horizon))));
   const sim = simulate(rs, { f: riskPct / 100, horizon, edges, paths, seed });
-  const ever = ruinEver(rs, { riskPct, ruinPct, seed: seed + 2 });
+  const ever = ruinEver(rs, { riskPct, ruinPct, B: everB, seed: seed + 2 });
   const toRecover = l => { const need = -Math.log(1 - l / 100); return g => (g > 0 ? need / g : Infinity); };
   const rows = [...new Set([...levels, ruinPct])].sort((a, b) => a - b).map(level => {
     const rec = toRecover(level);
@@ -148,6 +156,17 @@ export function riskOfRuin(rs, { riskPct, ruinPct = 10, horizon = 250, levels = 
     maxDD: { median: q(0.5), p75: q(0.75), p95: q(0.95), p99: q(0.99) },
     historyMaxDD: replayMaxDD(rs, riskPct) * 100,
   };
+}
+
+// "What if I risk more or less?": a lighter riskOfRuin per risk level. Every row uses the same seed, so the rows
+// share their random draws and stay in order; the row at `chosen.riskPct` reuses that full result unchanged.
+export function riskTable(rs, { risks, ruinPct = 10, horizon = 250, chosen = null } = {}) {
+  if (rs.length < 5 || !risks?.length) return null;
+  return risks.map(riskPct => {
+    const res = chosen && Math.abs(chosen.riskPct - riskPct) < 1e-9 ? chosen
+      : riskOfRuin(rs, { riskPct, ruinPct, horizon, levels: [], edges: 100, budget: 1.5e6, everB: 200 });
+    return { riskPct, ruin: res.ruin, typicalDD: res.maxDD.median, badDD: res.maxDD.p95, stopOuts: res.stopOuts };
+  });
 }
 
 // Risk of ruin across risk-per-trade values, for the chart: within the horizon (simulated, the same draws for every
