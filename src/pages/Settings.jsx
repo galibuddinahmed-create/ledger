@@ -30,6 +30,15 @@ export default function Settings({ m, reload, toast, now }) {
             <NumField value={+(s.heldLimitHours / 24).toFixed(2)} min={0.5} max={90} step={1} width={90} suffix="days" onCommit={v => save({ heldLimitHours: Math.round(v * 24) })} /></Row>
         </Card>
 
+        <Card title="Scanner alerts" sub="SmaEngulfScanner's alert log, on Rejected trades">
+          <Row t="Counts as taken from" h="A trade on the alert's pair and direction opened this long before the alert still answers it (you may enter just before a higher timeframe's candle closes).">
+            <NumField value={s.alertsBeforeMin} min={0} max={60} step={1} width={90} suffix="min before" onCommit={v => save({ alertsBeforeMin: v })} /></Row>
+          <Row t="...to" h="After this, an alert with no trade counts as rejected.">
+            <NumField value={s.alertsAfterMin} min={1} max={240} step={5} width={90} suffix="min after" onCommit={v => save({ alertsAfterMin: v })} /></Row>
+          <Row t="What-if stop" h="How far past the alert candle's low (buy) or high (sell) the what-if puts its stop, like yours. The MT5 bridge uses it for alerts it hasn't worked out yet.">
+            <NumField value={s.alertsStopBuffer} min={0} max={500} step={1} width={90} suffix="points" onCommit={v => save({ alertsStopBuffer: Math.round(v) })} /></Row>
+        </Card>
+
         <TagEditor m={m} reload={reload} />
 
         <Card title="Accounts" sub="registered automatically by the EA or an import">
@@ -76,6 +85,7 @@ const KINDS = [
   { kind: 'confirmation', label: 'Confirmations', single: 'confirmation', hint: 'Click-to-select buttons in the entry prompt. A trade can have several.' },
   { kind: 'setup', label: 'Setups', single: 'setup', hint: 'One per trade, picked in the entry prompt.' },
   { kind: 'rule', label: 'Rules', single: 'rule', hint: 'Your exit checklist. In the exit prompt you flag the ones broken on that trade.' },
+  { kind: 'reject', label: 'Reject reasons', single: 'reason', hint: 'Why you didn\'t take a scanner alert, picked on Rejected trades. A reason starting with "Missed" counts as missed, not as a deliberate rejection.' },
 ];
 
 const Icon = ({ d, size = 15 }) => (

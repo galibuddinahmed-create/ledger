@@ -1,6 +1,8 @@
 // Writes fake EA event files so the app can be tried without MT5.
 //   node tools/simulate-ea.js --history 150        past trades across three accounts
 //   node tools/simulate-ea.js --live               one trade opened now on two accounts, closed after --hold seconds
+//   --alerts                with --history: a SmaEngulfScanner alert log beside the bridge folder (alerts ahead of the FX
+//                           trades plus ones not taken) and the bridge's what-if results for them (alert_track events)
 //   --comment <text>        order comment on the live trade, e.g. "h4" as the QuickLot position sizer writes it
 //   --dir <bridge folder>   default: ./sandbox/bridge (never your real MT5 folder unless you pass it)
 import fs from 'node:fs';
@@ -83,6 +85,25 @@ function makeTrade(t0, accounts, { open = false } = {}) {
   return fills;
 }
 
+// ---------- scanner alerts (--alerts) ----------
+const FX = Object.keys(PAIRS).filter(s => /^[A-Z]{6}$/.test(s) && !s.startsWith('XAU'));
+const ALERT_TFS = ['M5', 'M6', 'M10', 'M12', 'M15', 'M20', 'M30'];
+const alertRows = [];
+const stamp = ms => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
+// One alert line, and the bridge's result for it: taken setups reach a target of 2+ stop distances more often.
+function addAlert(t, pair, dir, taken, track = true) {
+  const tf = pick(ALERT_TFS), side = dir > 0 ? 'BUY' : 'SELL', [base, digits] = PAIRS[pair];
+  const id = `${pair}-${tf}-${new Date(t - 300000).toISOString().slice(0, 16).replace(/[-T:]/g, '')}`;
+  const px = +(base * (0.98 + rnd() * 0.04)).toFixed(digits), span = base * 0.0012;
+  alertRows.push([id, stamp(t), stamp(t + 4 * 3600000), stamp(t - 300000), pair, pair, tf, side, 'engulfing', px, +(px + span * 0.3).toFixed(digits), +(px - span).toFixed(digits),
+    Math.round(80 + rnd() * 20), px, px, (dir > 0 ? 5 + rnd() * 14 : 81 + rnd() * 18).toFixed(1), px, dir > 0 ? '+1' : '-1', dir > 0 ? '+1' : '-1', 'CSM and FMM lists'].join(','));
+  if (!track) return;
+  const far = rnd() < (taken ? 0.5 : 0.33), mfe = +(far ? 2 + rnd() * 2 : rnd() * 0.95).toFixed(3);
+  const status = t > Date.now() - 2 * 3600000 ? 'tracking' : far && rnd() < 0.4 ? 'timeout' : 'stop';
+  write(ACCOUNTS[0], 'alert_track', { id, server: 'Sim-Server', symbol: pair, side, entry: px, stop: +(px - dir * span).toFixed(digits), entry_time: t + 1000,
+    mfe, mfe_time: t + 1800000, last: status === 'stop' ? -1 : +(mfe * 0.6).toFixed(3), status, stopped_time: status === 'stop' ? t + 3600000 : 0, until: t + 3600000 }, t + 3600000);
+}
+
 if (opt('history')) {
   const n = Number(opt('history')) || 150;
   let t = Date.now() - 365 * 86400000;
@@ -92,11 +113,26 @@ if (opt('history')) {
     if (t > Date.now() - 3600000) break;
     const k = rnd() < 0.5 ? 3 : rnd() < 0.6 ? 2 : 1;
     const accs = [...ACCOUNTS].sort(() => rnd() - 0.5).slice(0, k);
-    for (const f of makeTrade(t, accs)) {
+    const fills = makeTrade(t, accs);
+    for (const f of fills) {
       write(f.acc, 'open', f.pos, f.t);
       write(f.acc, 'close', f.close, f.close.close_time);
       if (f.held) write(f.acc, 'held', f.held, f.held.time);
     }
+    const pair = fills[0].pos.symbol.replace(/\.r$/, '');
+    if (opt('alerts') && FX.includes(pair)) {
+      const dir = fills[0].pos.direction === 'long' ? 1 : -1;
+      addAlert(t - (1 + rnd() * 3) * 60000, pair, dir, true);
+      if (rnd() < 0.3) addAlert(t + (1 + rnd() * 4) * 60000, pair, dir, true, false);   // the same move on a neighbouring timeframe
+      for (let j = 0; j < 2; j++) addAlert(t + (1 + rnd() * 20) * 3600000, pick(FX), rnd() < 0.5 ? 1 : -1, false);
+    }
+  }
+  if (opt('alerts')) {
+    const dir = path.join(path.dirname(DIR), 'SmaEngulfScanner');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'Sim-Server_alerts.csv'), 'alert_id,alert_utc,alert_pc,candle_open_utc,pair,symbol,tf,side,trigger,close,high,low,close_pct,sma,ema,stoch,pp,csm,fmm,list_mode\r\n' +
+      alertRows.filter(r => new Date(r.split(',')[1] + 'Z').getTime() < Date.now()).map(r => r + '\r\n').join(''));
+    console.log(`Wrote ${alertRows.length} scanner alerts to ${dir}`);
   }
   console.log(`Wrote ${seq} events to ${INBOX}`);
 }

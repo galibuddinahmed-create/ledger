@@ -16,6 +16,7 @@ import Patterns from './pages/Patterns.jsx';
 import Optional from './pages/Optional.jsx';
 import Returns from './pages/Returns.jsx';
 import Ruin from './pages/Ruin.jsx';
+import Rejected from './pages/Rejected.jsx';
 import EntryPrompt from './prompts/EntryPrompt.jsx';
 import ExitPrompt from './prompts/ExitPrompt.jsx';
 
@@ -31,6 +32,7 @@ const PAGES = [
   { id: 'optional', label: 'Confidence & fundamentals', group: 'Deeper analysis' },
   { id: 'ask', label: 'Ask AI', group: 'Deeper analysis' },
   { id: 'review', label: 'Trade review & diary', group: 'Trades' },
+  { id: 'rejected', label: 'Rejected trades', group: 'Trades' },
   { id: 'accounts', label: 'Accounts', group: 'Trades' },
   { id: 'import', label: 'Import history', group: 'Trades' },
   { id: 'settings', label: 'Settings', group: 'App' },
@@ -169,6 +171,7 @@ export default function App() {
           {page === 'optional' && <Optional {...props} />}
           {page === 'returns' && <Returns {...props} />}
           {page === 'ruin' && <Ruin {...props} />}
+          {page === 'rejected' && <Rejected {...props} />}
         </div>
       </main>
 

@@ -3,9 +3,9 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_SETTINGS } from '../shared/defaults.js';
-import { loadTrades } from '../shared/journal-read.js';
+import { loadTrades, ALERTS_SQL, alertFromRow } from '../shared/journal-read.js';
 
-const SCHEMA_VERSION = 3; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission)
+const SCHEMA_VERSION = 4; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts
 
 export { DEFAULT_SETTINGS };
 
@@ -14,6 +14,8 @@ const DEFAULT_TAGS = {
   setup: ['Momentum continuation', 'Pullback in trend', 'Breakout', 'Break of structure'],
   rule: ['Higher-TF momentum aligned', 'Entry on lower-TF trigger', 'Risk at planned amount', 'No revenge trade after a loss'],
 };
+// Reasons for not taking a scanner alert; ones starting with "Missed" count as missed, not rejected (shared/alerts.js).
+const DEFAULT_REJECT_REASONS = ['Missed (not at the screen)', "Didn't like the chart", 'Spread / news', 'Max trades open', 'Outside my hours'];
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -127,6 +129,20 @@ CREATE TABLE IF NOT EXISTS event_log(
   id INTEGER PRIMARY KEY,
   file TEXT, type TEXT, ok INTEGER, message TEXT, created_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS alerts(
+  alert_id TEXT PRIMARY KEY,
+  server TEXT, alert_utc INTEGER NOT NULL, candle_open_utc INTEGER,
+  pair TEXT NOT NULL, symbol TEXT, tf TEXT, side TEXT NOT NULL, trigger TEXT,
+  close REAL, high REAL, low REAL, close_pct REAL, sma REAL, ema REAL, stoch REAL, pp REAL, csm REAL, fmm REAL, list_mode TEXT,
+  override TEXT, reason_tag_id INTEGER, note TEXT,
+  created_at INTEGER, updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_alerts_time ON alerts(alert_utc);
+CREATE TABLE IF NOT EXISTS alert_tracks(
+  alert_id TEXT PRIMARY KEY,
+  entry REAL, stop REAL, entry_time INTEGER, mfe REAL, mfe_time INTEGER, last REAL,
+  status TEXT, stopped_time INTEGER, until INTEGER, updated_at INTEGER
+);
 `;
 
 // node:sqlite rejects undefined and booleans; normalise parameters.
@@ -183,7 +199,15 @@ export class Store {
     if (!cols.has('confidence')) this.db.exec('ALTER TABLE trades ADD COLUMN confidence INTEGER');
     if (!cols.has('commission_est')) this.db.exec('ALTER TABLE trades ADD COLUMN commission_est REAL');
     if (!cols.has('risk_total')) this.db.exec('ALTER TABLE trades ADD COLUMN risk_total REAL');
+    // 4: reasons for rejected scanner alerts, added once to journals that existed before
+    if (v > 0 && v < 4) this.seedRejectReasons();
     if (v < SCHEMA_VERSION) this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema',?)").run(String(SCHEMA_VERSION));
+  }
+
+  seedRejectReasons() {
+    if (this.db.prepare("SELECT COUNT(*) c FROM tags WHERE kind='reject'").get().c) return;
+    const ins = this.db.prepare('INSERT INTO tags(kind,name,sort) VALUES(?,?,?)');
+    DEFAULT_REJECT_REASONS.forEach((nm, i) => ins.run('reject', nm, i));
   }
 
   // Version of the derived-figure rules the stored R, risk % etc. were computed with (see Ingestor.rederiveAll).
@@ -195,6 +219,7 @@ export class Store {
     if (n === 0) {
       const ins = this.db.prepare('INSERT INTO tags(kind,name,sort) VALUES(?,?,?)');
       for (const [kind, names] of Object.entries(DEFAULT_TAGS)) names.forEach((nm, i) => ins.run(kind, nm, i));
+      this.seedRejectReasons();
     }
   }
 
@@ -337,6 +362,54 @@ export class Store {
       ON CONFLICT(date) DO UPDATE SET rating=excluded.rating, notes=excluded.notes, updated_at=excluded.updated_at`,
       [date, rating || null, notes || null, now, now]);
     return this.get('SELECT * FROM diary WHERE date=?', [date]);
+  }
+
+  // ---------- scanner alerts (SmaEngulfScanner's alert log) ----------
+  // Lines from the CSV, keyed by alert_id: re-reading the file updates them but never Galib's override / reason / note.
+  upsertAlerts(rows) {
+    const now = Date.now();
+    let added = 0;
+    this.tx(() => {
+      for (const a of rows) {
+        const had = this.get('SELECT 1 x FROM alerts WHERE alert_id=?', [a.alert_id]);
+        this.run(`INSERT INTO alerts(alert_id,server,alert_utc,candle_open_utc,pair,symbol,tf,side,trigger,close,high,low,close_pct,sma,ema,stoch,pp,csm,fmm,list_mode,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(alert_id) DO UPDATE SET server=excluded.server, alert_utc=excluded.alert_utc, candle_open_utc=excluded.candle_open_utc,
+            pair=excluded.pair, symbol=excluded.symbol, tf=excluded.tf, side=excluded.side, trigger=excluded.trigger, close=excluded.close,
+            high=excluded.high, low=excluded.low, close_pct=excluded.close_pct, sma=excluded.sma, ema=excluded.ema, stoch=excluded.stoch,
+            pp=excluded.pp, csm=excluded.csm, fmm=excluded.fmm, list_mode=excluded.list_mode`,
+          [a.alert_id, a.server, a.alert_utc, a.candle_open_utc, a.pair, a.symbol, a.tf, a.side, a.trigger, a.close, a.high, a.low, a.close_pct,
+            a.sma, a.ema, a.stoch, a.pp, a.csm, a.fmm, a.list_mode, now, now]);
+        if (!had) added++;
+      }
+    });
+    return added;
+  }
+  listAlerts() { return this.all(ALERTS_SQL).map(alertFromRow); }
+  // Galib's choices for one setup's alerts: override 'taken' | 'rejected' | null (automatic), reason, note.
+  updateAlerts(ids, patch) {
+    const cols = ['override', 'reason_tag_id', 'note'].filter(k => k in patch);
+    if (!cols.length || !ids?.length) return;
+    if ('override' in patch && ![null, 'taken', 'rejected'].includes(patch.override)) throw new Error('bad override');
+    this.tx(() => {
+      for (const id of ids) this.run(`UPDATE alerts SET ${cols.map(c => c + '=?').join(', ')}, updated_at=? WHERE alert_id=?`, [...cols.map(c => patch[c] ?? null), Date.now(), id]);
+    });
+  }
+  // What-if from the bridge (alert_track events). A later event replaces an earlier one; a final one is never replaced.
+  upsertAlertTrack(p) {
+    const cur = this.get('SELECT status, mfe FROM alert_tracks WHERE alert_id=?', [p.id]);
+    if (cur && cur.status !== 'tracking') return false;
+    this.run(`INSERT INTO alert_tracks(alert_id,entry,stop,entry_time,mfe,mfe_time,last,status,stopped_time,until,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(alert_id) DO UPDATE SET entry=excluded.entry, stop=excluded.stop, entry_time=excluded.entry_time, mfe=MAX(COALESCE(mfe, -1e9), excluded.mfe),
+        mfe_time=CASE WHEN excluded.mfe >= COALESCE(mfe, -1e9) THEN excluded.mfe_time ELSE mfe_time END, last=excluded.last, status=excluded.status,
+        stopped_time=excluded.stopped_time, until=excluded.until, updated_at=excluded.updated_at`,
+      [p.id, p.entry, p.stop, p.entry_time, p.mfe, p.mfe_time, p.last, p.status, p.stopped_time || null, p.until, Date.now()]);
+    return true;
+  }
+  // Alerts the bridge still has to work out: no final result yet.
+  alertsToTrack() {
+    return this.all(`SELECT a.alert_id, a.server, a.symbol, a.side, a.alert_utc, a.low, a.high FROM alerts a
+      LEFT JOIN alert_tracks t ON t.alert_id=a.alert_id WHERE t.status IS NULL OR t.status='tracking' ORDER BY a.alert_utc`);
   }
 
   backupTo(file) {

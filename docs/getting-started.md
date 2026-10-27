@@ -55,6 +55,14 @@ Click **Review these trades** (or any trade): the screenshot sits beside the det
 accounts appears once, with a tab per account. Write the day's diary in the day view, or in the folded *Diary*
 section at the bottom of a trade; unsaved notes are saved when you move to another day.
 
+## Scanner alerts you didn't take
+
+With SmaEngulfScanner's *Alert log* on, every alert it sends lands in **Rejected trades** within seconds. An alert
+counts as taken when you open a trade on that pair and direction close to it; the rest are rejected. Give each a
+reason from the list (edit it in Settings → Reject reasons; "Missed (not at the screen)" is kept apart). The MT5 bridge
+(2.2 or later) works out what each alert would have made with your stop just past the alert candle, so the page can
+answer whether your rejections save or cost R. Each day in Trade review & diary shows that day's alerts too.
+
 ## 4. Past trades
 
 **Import history:** in MT5, open **Toolbox → History**, right-click → **Report → HTML**, then drop the file
@@ -75,7 +83,8 @@ and the test size. The defaults come from your mockup and are placeholders.
 | 2 Using it efficiently? | Kelly range, risk per trade, growth vs drawdown, live and historical exposure |
 | 3 How is my execution? | Exit efficiency, heat, given-back trades, manual exits vs holding, slippage and costs, rule breaks |
 | 4 Is my curve normal? | Recent results vs expected range, drawdown and streak tests, Monte Carlo |
-| Trade review & diary | Calendar, each day's trades and diary; one trade at a time with its screenshot beside the details |
+| Trade review & diary | Calendar, each day's trades, scanner alerts and diary; one trade at a time with its screenshot beside the details |
+| Rejected trades | Every SmaEngulfScanner alert as taken or rejected, your reasons, and whether your rejections save or cost R |
 | Accounts | Dollar P/L and balance per account |
 | Returns & compounding | Growth per week, month and year at a risk per trade, a one-year projection, your actual returns |
 | Risk of ruin & drawdown | In plain words: how likely you are to hit your ruin line, how deep drops get, and what changes if you risk more or less |

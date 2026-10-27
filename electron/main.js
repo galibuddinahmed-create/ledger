@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Store } from './db.js';
 import { Ingestor, DERIVE_VERSION } from './ingest.js';
 import { BridgeWatcher, defaultBridgeDir } from './watcher.js';
+import { AlertsWatcher, alertsDirFor } from './alerts-watch.js';
 import { readImportFile, importPositions } from './importer.js';
 import { findTerminals, installBridge } from './ea-install.js';
 import { runningTerminals, terminalStatus } from './mt5-watch.js';
@@ -32,7 +33,7 @@ function readConfig() { try { return JSON.parse(fs.readFileSync(configFile(), 'u
 function writeConfig(c) { fs.mkdirSync(path.dirname(configFile()), { recursive: true }); fs.writeFileSync(configFile(), JSON.stringify(c, null, 2)); }
 const dataDir = () => process.env.LEDGER_DATA_DIR || readConfig().dataDir || path.join(app.getPath('documents'), 'Ledger');
 
-let store, ingestor, watcher, win, tray, ai, quitting = false;
+let store, ingestor, watcher, alertsWatcher, win, tray, ai, quitting = false;
 const resourcePath = (...p) => (app.isPackaged ? path.join(process.resourcesPath, ...p) : path.join(__dirname, '..', ...p));
 const iconPath = () => (app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '..', 'build', 'icon.png'));
 
@@ -273,8 +274,9 @@ function registerIpc() {
   h('app:info', () => ({ version: app.getVersion(), dataDir: store.dataDir, bridgeDir: watcher.dir, packaged: app.isPackaged }));
   h('data:all', () => ({
     trades: store.listTrades(), accounts: store.listAccounts(), tags: store.listTags(), settings: store.getSettings(),
-    terminals: store.listTerminals(), diary: store.listDiary(), now: Date.now(),
+    terminals: store.listTerminals(), diary: store.listDiary(), alerts: store.listAlerts(), now: Date.now(),
   }));
+  h('alerts:update', (ids, patch) => { store.updateAlerts(ids, patch); notifyChange(); return true; });
   h('diary:save', entry => { const r = store.saveDiary(entry); notifyChange(); return r; });
   h('trade:detail', id => store.tradeDetail(id));
   h('trade:edit', (id, patch) => { ingestor.editTrade(id, patch); return store.tradeDetail(id); });
@@ -340,6 +342,7 @@ function registerIpc() {
     fs.mkdirSync(path.dirname(safety), { recursive: true });
     await createBackupZip(store, safety, { appVersion: app.getVersion() });
     watcher.stop();
+    alertsWatcher?.stop();
     store.close();
     let failed = null;
     try { swapInJournal(store.dataDir, dbFile, screenshotsDir); } catch (e) { failed = e; }
@@ -457,6 +460,8 @@ app.whenReady().then(() => {
   applyLoginItem(store.getSettings());
   watcher.start();
   pushEaConfig();
+  alertsWatcher = new AlertsWatcher({ dir: alertsDirFor(watcher.dir), bridgeDir: watcher.dir, store, onChange: notifyChange, log: m => console.log('[alerts]', m) });
+  alertsWatcher.start();
   ai = new AiService({
     getJournal: () => loadJournal(store.db), extras: id => loadTradeExtras(store.db, id),
     dataDir: () => store.dataDir, getKey,

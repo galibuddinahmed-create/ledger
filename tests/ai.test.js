@@ -47,7 +47,7 @@ test('journal tools return n and ranges, respect filters and privacy', () => {
   assert.equal(runTool(j2, 'get_trade', { trade_id: 1 }, { shareNotes: true }).notes, 'secret thesis');
   assert.ok(runTool(j2, 'get_trade_screenshot', { trade_id: 1 }).error, 'screenshots blocked unless shared');
   assert.equal(toolDefs().some(t => t.name === 'get_trade_screenshot'), false);
-  for (const name of ['get_variance_check', 'get_sizing', 'get_consistency', 'get_execution', 'list_trades', 'get_returns', 'get_risk_of_ruin']) {
+  for (const name of ['get_variance_check', 'get_sizing', 'get_consistency', 'get_execution', 'list_trades', 'get_returns', 'get_risk_of_ruin', 'get_rejected_trades']) {
     const out = runTool(j2, name, {});
     assert.ok(!out.error, name);
     assert.ok(JSON.stringify(out).length < 20000, name + ' stays compact');
@@ -66,6 +66,25 @@ test('risk of ruin tool: defaults from settings and history, inputs override the
   assert.deepEqual([given.risk_per_trade_pct, given.ruin_level_pct_below_todays_balance, given.horizon_decisions, given.risk_source], [2, 12, 80, 'given']);
   assert.ok(given.by_depth.some(x => x.fall_pct === 12), 'the ruin level gets its own row');
   assert.ok(runTool(j, 'get_risk_of_ruin', { filters: { last_n_decisions: 3 } }).error, 'needs 5 decisions');
+});
+
+test('rejected trades tool: setups, taken by the trade that answered them, reasons and notes only when shared', () => {
+  const { store } = journalWithTrades(10);
+  const at = i => T0 + i * 3600000 * 5;   // the journal's trades: EURUSD / XAUUSD longs every 5 hours
+  const line = (id, ms, pair, side) => ({ alert_id: id, server: 'S', alert_utc: ms, pair, symbol: pair, tf: 'M5', side, low: 1, high: 1.1 });
+  store.upsertAlerts([line('EURUSD-M5-1', at(1) - 60000, 'EURUSD', 'BUY'), line('EURUSD-M6-1', at(1) + 30000, 'EURUSD', 'BUY'), line('GBPUSD-M5-1', at(2), 'GBPUSD', 'SELL')]);
+  const reason = store.listTags().find(t => t.kind === 'reject' && t.name.startsWith("Didn't"));
+  store.updateAlerts(['GBPUSD-M5-1'], { reason_tag_id: reason.id, note: 'private thought' });
+  store.upsertAlertTrack({ id: 'GBPUSD-M5-1', entry: 1.2, stop: 1.21, mfe: 2.5, last: 1, status: 'stop' });
+  const j = loadJournal(store.db);
+  const r = runTool(j, 'get_rejected_trades', { target_stops: 2 });
+  assert.deepEqual([r.alerts, r.setups, r.taken, r.rejected_deliberately, r.missed], [3, 2, 1, 1, 0], 'two EURUSD alerts are one setup, answered by its trade');
+  assert.equal(r.selection_by_the_rule.verdict.startsWith('not enough data'), true);
+  const g = r.recent_setups.find(s => s.pair === 'GBPUSD');
+  assert.deepEqual([g.status, g.reason, g.best_move_before_stop_stops], ['rejected', "Didn't like the chart", 2.5]);
+  assert.ok(g.what_if_r > 1.5 && g.what_if_r < 2, '2 stop distances, commission taken off');
+  assert.equal(g.note, undefined, 'notes stay private unless shared');
+  assert.equal(runTool(j, 'get_rejected_trades', {}, { shareNotes: true }).recent_setups.find(s => s.pair === 'GBPUSD').note, 'private thought');
 });
 
 function fakeAnthropic(script, calls) {

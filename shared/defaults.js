@@ -6,6 +6,11 @@ export const DEFAULT_SETTINGS = {
   testSize: 0.25,           // % risk per trade while the edge is unconfirmed
   recentK: 30,              // recent window for the equity-curve check
   ruinPct: 10,              // risk of ruin: the fall below today's balance that counts as ruin
+  // scanner alerts (Rejected trades)
+  alertsBeforeMin: 2,       // a trade opened up to this many minutes before an alert answers it
+  alertsAfterMin: 30,       // ...or up to this many minutes after it
+  alertsStopBuffer: 2,      // what-if stop: points past the alert candle's low (BUY) / high (SELL)
+  alertsTarget: null,       // what-if target in stop distances; null = the typical target of Galib's own trades
   heldLimitHours: 168,      // post-exit tracking limit for held-to-plan results (7 days; higher-timeframe trades)
   startWithWindows: true,
   notifyInBackground: true,

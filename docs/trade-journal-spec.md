@@ -217,6 +217,17 @@ All from EA data; every figure shows n, and comparisons show confidence interval
 - **Rules followed vs. broken:** expectancy of each with confidence intervals, and the discipline cost in R over the period. Marked as inference while the rule-break sample is below the minimum
 - **Scatter chart:** MFE vs. result in R for every trade, with the "perfect exit" diagonal
 
+### Scanner alerts: taken vs rejected (own page, *Rejected trades*)
+
+The method is discretionary and judged on live trading only. SmaEngulfScanner (mt5-indicators repo, 1.20+) writes one line per alert it sends to `Common\Files\SmaEngulfScanner\<server>_alerts.csv` (`alert_id` = pair, timeframe and the signal candle's open in UTC; times in UTC). Ledger reads it every 10 seconds and records every alert as a taken or a rejected trade.
+- **Taken or rejected, automatically:** an alert is taken when a trade idea on the same pair and direction opens from 2 minutes before to 30 minutes after it (settings), on any timeframe; otherwise rejected, or *waiting* while that window runs. Any alert can be set by hand
+- **Setups, not alerts:** alerts of the same pair and direction, each within 30 minutes of the previous one, are the same move on neighbouring timeframes and form one setup, counted once (like one idea on several accounts). A setup is taken if any of its alerts is
+- **Reasons:** a rejected setup gets a reason from an editable list (Settings → Reject reasons) and an optional note. A reason starting with "Missed" (default *Missed (not at the screen)*) counts the setup as **missed**, kept apart from deliberate rejections
+- **What it would have made (inference):** the MT5 bridge (2.2+) follows price after each alert with Galib's stop rule: in at the first price after the alert (ask for a buy, bid for a sell), stop a few points past the alert candle's low / high (setting, default 2), checked like a real stop. It reports the furthest move in his favour before the stop, in stop distances, until the stop is hit or the post-exit limit. At a target of T stop distances (default: the median planned target of his own trades) the result is +T if reached before the stop, −1 if stopped first, or the last distance at the limit; converted to R including commission with the ratio of his own trades on that symbol. This is like held-to-plan: what the market did, not rule testing
+- **Do my rejections save R?** Taken and rejected setups compared like for like, both by the same rule, each with n and a 95% bootstrap range, plus their difference with its range; verdict (saving / costing / no clear difference), "not enough data" below the minimum sample per group. Taken setups' actual R shown beside them. Take rate with a Wilson range; missed separately; results by reason, greyed below the minimum sample
+- **The list:** every setup (newest first, filter by status and reason) with its timeframes, stochastic, status, reason, note, what-if, and the trade that answered it (opens Trade review). The day view in *Trade review & diary* shows that day's setups the same way
+- The same figures are available to the AI as `get_rejected_trades` (notes only when note sharing is on)
+
 ## 2.4 Is my equity curve normal?
 
 ### Recent results vs. expected range (out-of-sample)

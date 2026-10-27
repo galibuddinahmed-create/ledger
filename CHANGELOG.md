@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.9.0 — 2026-10-27
+- New page **Rejected trades** (Trades): every SmaEngulfScanner alert, read from its alert log
+  (`Common\Files\SmaEngulfScanner\<server>_alerts.csv`) every 10 seconds, recorded as taken or rejected.
+  - Taken when a trade on the same pair and direction opens from 2 minutes before to 30 minutes after the alert, on
+    any timeframe (both settable); otherwise rejected. Any alert can be set by hand.
+  - Alerts of one move on neighbouring timeframes form one setup and count once.
+  - A reason for each rejected setup from an editable list (Settings → Reject reasons), and a note. "Missed (not at the
+    screen)" is kept apart from deliberate rejections.
+  - **Do my rejections save R?** Taken and rejected setups compared by the same rule (in after the alert, stop just past
+    the alert candle, out at your typical target or the stop, commission included), with 95% ranges and a verdict;
+    your actual results beside them; results by reason.
+- Each day in *Trade review & diary* lists that day's scanner alerts with their status and reason.
+- MT5 bridge 2.2 works out what each alert would have made from price history, including past alerts. Install it with
+  *Settings → MT5 connection → Install into all*, then in each MT5 Navigator → Services → right-click LedgerBridge →
+  Stop, then Start (or restart MT5).
+- Ask AI and the Claude connector get the same figures through a new `get_rejected_trades` tool.
+
 ## 1.8.0 — 2026-10-22
 - *Trade review* and *Diary* are one page, **Trade review & diary**, built for reviewing trades one by one on a
   small screen (tested at 1280×672, a 1080p laptop at 150% scaling).

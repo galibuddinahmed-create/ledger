@@ -10,14 +10,21 @@
 //| cannot remove it. Add it once per terminal (Navigator ->         |
 //| Services -> right-click LedgerBridge -> Add service); MT5 starts |
 //| it again by itself every time the terminal opens.                |
+//|                                                                  |
+//| 2.2: scanner alerts. Ledger lists SmaEngulfScanner alerts in     |
+//| TradeJournal\alert_watch.csv; for those on this server the       |
+//| bridge works out from tick history what each would have made     |
+//| with Galib's stop rule (entry at the first tick after the alert, |
+//| stop a few points past the alert candle) and reports the best    |
+//| move before the stop as alert_track events.                      |
 //+------------------------------------------------------------------+
 #property service
 #property copyright   "Ledger"
-#property version     "2.10"
+#property version     "2.20"
 #property description "Ledger trade journal bridge. Sends every trade on this account to the Ledger app."
 #property description "Read-only service: add it once under Navigator > Services; it starts with MT5."
 
-#define EA_VERSION   "2.1"
+#define EA_VERSION   "2.2"
 #define ROOT         "TradeJournal\\"
 #define TRACK_MS     250
 #define MAX_TICKS    200000
@@ -56,8 +63,30 @@ struct TWatch
    long     lastMsc;
   };
 
+//--- a scanner alert: what it would have made with Galib's stop rule (2.2)
+struct TAlert
+  {
+   string   id;           // SmaEngulfScanner's alert_id
+   string   symbol;
+   int      dir;          // +1 BUY, -1 SELL
+   double   low, high;    // the alert candle
+   int      buffer;       // stop: points past the candle's low (BUY) / high (SELL)
+   long     fromMsc;      // next tick to read (server ms); the alert time at first
+   long     untilMsc;     // tracking limit (server ms)
+   double   entry, stop;  // 0 until the first tick after the alert
+   long     entryMsc;
+   double   mfe;          // best move in his favour before the stop, in stop distances
+   long     mfeMsc;
+   double   last;         // move at the last tick read, in stop distances
+   long     lastMsc;
+   double   sentMfe;      // mfe in the last event sent
+  };
+
 TPos     g_pos[];
 TWatch   g_watch[];
+TAlert   g_alerts[];
+string   g_alertsDone[];             // finished alert ids, kept while Ledger still lists them
+uint     g_lastAlertFile = 0, g_lastAlertPass = 0;
 long     g_login = 0;
 string   g_server = "";
 string   g_terminalId = "";
@@ -128,6 +157,12 @@ int OffsetSecAt(long serverMsc)
   }
 
 long ToUtcMs(long serverMsc) { return serverMsc - (long)OffsetSecAt(serverMsc) * 1000; }
+// UTC -> server time, with the offset that applied then (the inverse of ToUtcMs)
+long FromUtcMs(long utcMsc)
+  {
+   long guess = utcMsc + (long)ServerOffsetSec() * 1000;
+   return utcMsc + (long)OffsetSecAt(guess) * 1000;
+  }
 long NowUtcMs() { return (long)TimeGMT() * 1000; }
 long NowServerMs() { return (long)TimeTradeServer() * 1000; }
 
@@ -271,6 +306,15 @@ void RemoveWatch(int i)
    ArrayResize(g_watch, n - 1);
    g_dirty = true;
   }
+int FindAlert(string id) { for(int i = 0; i < ArraySize(g_alerts); i++) if(g_alerts[i].id == id) return i; return -1; }
+bool AlertDone(string id) { for(int i = 0; i < ArraySize(g_alertsDone); i++) if(g_alertsDone[i] == id) return true; return false; }
+void RemoveAlert(int i)
+  {
+   int n = ArraySize(g_alerts);
+   for(int k = i; k < n - 1; k++) g_alerts[k] = g_alerts[k + 1];
+   ArrayResize(g_alerts, n - 1);
+   g_dirty = true;
+  }
 
 //+------------------------------------------------------------------+
 //| one bridge per account                                           |
@@ -324,6 +368,14 @@ void SaveState()
       FileWriteString(h, StringFormat("W|%I64d|%s|%d|%.10g|%.10g|%.10g|%I64d|%I64d|%.10g|%I64d\n",
                       w.id, w.symbol, w.dir, w.entry, w.sl, w.tp, w.fromMsc, w.untilMsc, w.lastPrice, w.lastMsc));
      }
+   for(int i = 0; i < ArraySize(g_alerts); i++)
+     {
+      TAlert a = g_alerts[i];
+      FileWriteString(h, StringFormat("A|%s|%s|%d|%.10g|%.10g|%d|%I64d|%I64d|%.10g|%.10g|%I64d|%.10g|%I64d|%.10g|%I64d|%.10g\n",
+                      a.id, a.symbol, a.dir, a.low, a.high, a.buffer, a.fromMsc, a.untilMsc, a.entry, a.stop, a.entryMsc,
+                      a.mfe, a.mfeMsc, a.last, a.lastMsc, a.sentMfe));
+     }
+   for(int i = 0; i < ArraySize(g_alertsDone); i++) FileWriteString(h, "D|" + g_alertsDone[i] + "\n");
    FileClose(h);
    g_dirty = false;
    g_lastSave = GetTickCount();
@@ -333,6 +385,8 @@ void LoadState()
   {
    ArrayResize(g_pos, 0);
    ArrayResize(g_watch, 0);
+   ArrayResize(g_alerts, 0);
+   ArrayResize(g_alertsDone, 0);
    g_lastAlive = 0;
    if(!FileIsExist(g_stateFile, FILE_COMMON)) return;
    int h = FileOpen(g_stateFile, FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON, 0, CP_UTF8);
@@ -368,6 +422,21 @@ void LoadState()
          w.lastPrice = StringToDouble(f[9]); w.lastMsc = StringToInteger(f[10]);
          int k = ArraySize(g_watch); ArrayResize(g_watch, k + 1); g_watch[k] = w;
         }
+      else if(f[0] == "A" && n >= 17)
+        {
+         TAlert a;
+         a.id = f[1]; a.symbol = f[2]; a.dir = (int)StringToInteger(f[3]);
+         a.low = StringToDouble(f[4]); a.high = StringToDouble(f[5]); a.buffer = (int)StringToInteger(f[6]);
+         a.fromMsc = StringToInteger(f[7]); a.untilMsc = StringToInteger(f[8]);
+         a.entry = StringToDouble(f[9]); a.stop = StringToDouble(f[10]); a.entryMsc = StringToInteger(f[11]);
+         a.mfe = StringToDouble(f[12]); a.mfeMsc = StringToInteger(f[13]);
+         a.last = StringToDouble(f[14]); a.lastMsc = StringToInteger(f[15]); a.sentMfe = StringToDouble(f[16]);
+         int k = ArraySize(g_alerts); ArrayResize(g_alerts, k + 1); g_alerts[k] = a;
+        }
+      else if(f[0] == "D")
+        {
+         int k = ArraySize(g_alertsDone); ArrayResize(g_alertsDone, k + 1); g_alertsDone[k] = f[1];
+        }
      }
    FileClose(h);
   }
@@ -390,6 +459,118 @@ void ReadConfig()
      {
       double v = StringToDouble(StringSubstr(text, k + 17, 12));
       if(v > 0 && v <= 24 * 90) g_heldLimitHours = v;
+     }
+  }
+
+//+------------------------------------------------------------------+
+//| scanner alerts listed by the app (2.2)                           |
+//+------------------------------------------------------------------+
+// alert_watch.csv: alert_id,server,symbol,side,alert_utc_ms,low,high,buffer_points, one row per alert without a
+// final result yet. Rows for another server belong to another terminal's bridge.
+void ReadAlertWatch()
+  {
+   g_lastAlertFile = GetTickCount();
+   string file = ROOT + "alert_watch.csv";
+   if(!FileIsExist(file, FILE_COMMON)) return;
+   int h = FileOpen(file, FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ | FILE_SHARE_WRITE);
+   if(h == INVALID_HANDLE) return;
+   string listed[];
+   bool header = true;
+   while(!FileIsEnding(h))
+     {
+      string line = FileReadString(h);
+      if(header) { header = false; continue; }
+      string f[];
+      if(StringSplit(line, ',', f) < 8 || f[1] != g_server) continue;
+      int nl = ArraySize(listed); ArrayResize(listed, nl + 1); listed[nl] = f[0];
+      if(FindAlert(f[0]) >= 0 || AlertDone(f[0])) continue;
+      TAlert a;
+      a.id = f[0]; a.symbol = f[2]; a.dir = (f[3] == "BUY" ? 1 : -1);
+      a.low = StringToDouble(f[5]); a.high = StringToDouble(f[6]); a.buffer = (int)StringToInteger(f[7]);
+      a.fromMsc = FromUtcMs(StringToInteger(f[4]));
+      a.untilMsc = a.fromMsc + (long)(g_heldLimitHours * 3600000.0);
+      a.entry = 0; a.stop = 0; a.entryMsc = 0; a.mfe = 0; a.mfeMsc = 0; a.last = 0; a.lastMsc = 0; a.sentMfe = 0;
+      if(a.low <= 0 || a.high <= 0 || a.fromMsc <= 0) continue;
+      SymbolSelect(a.symbol, true);
+      int k = ArraySize(g_alerts); ArrayResize(g_alerts, k + 1); g_alerts[k] = a;
+      g_dirty = true;
+     }
+   FileClose(h);
+   // finished ids the app no longer lists can be forgotten
+   int keep = 0;
+   for(int i = 0; i < ArraySize(g_alertsDone); i++)
+     {
+      bool still = false;
+      for(int j = 0; j < ArraySize(listed) && !still; j++) still = (listed[j] == g_alertsDone[i]);
+      if(still) g_alertsDone[keep++] = g_alertsDone[i];
+     }
+   if(keep != ArraySize(g_alertsDone)) { ArrayResize(g_alertsDone, keep); g_dirty = true; }
+  }
+
+void SendAlertTrack(const TAlert &a, string status, long stoppedMsc, long untilMsc)
+  {
+   int d = (int)SymbolInfoInteger(a.symbol, SYMBOL_DIGITS);
+   SendEvent("alert_track", "{\"id\":" + JS(a.id) + ",\"server\":" + JS(g_server) + ",\"symbol\":" + JS(a.symbol) +
+             ",\"side\":" + JS(a.dir > 0 ? "BUY" : "SELL") + ",\"entry\":" + JD(a.entry, d) + ",\"stop\":" + JD(a.stop, d) +
+             ",\"entry_time\":" + JL(a.entryMsc > 0 ? ToUtcMs(a.entryMsc) : 0) + ",\"mfe\":" + JD(a.mfe, 3) +
+             ",\"mfe_time\":" + JL(a.mfeMsc > 0 ? ToUtcMs(a.mfeMsc) : 0) + ",\"last\":" + JD(a.last, 3) + ",\"status\":" + JS(status) +
+             ",\"stopped_time\":" + JL(stoppedMsc > 0 ? ToUtcMs(stoppedMsc) : 0) + ",\"until\":" + JL(untilMsc > 0 ? ToUtcMs(untilMsc) : 0) + "}");
+  }
+
+// Each alert: entry at the first tick after it (ask for a BUY, bid for a SELL), stop past the alert candle, then every
+// tick until the stop (bid for a BUY, ask for a SELL) or the time limit. Catches up on old alerts in chunks.
+void ProcessAlerts()
+  {
+   g_lastAlertPass = GetTickCount();
+   long nowSrv = NowServerMs();
+   for(int i = ArraySize(g_alerts) - 1; i >= 0; i--)
+     {
+      TAlert a = g_alerts[i];
+      long to = (nowSrv + 60000 < a.untilMsc ? nowSrv + 60000 : a.untilMsc);
+      if(a.fromMsc + CHUNK_MS < to) to = a.fromMsc + CHUNK_MS;
+      MqlTick ticks[];
+      int n = (a.fromMsc <= to ? CopyTicksRange(a.symbol, ticks, COPY_TICKS_INFO, (ulong)a.fromMsc, (ulong)to) : 0);
+      double point = SymbolInfoDouble(a.symbol, SYMBOL_POINT);
+      string status = "";
+      long stopped = 0;
+      bool started = false;
+      for(int k = 0; k < n && status == ""; k++)
+        {
+         double bid = ticks[k].bid, ask = ticks[k].ask;
+         if(bid <= 0 || ask <= 0) continue;
+         if(a.entry == 0)
+           {
+            a.entry = (a.dir > 0 ? ask : bid);
+            a.stop = (a.dir > 0 ? a.low - a.buffer * point : a.high + a.buffer * point);
+            a.entryMsc = ticks[k].time_msc;
+            if((a.dir > 0 ? a.entry - a.stop : a.stop - a.entry) <= 0) { status = "invalid"; break; }
+            started = true;
+            continue;
+           }
+         double risk = (a.dir > 0 ? a.entry - a.stop : a.stop - a.entry);
+         double move = (a.dir > 0 ? bid - a.entry : a.entry - ask) / risk;
+         a.last = move; a.lastMsc = ticks[k].time_msc;
+         if(a.dir > 0 ? bid <= a.stop : ask >= a.stop) { status = "stop"; stopped = ticks[k].time_msc; break; }
+         if(move > a.mfe) { a.mfe = move; a.mfeMsc = ticks[k].time_msc; }
+        }
+      if(n > 0 && status == "") a.fromMsc = ticks[n - 1].time_msc + 1;
+      else if(n == 0 && status == "" && to < nowSrv) a.fromMsc = to + 1;               // no ticks in this stretch
+      // the limit counts only once every tick up to it has been read
+      if(status == "" && n >= 0 && to >= a.untilMsc && nowSrv >= a.untilMsc) status = (a.entry > 0 ? "timeout" : "invalid");
+      if(status != "")
+        {
+         SendAlertTrack(a, status, stopped, a.lastMsc > 0 ? a.lastMsc : a.entryMsc);
+         int k = ArraySize(g_alertsDone); ArrayResize(g_alertsDone, k + 1); g_alertsDone[k] = a.id;
+         RemoveAlert(i);
+         continue;
+        }
+      if(started || (a.entry > 0 && a.mfe >= a.sentMfe + 0.25))
+        {
+         SendAlertTrack(a, "tracking", 0, a.lastMsc > 0 ? a.lastMsc : a.entryMsc);
+         a.sentMfe = a.mfe;
+        }
+      g_alerts[i] = a;
+      g_dirty = true;
      }
   }
 
@@ -889,6 +1070,8 @@ void EndSession()
    g_server = "";
    ArrayResize(g_pos, 0);
    ArrayResize(g_watch, 0);
+   ArrayResize(g_alerts, 0);
+   ArrayResize(g_alertsDone, 0);
   }
 
 // Starts tracking the logged-in account, or switches when the terminal changes account (an EA was restarted by MT5
@@ -929,6 +1112,7 @@ bool EnsureSession()
    if(!FileIsExist(g_stateFile, FILE_COMMON) && FileIsExist(eaState, FILE_COMMON)) FileCopy(eaState, FILE_COMMON, g_stateFile, FILE_COMMON);
    ReadConfig();
    LoadState();
+   ReadAlertWatch();
    Sleep(2000);   // let positions and history finish loading after the connection
 
    // Re-announce open positions (the app ignores duplicates) and catch closes that happened while MT5 was off.
@@ -968,6 +1152,8 @@ bool Step()
    if(ArraySize(g_watch) > 0 && now - g_lastWatch >= 1000) ProcessWatches();
    if(now - g_lastHeartbeat >= 30000) { WriteHeartbeat(); SaveState(); }
    if(now - g_lastConfig >= 60000) ReadConfig();
+   if(now - g_lastAlertFile >= 60000) ReadAlertWatch();
+   if(ArraySize(g_alerts) > 0 && now - g_lastAlertPass >= 5000) ProcessAlerts();
    if(g_dirty && now - g_lastSave >= 5000) SaveState();
    return true;
   }

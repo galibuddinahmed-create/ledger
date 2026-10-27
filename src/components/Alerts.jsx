@@ -1,0 +1,107 @@
+import React, { useMemo, useState } from 'react';
+import { matchAlerts, setupsOf, whatIfStops, stopsToCommR, commissionRatios, typicalTarget, isMissedReason, takenR } from '../../shared/alerts.js';
+import { api, fR, fDate, fTime, cls, isNum } from '../lib.js';
+
+// Scanner alerts grouped into setups, matched against every trade (filters don't apply: a filtered-out trade still
+// answers its alert). `now` moves "waiting" setups on once their 30 minutes have passed.
+export function useAlertSetups(m, now) {
+  const { alertsBeforeMin: before, alertsAfterMin: after } = m.settings;
+  return useMemo(() => setupsOf(matchAlerts(m.alerts || [], m.trades, { before, after, now })), [m.alerts, m.trades, before, after, now]);
+}
+
+// The target the what-if uses (setting, else Galib's typical one), the commission ratio per symbol, and the reasons.
+export function useAlertContext(m) {
+  return useMemo(() => {
+    const closed = m.trades.filter(t => t.status === 'closed');
+    const typical = typicalTarget(closed);
+    const reasons = m.tags.filter(t => t.kind === 'reject');
+    return { typical, T: m.settings.alertsTarget > 0 ? m.settings.alertsTarget : typical, kOf: commissionRatios(closed), reasons, tagById: new Map(reasons.map(t => [t.id, t])) };
+  }, [m.trades, m.tags, m.settings.alertsTarget]);
+}
+
+export const setupState = (s, ctx) => (s.status === 'rejected' && isMissedReason(ctx.tagById.get(s.reason_tag_id)) ? 'missed' : s.status);
+const LABEL = { taken: 'taken', rejected: 'rejected', missed: 'missed', waiting: 'waiting' };
+export const StatusChip = ({ s, ctx }) => { const st = setupState(s, ctx); return <span className={'astat ' + st} title={s.overridden ? 'set by hand' : 'automatic'}>{LABEL[st]}{s.overridden ? ' ✎' : ''}</span>; };
+
+const save = (s, patch) => api.updateAlerts(s.ids, patch);
+
+export function ReasonSelect({ s, ctx }) {
+  if (s.status !== 'rejected') return null;
+  return (
+    <select className="input reason" value={s.reason_tag_id ?? ''} onClick={e => e.stopPropagation()} onChange={e => save(s, { reason_tag_id: e.target.value ? Number(e.target.value) : null })}>
+      <option value="">reason…</option>
+      {ctx.reasons.filter(r => !r.archived || r.id === s.reason_tag_id).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+    </select>
+  );
+}
+
+// What the setup would have made with the stop rule, at the target T (R including commission).
+export function WhatIf({ s, ctx }) {
+  const tr = s.track;
+  if (!tr) return <span className="muted" title="The MT5 bridge (2.2 or later) works this out from price history">—</span>;
+  if (tr.status === 'invalid') return <span className="muted" title="Price was already past the stop at the first tick">n/a</span>;
+  const v = stopsToCommR(whatIfStops(tr, ctx.T), ctx.kOf(s.pair));
+  const best = isNum(tr.mfe) ? `best ${tr.mfe.toFixed(2)}× stop${tr.status === 'stop' ? ' before the stop' : ''}` : '';
+  if (v == null) return <span className="muted" title={best}>running · {isNum(tr.mfe) ? tr.mfe.toFixed(1) + '×' : ''}</span>;
+  return <span title={best}><span className={cls(v)}>{fR(v)}</span> <span className="muted small-note">{isNum(tr.mfe) ? tr.mfe.toFixed(1) + '×' : ''}</span></span>;
+}
+
+// One row per setup; a click opens its details: alerts, override, note.
+export function SetupTable({ setups, m, ctx, openReview, day = false }) {
+  const [open, setOpen] = useState(null);
+  if (!setups.length) return <div className="note">No scanner alerts{day ? ' on this day' : ''}.</div>;
+  return (
+    <div className="scroll">
+      <table className={'rows-click setups' + (day ? ' compact' : '')}>
+        <thead><tr><th>{day ? 'Time' : 'Alert'}</th><th>Pair</th>{!day && <th>Side</th>}<th>Timeframes</th>{!day && <th className="num">Sto</th>}<th>Status</th><th>Reason</th><th className="num" title={`At a target of ${ctx.T}× the stop`}>What-if</th><th>Trade</th></tr></thead>
+        <tbody>{setups.map(s => (
+          <React.Fragment key={s.key}>
+            <tr className={open === s.key ? 'sel' : ''} onClick={() => setOpen(open === s.key ? null : s.key)}>
+              <td>{day ? fTime(s.start) : `${fDate(s.start)} ${fTime(s.start)}`}</td>
+              {day ? <td>{s.pair} <span className={'dir ' + s.dir}>{s.side === 'BUY' ? 'buy' : 'sell'}</span></td> : <>
+                <td>{s.pair}</td>
+                <td><span className={'dir ' + s.dir}>{s.side === 'BUY' ? 'buy' : 'sell'}</span></td></>}
+              <td className="muted">{s.tfs.join(' · ')}</td>
+              {!day && <td className="num muted">{isNum(s.first.stoch) ? s.first.stoch.toFixed(0) : ''}</td>}
+              <td><StatusChip s={s} ctx={ctx} /></td>
+              <td><ReasonSelect s={s} ctx={ctx} /></td>
+              <td className="num"><WhatIf s={s} ctx={ctx} /></td>
+              <td>{s.ideas.length ? <button className="link" onClick={e => { e.stopPropagation(); openReview(s.ideas[0].first.id); }}>{takenR(s) != null ? fR(takenR(s)) : 'open'} ›</button> : ''}</td>
+            </tr>
+            {open === s.key && <tr className="setup-more"><td colSpan={day ? 7 : 9}><SetupDetails s={s} ctx={ctx} /></td></tr>}
+          </React.Fragment>
+        ))}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function SetupDetails({ s, ctx }) {
+  const [note, setNote] = useState(s.note);
+  const tr = s.track;
+  return (
+    <div className="setup-details">
+      <div>
+        <div className="subhead">Alerts in this setup</div>
+        {s.alerts.map(a => (
+          <div key={a.alert_id} className="note">
+            {fTime(a.alert_utc)} {a.tf} {a.trigger}: close {a.close} (at {a.close_pct?.toFixed(0)}% of its range), SMA {a.sma}, sto {a.stoch}, pivot {a.pp}, CSM {a.csm > 0 ? '+' : ''}{a.csm} FMM {a.fmm > 0 ? '+' : ''}{a.fmm}
+          </div>
+        ))}
+        {tr && <div className="note" style={{ marginTop: 6 }}>What-if from the bridge: entry {tr.entry}, stop {tr.stop}; best move {isNum(tr.mfe) ? tr.mfe.toFixed(2) : '—'}× the stop{tr.status === 'stop' ? ', then stopped' : tr.status === 'timeout' ? ', tracking ended at the time limit' : tr.status === 'tracking' ? ', still tracking' : ''}.</div>}
+      </div>
+      <div>
+        <div className="subhead">Taken or rejected</div>
+        <div className="seg">
+          {[[null, 'Automatic'], ['taken', 'Taken'], ['rejected', 'Rejected']].map(([v, l]) => {
+            const on = v == null ? !s.overridden : s.overridden && s.alerts[0].override === v;
+            return <button key={l} className={on ? 'on' : ''} onClick={() => save(s, { override: v })}>{l}</button>;
+          })}
+        </div>
+        <div className="note" style={{ marginTop: 6 }}>Automatic says <b>{s.alerts.some(a => a.auto === 'taken') ? 'taken' : s.alerts.some(a => a.auto === 'waiting') ? 'waiting' : 'rejected'}</b>: taken when a trade on {s.pair} {s.dir} opens close to one of its alerts (the window is in Settings → Scanner alerts).</div>
+        <div className="subhead">Note</div>
+        <textarea className="input" rows={2} value={note} onChange={e => setNote(e.target.value)} onBlur={() => note !== s.note && save(s, { note })} placeholder="Why, in a few words" />
+      </div>
+    </div>
+  );
+}

@@ -45,5 +45,6 @@ contextBridge.exposeInMainWorld('ledger', {
   connectorStatus: () => invoke('connector:status'),
   setConnector: enabled => invoke('connector:set', enabled),
   saveDiary: entry => invoke('diary:save', entry),
+  updateAlerts: (ids, patch) => invoke('alerts:update', ids, patch),
   on,
 });

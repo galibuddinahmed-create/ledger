@@ -224,6 +224,7 @@ export class Ingestor {
     const type = ev?.type;
     if (!type) throw new Error('event has no type');
     if (type === 'heartbeat') return this.onHeartbeat(ev);
+    if (type === 'alert_track') return this.onAlertTrack(ev.position || {});
     const acct = this.store.ensureAccount({ ...ev.account, live: true });
     if (acct.created) this.hooks.onAccountAdded?.(acct.id);
     const p = ev.position || {};
@@ -243,6 +244,16 @@ export class Ingestor {
     if (result?.notify === 'closed') this.hooks.onTradeClosed?.(result.id);
     this.hooks.onChange?.();
     return result;
+  }
+
+  // What a scanner alert would have made with Galib's stop rule, from the bridge (2.2+). Sent while it tracks and once
+  // at the end; mfe / last are in stop distances.
+  onAlertTrack(p) {
+    if (!p.id || !['tracking', 'stop', 'timeout', 'invalid'].includes(p.status)) throw new Error('bad alert_track event');
+    const changed = this.store.upsertAlertTrack({ id: String(p.id), entry: num(p.entry), stop: num(p.stop), entry_time: num(p.entry_time),
+      mfe: num(p.mfe), mfe_time: num(p.mfe_time), last: num(p.last), status: p.status, stopped_time: num(p.stopped_time) || null, until: num(p.until) });
+    if (changed) this.hooks.onChange?.();
+    return { alert: p.id, changed };
   }
 
   onHeartbeat(ev) {

@@ -31,6 +31,20 @@ export function loadSettings(db) {
   return out;
 }
 
+// Scanner alerts with the bridge's what-if result (alert_tracks) folded in as `track`. Empty for journals before schema 4.
+export const ALERTS_SQL = `SELECT a.*, t.entry AS t_entry, t.stop AS t_stop, t.entry_time AS t_entry_time, t.mfe AS t_mfe, t.mfe_time AS t_mfe_time,
+  t.last AS t_last, t.status AS t_status, t.stopped_time AS t_stopped_time, t.until AS t_until
+  FROM alerts a LEFT JOIN alert_tracks t ON t.alert_id=a.alert_id ORDER BY a.alert_utc`;
+export function alertFromRow(r) {
+  const { t_entry, t_stop, t_entry_time, t_mfe, t_mfe_time, t_last, t_status, t_stopped_time, t_until, ...a } = r;
+  a.track = t_status ? { entry: t_entry, stop: t_stop, entry_time: t_entry_time, mfe: t_mfe, mfe_time: t_mfe_time, last: t_last,
+    status: t_status, stopped_time: t_stopped_time, until: t_until } : null;
+  return a;
+}
+export function loadAlerts(db) {
+  try { return db.prepare(ALERTS_SQL).all().map(alertFromRow); } catch { return []; }
+}
+
 export function loadJournal(db) {
   return {
     trades: loadTrades(db),
@@ -38,6 +52,7 @@ export function loadJournal(db) {
     tags: db.prepare('SELECT * FROM tags ORDER BY kind, sort, id').all(),
     settings: loadSettings(db),
     diary: (() => { try { return db.prepare('SELECT * FROM diary ORDER BY date').all(); } catch { return []; } })(),
+    alerts: loadAlerts(db),
   };
 }
 

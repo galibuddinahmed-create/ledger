@@ -8,6 +8,7 @@ import { exposureLegs } from './symbols.js';
 import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowth, accountPeriodReturns } from './growth.js';
 import { analysePatterns, analyseOptional, CONF_BAND_LABEL } from './patterns.js';
 import { riskOfRuin, defaultHorizon } from './ruin.js';
+import { matchAlerts, setupsOf, alertStats, typicalTarget, commissionRatios, whatIfStops, stopsToCommR, takenR, isMissedReason } from './alerts.js';
 
 // Rules every AI client is given (connector instructions and panel system prompt).
 export const AI_RULES = `You are analysing a personal trade journal (momentum trading on timeframes from M5 to monthly, multi-timeframe technical analysis, several prop and personal accounts combined).
@@ -118,6 +119,10 @@ export const TOOL_DEFS = [
       risk_pct: { type: 'number', description: 'Risk per trade in %. Default: the recommended risk per trade' },
       ruin_pct: { type: 'number', description: 'Fall below today\'s balance that counts as ruin, in %. Default: the ruin level setting' },
       horizon_decisions: { type: 'integer', description: 'Number of future decisions. Default: one year at the history\'s pace' } }, additionalProperties: false } },
+  { name: 'get_rejected_trades', description: 'SmaEngulfScanner alerts as taken or rejected trades. Alerts of one move on neighbouring timeframes form one setup and count once. Gives the take rate with its 95% range, deliberate rejections vs missed alerts, reasons, and selection judged like for like: taken and rejected setups both by the same rule (in at the first price after the alert, stop just past the alert candle, out at T x the stop or at the stop, commission included) with 95% ranges and their difference, plus taken setups\' actual R; then the most recent setups. A what-if is inference: what the setup would have made without judgment.',
+    input_schema: { type: 'object', properties: {
+      target_stops: { type: 'number', description: 'Target as a multiple of the stop distance. Default: the setting, else the typical target of the trades' },
+      recent: { type: 'integer', description: 'How many recent setups to list, default 20, max 100' } }, additionalProperties: false } },
   { name: 'get_diary', description: 'Daily session review notes (diary) with a 1-5 rating of how well the plan was traded, plus the closed decisions and net R for that day. Only available when note sharing is on.',
     input_schema: { type: 'object', properties: { from: { type: 'string', description: 'YYYY-MM-DD' }, to: { type: 'string', description: 'YYYY-MM-DD inclusive' } }, additionalProperties: false } },
 ];
@@ -348,6 +353,38 @@ export function runTool(journal, name, input = {}, opts = {}) {
         note: `Inference: ${res.edges} plausible edges (bootstrap resamples of the decisions) × ${res.paths} paths each, trades taken one at a time at a fixed % of the balance, so the account never reaches zero and ruin means the chosen fall below today's balance. Each chance is the average over plausible edges with its 90% range across them. The long-run figure is Lundberg's upper bound for trading this way indefinitely. Stop-outs in a row and gain to recover are certain arithmetic. Correlated trades held together act like one larger bet, so real risk is higher when several are open at once.`,
       };
     }
+    case 'get_rejected_trades': {
+      const alerts = j.alerts || [];
+      if (!alerts.length) return { alerts: 0, note: 'No scanner alerts in the journal yet: Ledger reads SmaEngulfScanner\'s alert log (Common\\Files\\SmaEngulfScanner\\<server>_alerts.csv) when the scanner\'s alert log is on.' };
+      const setups = setupsOf(matchAlerts(alerts, j.trades, { before: S.alertsBeforeMin, after: S.alertsAfterMin }));
+      const closed = j.trades.filter(t => t.status === 'closed');
+      const typical = typicalTarget(closed), kOf = commissionRatios(closed);
+      const T = Number(input.target_stops) > 0 ? Number(input.target_stops) : (S.alertsTarget > 0 ? S.alertsTarget : typical);
+      const reasons = j.tags.filter(t => t.kind === 'reject'), reasonOf = id => reasons.find(t => t.id === id);
+      const st = alertStats(setups, { T, kOf, minN, tags: reasons });
+      const grp = x => ({ setups: x.n, mean_r: r3(x.mean), ci95_r: ci(...x.range), insufficient: x.insufficient });
+      const recent = Math.min(100, Math.max(1, Number(input.recent) || 20));
+      return {
+        counted_by: 'setup: alerts of the same pair and side, each within 30 minutes of the previous one', min_sample: minN,
+        alerts: st.alerts, setups: st.setups, waiting: st.waiting, taken: st.taken, rejected_deliberately: st.deliberate, missed: st.missed,
+        take_rate_pct: r3(st.takeRate), take_rate_ci95_pct: ci(...st.takeRange), rejected_without_reason: st.unreasoned,
+        what_if_rule: { target_stops: T, typical_target_stops: typical, stop_buffer_points: S.alertsStopBuffer, entry: 'first price after the alert', commission: 'included, from the trades\' own ratio per symbol' },
+        selection_by_the_rule: { taken: grp(st.takenWhatIf), rejected: grp(st.deliberateWhatIf), missed: grp(st.missedWhatIf),
+          difference_taken_minus_rejected_r: r3(st.diff), difference_ci95_r: ci(...st.diffRange),
+          verdict: { insufficient: `not enough data: each group needs ${minN} setups with a result`, saving: 'rejections save R: taken setups did better by the same rule (95% range above zero)', costing: 'rejections cost R: rejected setups did better by the same rule (95% range below zero)', unclear: 'no clear difference yet (95% range includes zero)' }[st.verdict] },
+        taken_actual_r: grp(st.takenActual),
+        by_reason: st.byReason.map(x => ({ reason: x.name, counted_as_missed: x.missed, setups: x.count, by_rule: grp(x) })),
+        recent_setups: setups.slice(-recent).reverse().map(s => ({
+          first_alert: s.key, time_utc: iso(s.start), pair: s.pair, side: s.side, timeframes: s.tfs,
+          status: s.status === 'rejected' && isMissedReason(reasonOf(s.reason_tag_id)) ? 'missed' : s.status, set_by_hand: s.overridden,
+          reason: reasonOf(s.reason_tag_id)?.name ?? null, note: notesOn ? s.note || null : undefined,
+          what_if_r: r3(stopsToCommR(whatIfStops(s.track, T), kOf(s.pair))), best_move_before_stop_stops: s.track ? r3(s.track.mfe) : null,
+          tracking: s.track ? s.track.status : 'no result from the MT5 bridge yet', taken_r: r3(takenR(s)),
+        })),
+        note: 'Counts and actual results are certain. By-the-rule results are inference: what each setup would have made with no judgment, so taken and rejected are compared like for like.',
+      };
+    }
+
     case 'get_sizing': {
       const closedAll = j.trades.filter(t => t.status === 'closed');
       const allRs = decisionOutcomes(closedAll).map(d => d.r);

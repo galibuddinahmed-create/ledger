@@ -3,6 +3,7 @@ import { api, fR, fPct, fPrice, fDate, fDateTime, fTime, fDuration, fMoney, cls,
 import { Card, PageHead, Chips, ShotDrop, Lightbox } from '../components/ui.jsx';
 import { JOURNAL_TIMEFRAMES } from '../../shared/symbols.js';
 import { reviewIdeas, ideasByDay, dayKey } from '../../shared/decisions.js';
+import { useAlertSetups, useAlertContext, SetupTable } from '../components/Alerts.jsx';
 
 const PAGE = 50;
 const nice = s => new Date(s + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
@@ -16,7 +17,7 @@ const ideaR = idea => (idea.status === 'open' ? 'open' : fR(idea.r));
 
 // Trade review & diary: a day view (calendar, that day's trades and its diary) and a trade view (screenshot beside the
 // details, previous / next through the list it was opened from). One row per trade idea; account tabs inside a trade.
-export default function Review({ m, reviewId, setReviewId, openEntry, openExit, toast }) {
+export default function Review({ m, reviewId, setReviewId, openEntry, openExit, openReview, toast, now }) {
   const ideas = useMemo(() => reviewIdeas(m.filtered), [m.filtered]);
   const days = useMemo(() => ideasByDay(ideas), [ideas]);
   const diaryDays = useMemo(() => new Map(m.diary.map(d => [d.date, d])), [m.diary]);
@@ -53,6 +54,9 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
 
   const dayIdeas = days.get(day)?.ideas || [];
   const open = (i, list) => { setFrom(list); setReviewId(i.first.id); };
+  const alertSetups = useAlertSetups(m, now);
+  const alertCtx = useAlertContext(m);
+  const daySetups = useMemo(() => alertSetups.filter(s => s.day === day), [alertSetups, day]);
 
   if (idea) {
     const list = from === 'all' ? allRows : days.get(idea.day)?.ideas || [];
@@ -100,6 +104,10 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
                 <div style={{ marginTop: 10 }}><button className="btn" onClick={() => open(dayIdeas[0], 'day')}>Review {dayIdeas.length === 1 ? 'this trade' : `these ${dayIdeas.length} trades`} ▶</button></div>
               </>
             )}
+            {(m.alerts || []).length > 0 && (<>
+              <div className="subhead" style={{ marginTop: 22 }}>Scanner alerts{daySetups.length ? ` · ${daySetups.filter(s => s.status === 'taken').length} of ${daySetups.length} taken` : ''}</div>
+              <SetupTable setups={daySetups} m={m} ctx={alertCtx} openReview={openReview} day />
+            </>)}
             <div className="subhead" style={{ marginTop: 22 }}>Diary</div>
             <DiaryBox key={day} m={m} date={day} toast={toast} />
           </Card>

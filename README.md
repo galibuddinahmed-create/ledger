@@ -152,6 +152,7 @@ The log is UTF-16; the last line should read `Result: 0 errors, 0 warnings`.
 | `ea/LedgerBridge.mq5` | MT5 service (read-only, never trades; no chart, starts with MT5). Writes one JSON file per event to `%APPDATA%\MetaQuotes\Terminal\Common\Files\TradeJournal\inbox\`, plus heartbeats. Tracks MAE/MFE from every tick and the held-to-plan result after manual exits. |
 | `electron/main.js` | App lifecycle, window, tray, notifications, start with Windows, all IPC handlers. |
 | `electron/watcher.js` | Watches the EA bridge folder, imports and archives event files, writes `config.json` for the EA. |
+| `electron/alerts-watch.js` | Reads SmaEngulfScanner's alert log (`Common\Files\SmaEngulfScanner\*_alerts.csv`) and writes `alert_watch.csv`, the alerts the bridge still has to work out. |
 | `electron/ingest.js` | Turns EA events into trades: R, slippage, MAE/MFE in R, held-to-plan, decision grouping across accounts. |
 | `electron/importer.js` | MT5 HTML/XLSX report and CSV import; duplicate-safe by (account, position id). |
 | `electron/db.js` | SQLite schema, settings, tags, diary, queries. |
@@ -163,6 +164,7 @@ The log is UTF-16; the last line should read `Result: 0 errors, 0 warnings`.
 | `electron/export.js`, `preload.cjs` | CSV export, the renderer bridge. |
 | `shared/stats.js` | Statistics: bootstrap ranges, Kelly + range, sizing, risk-adjusted ratios, normality tests, Monte Carlo. Pure and seeded. |
 | `shared/decisions.js` | One decision = one data point; scaling-in and multi-account fills; trade ideas by day for the review page. |
+| `shared/alerts.js` | Scanner alerts: parsing the log, taken vs rejected, setups, what-if at a target, the taken-vs-rejected statistics. |
 | `shared/ruin.js` | Risk of ruin and drawdown: simulated chances with 90% ranges across plausible edges, Lundberg's long-run bound, the table by depth. |
 | `shared/patterns.js` | Pattern scan (Bonferroni-adjusted), confidence score, fundamental alignment, HR/HRV. |
 | `shared/journal-tools.js` | Read-only AI tools and the rules the AI is given; used by the connector and the panel. |
