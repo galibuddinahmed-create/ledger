@@ -37,6 +37,6 @@ export function terminalStatus({ running, terminals, heartbeats, now = Date.now(
     const reporting = lastSeen != null && now - lastSeen < STALE_MS;
     const settling = r.started != null && now - r.started < GRACE_MS;
     return { id: t?.id || null, name: t?.name || path.win32.basename(r.dir), dir: r.dir, installed: !!t?.installed,
-      lastSeen, reporting, silent: !reporting && !settling };
+      started: r.started, lastSeen, reporting, silent: !reporting && !settling };
   });
 }

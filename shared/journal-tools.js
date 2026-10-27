@@ -377,7 +377,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
         recent_setups: setups.slice(-recent).reverse().map(s => ({
           first_alert: s.key, time_utc: iso(s.start), pair: s.pair, side: s.side, timeframes: s.tfs,
           status: s.status === 'rejected' && isMissedReason(reasonOf(s.reason_tag_id)) ? 'missed' : s.status, set_by_hand: s.overridden,
-          reason: reasonOf(s.reason_tag_id)?.name ?? null, note: notesOn ? s.note || null : undefined,
+          reason: reasonOf(s.reason_tag_id)?.name ?? null, note: notesOn ? s.note || null : undefined, screenshots: s.screenshots.length,
           what_if_r: r3(stopsToCommR(whatIfStops(s.track, T), kOf(s.pair))), best_move_before_stop_stops: s.track ? r3(s.track.mfe) : null,
           tracking: s.track ? s.track.status : 'no result from the MT5 bridge yet', taken_r: r3(takenR(s)),
         })),

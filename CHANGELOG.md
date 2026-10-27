@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.10.0 — 2026-10-28
+- **Live link with SmaEngulfScanner (1.21).** Ledger watches the scanner's folder, so an alert is on *Rejected
+  trades* about a second after it is sent (it was up to 10 s). Both sides now check on each other every 10 seconds:
+  - The scanner writes a heartbeat (`<server>_scanner.json`) and shows Ledger's state on its info line: *Ledger OK*,
+    *LEDGER OFF*, *LEDGER BEHIND* or *RESTART MT5*.
+  - Ledger writes its own (`ledger.txt`) and shows the scanner in the sidebar (*Scanner 1.21 · live · n alerts
+    today*). It turns red with a Windows notification (at most once an hour; Settings → Scanner alerts) when the
+    scanner stops while MT5 is open, an old copy is still running, its alert log is off, or a newer version is
+    installed than the one running.
+- **Old scanner copies lose nothing:** the "alert" rows of the scanner's older every-signal log (`<server>.csv`) are
+  read too, with the same ids. This brings in the 46 alerts of 27 October, which an MT5 that hadn't reloaded the
+  scanner wrote there.
+- **Why not taken?** When an alert's window passes with no trade, a prompt asks for a reason, a note and a screenshot
+  (Ctrl+V). *Later* leaves it in a new gold count beside *Rejected trades*; *I took it* marks it taken. Setups on the
+  page take screenshots too.
+- **Bridge version check:** a terminal still running an older bridge than this Ledger installs shows in the sidebar
+  and in Settings → MT5 connection ("Install into all, then close and reopen MT5").
+
 ## 1.9.0 — 2026-10-27
 - New page **Rejected trades** (Trades): every SmaEngulfScanner alert, read from its alert log
   (`Common\Files\SmaEngulfScanner\<server>_alerts.csv`) every 10 seconds, recorded as taken or rejected.

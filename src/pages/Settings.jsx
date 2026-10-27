@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, accountLabel, fDateTime, eaStatus } from '../lib.js';
 import { Card, PageHead, NumField } from '../components/ui.jsx';
 import AiSettings from './AiSettings.jsx';
+import { compareVersions } from '../../shared/alerts.js';
 
 export default function Settings({ m, reload, toast, now }) {
   const s = m.settings;
@@ -37,6 +38,11 @@ export default function Settings({ m, reload, toast, now }) {
             <NumField value={s.alertsAfterMin} min={1} max={240} step={5} width={90} suffix="min after" onCommit={v => save({ alertsAfterMin: v })} /></Row>
           <Row t="What-if stop" h="How far past the alert candle's low (buy) or high (sell) the what-if puts its stop, like yours. The MT5 bridge uses it for alerts it hasn't worked out yet.">
             <NumField value={s.alertsStopBuffer} min={0} max={500} step={1} width={90} suffix="points" onCommit={v => save({ alertsStopBuffer: Math.round(v) })} /></Row>
+          <Row t="Ask why when an alert isn't taken" h="When an alert's window above passes with no trade, a prompt asks for a reason and a screenshot (a Windows notification if Ledger is in the background).">
+            <label className="toggle"><input type="checkbox" checked={s.alertsAsk !== false} onChange={e => save({ alertsAsk: e.target.checked })} />{s.alertsAsk !== false ? 'On' : 'Off'}</label></Row>
+          <Row t="Warn when the scanner stops" h="A Windows notification (at most once an hour) when SmaEngulfScanner stops reporting while MT5 is open, or MT5 is still running an older copy of it.">
+            <label className="toggle"><input type="checkbox" checked={s.alertsWarn !== false} onChange={e => save({ alertsWarn: e.target.checked })} />{s.alertsWarn !== false ? 'On' : 'Off'}</label></Row>
+          <ScannerLink />
         </Card>
 
         <TagEditor m={m} reload={reload} />
@@ -74,6 +80,26 @@ export default function Settings({ m, reload, toast, now }) {
         </Card>
       </div>
     </>
+  );
+}
+
+// The scanner link (heartbeats both ways) and the bridge version this Ledger installs, kept current by the main process.
+function useScanner() {
+  const [sc, setSc] = useState({ rows: [], bridge: null });
+  useEffect(() => { api.scannerStatus().then(setSc); return api.on('scanner:status', setSc); }, []);
+  return sc;
+}
+
+function ScannerLink() {
+  const { rows } = useScanner();
+  return (
+    <div className="note" style={{ marginTop: 8 }}>
+      {rows.length === 0 ? 'No SmaEngulfScanner seen on this PC yet. With its alert log on, alerts arrive here as they are sent.'
+        : rows.map(r => (
+          <div key={r.server}><span className="conn" style={{ display: 'inline-flex' }}><span className={'dot ' + (r.warn ? 'off' : r.state === 'live' ? 'on' : '')} />{r.server}: {r.text}</span>
+            {r.fix && <div className={r.warn ? 'neg' : ''}>{r.fix}</div>}</div>
+        ))}
+    </div>
   );
 }
 
@@ -202,6 +228,8 @@ function MT5({ m, info, now, toast }) {
   useEffect(refresh, [m.trades.length]);
   useEffect(() => api.on('mt5:status', setMt5), []);
   const status = eaStatus(m.terminals, now);
+  const { bridge } = useScanner();
+  const outdated = t => bridge && t.ea_version && compareVersions(bridge, t.ea_version) > 0;
   const openRow = t => mt5.terminals.find(x => x.id === t.id);
   const install = async ids => {
     const r = await api.installBridge(ids);
@@ -242,9 +270,11 @@ function MT5({ m, info, now, toast }) {
           {status.length === 0 ? <div className="note">No bridge has checked in yet.</div> : (
             <table><tbody>{status.map(t => (
               <tr key={t.id}><td><span className="conn"><span className={'dot ' + (t.connected ? 'on' : 'off')} />{t.account_name || `${(t.broker || '').split(' ')[0]} ${t.login}`}</span></td>
-                <td className="muted">{t.connected ? `${t.open_positions ?? 0} open` : 'last seen ' + fDateTime(t.last_seen)}</td><td className="muted">v{t.ea_version}</td></tr>
+                <td className="muted">{t.connected ? `${t.open_positions ?? 0} open` : 'last seen ' + fDateTime(t.last_seen)}</td>
+                <td className={t.connected && outdated(t) ? 'neg' : 'muted'} title={outdated(t) ? `Ledger has bridge ${bridge}` : ''}>v{t.ea_version}{t.connected && outdated(t) ? ` · ${bridge} ready` : ''}</td></tr>
             ))}</tbody></table>
           )}
+          {status.some(t => t.connected && outdated(t)) && <div className="note neg" style={{ marginTop: 8 }}>MT5 is still running an older bridge. Click <b>Install into all</b>, then close and reopen each MT5: a service only loads a new version when MT5 starts.</div>}
           <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
             <button className="btn ghost small" onClick={() => api.openFolder('bridge')}>Open bridge folder</button>
             <button className="btn ghost small" onClick={() => api.openEaSource()}>Show bridge source</button>

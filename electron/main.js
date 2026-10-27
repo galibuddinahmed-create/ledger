@@ -9,13 +9,14 @@ import { BridgeWatcher, defaultBridgeDir } from './watcher.js';
 import { AlertsWatcher, alertsDirFor } from './alerts-watch.js';
 import { readImportFile, importPositions } from './importer.js';
 import { findTerminals, installBridge } from './ea-install.js';
-import { runningTerminals, terminalStatus } from './mt5-watch.js';
+import { runningTerminals, terminalStatus, GRACE_MS } from './mt5-watch.js';
 import { tradesToCsv } from './export.js';
 import { createBackupZip, extractBackupZip, inspectDb, swapInJournal, backupFileName, fmtSize } from './backup.js';
 import { AiService, ANTHROPIC_MODELS, reviewPrompt } from './ai.js';
 import { setKey, getKey, keyStatus } from './secrets.js';
 import { setConnector, connectorStatus, configPaths, keepConnector } from './claude-connector.js';
 import { loadJournal, loadTradeExtras } from '../shared/journal-read.js';
+import { matchAlerts, setupsOf, newlyRejected, scannerHealth, scannerHealthText, SCANNER_WARN } from '../shared/alerts.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isDev = !!process.env.LEDGER_DEV;
@@ -105,7 +106,8 @@ async function captureAllPages(dir) {
     await win.webContents.executeJavaScript(`document.querySelectorAll('.nav')[0].click()`);
     for (let k = 0; k < Number(process.env.LEDGER_SHOTS_LIVE); k++) {
       await wait(4000);
-      if (process.env.LEDGER_SHOTS_CLICKSAVE && (k === 2 || k === 9)) {
+      const clickAt = /\d/.test(process.env.LEDGER_SHOTS_CLICKSAVE || '') ? process.env.LEDGER_SHOTS_CLICKSAVE.split(',').map(Number) : [2, 9];
+      if (process.env.LEDGER_SHOTS_CLICKSAVE && clickAt.includes(k)) {
         // dev check of the prompt flow: pick the first chip(s) and save
         await win.webContents.executeJavaScript(`(() => { const c = document.querySelectorAll('.modal .chip'); if (c[0]) c[0].click(); if (c[2]) c[2].click(); })()`);
         await wait(300);
@@ -208,6 +210,57 @@ async function checkTerminals() {
     n.show();
   }
   send('mt5:status', mt5);
+  checkScanner();
+}
+
+// ---------- the scanner link ----------
+// Checked with the terminals every minute and whenever the scanner's folder changes. A scanner that stopped, or a
+// copy MT5 hasn't reloaded since an update, gets a notification (at most once an hour) and a red sidebar line.
+let scanner = { rows: [], bridge: null };
+function checkScanner() {
+  if (!store || !alertsWatcher || quitting) return;
+  const rows = scannerHealth({ ...alertsWatcher.status(), mt5, graceMs: GRACE_MS }).map(h => ({ ...h, ...scannerHealthText(h), warn: SCANNER_WARN.has(h.state) }));
+  scanner = { rows, bridge: bundledBridgeVersion() };
+  if (store.getSettings().alertsWarn !== false) for (const r of rows.filter(x => x.warn)) {
+    const key = `scanner:${r.server}:${r.state}`;
+    if (Date.now() - (warnedAt.get(key) || 0) < 3600000) continue;
+    warnedAt.set(key, Date.now());
+    if (process.env.LEDGER_NO_NOTIFY || !Notification.isSupported()) continue;
+    const n = new Notification({ title: `SmaEngulfScanner: ${r.text.replace(/^Scanner:?\s*/, '')}`, body: r.fix, icon: iconPath() });
+    n.on('click', () => { showWindow(); send('navigate', 'rejected'); });
+    n.show();
+  }
+  send('scanner:status', scanner);
+}
+
+// The bridge version this Ledger installs, to tell a terminal still running an older one.
+let bridgeVersion;
+function bundledBridgeVersion() {
+  if (bridgeVersion === undefined) {
+    try { bridgeVersion = /#define\s+EA_VERSION\s+"([\d.]+)"/.exec(fs.readFileSync(resourcePath('ea', 'LedgerBridge.mq5'), 'latin1'))?.[1] || null; }
+    catch { bridgeVersion = null; }
+  }
+  return bridgeVersion;
+}
+
+// ---------- scanner alerts nobody took -> "why?" prompt ----------
+// Every 15 s: a setup whose 30 minutes ran out with no trade and no reason gets a prompt (and a notification in the
+// background). Only setups seen waiting since Ledger started, so alerts read from the log later never prompt.
+let rejectStates = null;
+function checkRejected() {
+  if (!store || quitting) return;
+  const s = store.getSettings();
+  let setups;
+  try { setups = setupsOf(matchAlerts(store.listAlerts(), store.listTrades(), { before: s.alertsBeforeMin, after: s.alertsAfterMin })); }
+  catch { return; }   // the journal is closing (restore, data-folder move)
+  const { next, due } = newlyRejected(rejectStates, setups);
+  rejectStates = next;
+  if (s.alertsAsk === false) return;
+  for (const x of due) {
+    const payload = { key: x.key };
+    send('prompt:reject', payload);
+    if (shouldNotify()) queueNotification({ title: `${x.pair} ${x.side} (${x.tfs.join(', ')}) not taken: why?`, body: 'Click to pick a reason and add a screenshot.', channel: 'prompt:reject', payload });
+  }
 }
 
 // Development aid (LEDGER_AI_FAKE=1): a scripted stand-in for the Claude API, so the panel can be
@@ -277,6 +330,9 @@ function registerIpc() {
     terminals: store.listTerminals(), diary: store.listDiary(), alerts: store.listAlerts(), now: Date.now(),
   }));
   h('alerts:update', (ids, patch) => { store.updateAlerts(ids, patch); notifyChange(); return true; });
+  h('alerts:shot', ({ alertId, file }) => { store.addAlertScreenshot(alertId, file); notifyChange(); return true; });
+  h('alerts:shotRemove', id => { store.removeAlertScreenshot(id); notifyChange(); return true; });
+  h('scanner:status', () => scanner);
   h('diary:save', entry => { const r = store.saveDiary(entry); notifyChange(); return r; });
   h('trade:detail', id => store.tradeDetail(id));
   h('trade:edit', (id, patch) => { ingestor.editTrade(id, patch); return store.tradeDetail(id); });
@@ -460,7 +516,8 @@ app.whenReady().then(() => {
   applyLoginItem(store.getSettings());
   watcher.start();
   pushEaConfig();
-  alertsWatcher = new AlertsWatcher({ dir: alertsDirFor(watcher.dir), bridgeDir: watcher.dir, store, onChange: notifyChange, log: m => console.log('[alerts]', m) });
+  alertsWatcher = new AlertsWatcher({ dir: alertsDirFor(watcher.dir), bridgeDir: watcher.dir, store, version: app.getVersion(),
+    onChange: notifyChange, onStatus: () => checkScanner(), log: m => console.log('[alerts]', new Date().toISOString().slice(11, 23), m) });
   alertsWatcher.start();
   ai = new AiService({
     getJournal: () => loadJournal(store.db), extras: id => loadTradeExtras(store.db, id),
@@ -469,10 +526,10 @@ app.whenReady().then(() => {
   });
   try { refreshConnector(); startConnectorWatch(); } catch (e) { console.error('connector refresh failed', e); }
   // re-evaluate EA connection status regularly
-  setInterval(() => send('status:tick'), 15000);
+  setInterval(() => { send('status:tick'); checkRejected(); }, 15000);
   const check = () => checkTerminals().catch(e => console.error('MT5 terminal check failed', e));
   setTimeout(() => { check(); setInterval(check, 60000); }, 5000);
 });
 
-app.on('before-quit', () => { quitting = true; watcher?.stop(); store?.close(); });
+app.on('before-quit', () => { quitting = true; watcher?.stop(); alertsWatcher?.stop(); store?.close(); });
 app.on('window-all-closed', () => { /* stay in the tray */ });

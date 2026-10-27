@@ -11,6 +11,8 @@ export const DEFAULT_SETTINGS = {
   alertsAfterMin: 30,       // ...or up to this many minutes after it
   alertsStopBuffer: 2,      // what-if stop: points past the alert candle's low (BUY) / high (SELL)
   alertsTarget: null,       // what-if target in stop distances; null = the typical target of Galib's own trades
+  alertsAsk: true,          // ask why when a scanner alert's 30 minutes pass with no trade
+  alertsWarn: true,         // notify when the scanner stops or MT5 runs an old copy of it
   heldLimitHours: 168,      // post-exit tracking limit for held-to-plan results (7 days; higher-timeframe trades)
   startWithWindows: true,
   notifyInBackground: true,

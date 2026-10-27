@@ -41,8 +41,19 @@ export function alertFromRow(r) {
     status: t_status, stopped_time: t_stopped_time, until: t_until } : null;
   return a;
 }
+export const ALERT_SHOTS_SQL = 'SELECT id, alert_id, file, created_at FROM alert_screenshots ORDER BY id';
+export function withAlertShots(alerts, shots) {
+  const by = new Map();
+  for (const s of shots) { if (!by.has(s.alert_id)) by.set(s.alert_id, []); by.get(s.alert_id).push(s); }
+  for (const a of alerts) a.screenshots = by.get(a.alert_id) || [];
+  return alerts;
+}
 export function loadAlerts(db) {
-  try { return db.prepare(ALERTS_SQL).all().map(alertFromRow); } catch { return []; }
+  let alerts;
+  try { alerts = db.prepare(ALERTS_SQL).all().map(alertFromRow); } catch { return []; }
+  let shots = [];
+  try { shots = db.prepare(ALERT_SHOTS_SQL).all(); } catch { /* a journal from before 1.10 */ }
+  return withAlertShots(alerts, shots);
 }
 
 export function loadJournal(db) {

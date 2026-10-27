@@ -33,12 +33,57 @@ function splitCsv(line) {
   return out.map(s => s.trim());
 }
 
-// Every complete line of an alert log. A line still being written (fewer columns than the header) is left for the
-// next read; lines without a valid id or time are skipped.
-export function parseAlertsCsv(text, server = '') {
+// "2026.10.27 08:35:14" (MT5's format) -> [y, mo, d, h, mi, s]
+const mtParts = s => {
+  const m = /^(\d{4})\.(\d\d)\.(\d\d) (\d\d):(\d\d)(?::(\d\d))?$/.exec(String(s || '').trim());
+  return m ? m.slice(1).map(x => Number(x || 0)) : null;
+};
+const pad2 = n => String(n).padStart(2, '0');
+const tfMinutes = tf => { const m = /^([MHDW])(\d+)$/i.exec(tf || ''); return m ? Number(m[2]) * { M: 1, H: 60, D: 1440, W: 10080 }[m[1].toUpperCase()] : NaN; };
+const localToUtc = (y, mo, d, h, mi, s) => new Date(y, mo - 1, d, h, mi, s).getTime();
+
+// The scanner's alert id: PAIR-TF-<candle open in UTC, yyyymmddhhmm> (SmaEngulfScanner 1.20's LogAlert).
+export function alertIdOf(pair, tf, candleOpenUtc) {
+  const d = new Date(candleOpenUtc);
+  return `${pair}-${tf}-${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}`;
+}
+
+// Before 1.20 the scanner logged every new signal to <server>.csv, alerted or not, with PC and server times and a
+// "fate" column. Its "alert" rows are the alerts, converted to 1.20's fields and ids, so a scanner MT5 hasn't reloaded
+// yet loses nothing. logged_pc is this PC's clock (toUtc turns it into UTC); the server's offset from UTC is the
+// candle close on the server's clock minus the alert time, to the quarter hour, as the scanner itself rounds it (the
+// alert goes out seconds after the close).
+function oldLogRows(head, lines, server, toUtc) {
+  const out = [];
+  for (const line of lines) {
+    const cells = splitCsv(line);
+    if (cells.length < head.length) continue;
+    const r = Object.fromEntries(head.map((h, i) => [h, cells[i]]));
+    if (String(r.fate).toLowerCase() !== 'alert') continue;
+    const pc = mtParts(r.logged_pc), open = mtParts(r.candle_open_server), mins = tfMinutes(r.tf);
+    const side = String(r.side || '').toUpperCase(), pair = String(r.pair || '').toUpperCase();
+    if (!pc || !open || !Number.isFinite(mins) || !['BUY', 'SELL'].includes(side) || !pair) continue;
+    const t = toUtc(...pc), openNaive = Date.UTC(open[0], open[1] - 1, open[2], open[3], open[4], open[5]);
+    const off = Math.round((openNaive + mins * 60000 - t) / 900000) * 900000;
+    const candleOpen = openNaive - off;
+    out.push({
+      alert_id: alertIdOf(pair, r.tf, candleOpen), server, alert_utc: t, candle_open_utc: candleOpen,
+      pair, symbol: r.symbol || pair, tf: r.tf, side,
+      trigger: r.trigger || '', close: num(r.close), high: num(r.high), low: num(r.low), close_pct: num(r.close_pct),
+      sma: num(r.sma), ema: num(r.ema), stoch: num(r.stoch), pp: num(r.pp), csm: num(r.csm), fmm: num(r.fmm), list_mode: r.list_mode || '',
+    });
+  }
+  return out;
+}
+
+// Every complete line of an alert log (1.20's <server>_alerts.csv, or the older every-signal <server>.csv). A line
+// still being written (fewer columns than the header) is left for the next read; lines without a valid id or time are
+// skipped.
+export function parseAlertsCsv(text, server = '', { toUtc = localToUtc } = {}) {
   const lines = String(text || '').replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim());
   if (!lines.length) return [];
   const head = splitCsv(lines[0]).map(h => h.toLowerCase());
+  if (head.includes('logged_pc') && head.includes('candle_open_server') && head.includes('fate')) return oldLogRows(head, lines.slice(1), server, toUtc);
   if (!head.includes('alert_id') || !head.includes('alert_utc')) return [];
   const out = [];
   for (const line of lines.slice(1)) {
@@ -55,6 +100,130 @@ export function parseAlertsCsv(text, server = '') {
     });
   }
   return out;
+}
+
+// What a file in the scanner's folder is, and for which trade server:
+//   <server>_alerts.csv -> alert log (1.20+)   <server>_scanner.json -> the scanner's heartbeat (1.21+)
+//   <server>.csv, <server>_all_signals*.csv -> the every-signal log before 1.20 (and archived copies of it)
+export function scannerFileKind(name) {
+  let m = /^(.+)_alerts\.csv$/i.exec(name);
+  if (m) return { kind: 'alerts', server: m[1] };
+  m = /^(.+)_scanner\.json$/i.exec(name);
+  if (m) return { kind: 'status', server: m[1] };
+  m = /^(.+?)(_all_signals[^.]*)?\.csv$/i.exec(name);
+  if (m && !m[1].includes('_')) return { kind: 'oldlog', server: m[1] };
+  if (m && m[2]) return { kind: 'oldlog', server: m[1] };
+  return null;
+}
+
+// ---------- the link between the scanner and Ledger ----------
+// "1.21" vs "1.3": compares dotted numbers part by part. >0 when a is newer.
+export function compareVersions(a, b) {
+  const pa = String(a || '').split('.').map(Number), pb = String(b || '').split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+export const SCANNER_LINK_VERSION = '1.21';   // the first scanner that writes a heartbeat and reads ledger.txt
+export const SCANNER_STALE_MS = 2 * 60000;    // it writes its heartbeat every 10 s
+const RECENT_WRITE_MS = 10 * 60000;
+const FORGET_MS = 14 * 86400000;              // heartbeats this old are old logins or retired terminals
+
+// The scanner's heartbeat file (<server>_scanner.json). null when it isn't one.
+export function parseScannerStatus(text) {
+  try {
+    const j = JSON.parse(String(text || '').replace(/^﻿/, ''));
+    if (!j || j.v !== 1 || !j.scanner || !Number.isFinite(j.sent)) return null;
+    return j;
+  } catch { return null; }
+}
+
+// ledger.txt in the scanner's folder: what Ledger has received, read by the scanner every 10 s (key=value lines, as
+// MQL5 has no JSON parser). Per server: the newest alert Ledger holds, when it read it, and today's count.
+export function ledgerTxt({ version, now, installed, servers }) {
+  const lines = ['v=1', `ledger=${version}`, `sent=${now}`, `scanner_installed=${installed || ''}`];
+  for (const s of servers)
+    lines.push(`${s.server}.last_alert=${s.last_alert || ''}`, `${s.server}.last_alert_utc=${s.last_alert_utc || 0}`,
+      `${s.server}.received=${s.received || 0}`, `${s.server}.alerts_today=${s.alerts_today || 0}`);
+  return lines.join('\r\n') + '\r\n';
+}
+
+// The newest alert and today's count per server, for ledger.txt. dayStart: this PC's midnight (the scanner counts its
+// alerts_today on the PC's clock too).
+export function ledgerServers(alerts, dayStart) {
+  const by = new Map();
+  for (const a of alerts) {
+    const s = by.get(a.server) || { server: a.server, last_alert: '', last_alert_utc: 0, alerts_today: 0 };
+    if (a.alert_utc > s.last_alert_utc || (a.alert_utc === s.last_alert_utc && a.alert_id > s.last_alert)) { s.last_alert = a.alert_id; s.last_alert_utc = a.alert_utc; }
+    if (a.alert_utc >= dayStart) s.alerts_today++;
+    by.set(a.server, s);
+  }
+  return [...by.values()].sort((a, b) => a.server.localeCompare(b.server));
+}
+
+// Is the scanner linked, and if not, what to do. One row per trade server it was seen on, worst first.
+//   files     : [{ kind: 'alerts' | 'oldlog', server, mtime }] in the scanner folder
+//   statuses  : parsed heartbeats ({ server, scanner, terminal, sent, ... })
+//   installed : the newest SmaEngulfScanner version on disk (MQL5\Indicators of the terminals), or null
+//   mt5       : the open terminals ({ known, terminals: [{ id, name, started }] }), as checkTerminals() finds them
+// state: live | restart (a newer version is installed) | old (a copy without the link writes the logs) | nolink (no
+// heartbeat yet, though the installed version has the link) | stopped | starting | closed | quiet
+export function scannerHealth({ files = [], statuses = [], installed = null, today = {}, mt5 = { known: false, terminals: [] }, now = Date.now(), graceMs = 3 * 60000 }) {
+  const servers = new Set([...statuses.filter(s => now - s.sent < FORGET_MS).map(s => s.server), ...files.filter(f => now - f.mtime < FORGET_MS).map(f => f.server)]);
+  const linkInstalled = installed && compareVersions(installed, SCANNER_LINK_VERSION) >= 0;
+  const open = mt5.known ? mt5.terminals : [];
+  const settled = open.filter(t => t.started == null || now - t.started >= graceMs);
+  const rows = [...servers].map(server => {
+    const hb = statuses.filter(s => s.server === server).sort((a, b) => b.sent - a.sent)[0] || null;
+    const wrote = Math.max(0, ...files.filter(f => f.server === server).map(f => f.mtime));
+    const term = hb?.terminal ? open.find(t => String(t.id || '').toUpperCase() === String(hb.terminal).toUpperCase()) : null;
+    const base = { server, version: hb?.scanner || null, installed, lastSent: hb?.sent || null, alertsToday: today[server] ?? hb?.alerts_today ?? null,
+      terminal: term?.name ? term.name.replace(/\s*(MetaTrader 5|MT5 Terminal|MT5)$/i, '') : null, lastWrite: wrote || null };
+    if (hb && now - hb.sent < SCANNER_STALE_MS)
+      return { ...base, state: hb.alert_log === false ? 'nolog' : installed && compareVersions(installed, hb.scanner) > 0 ? 'restart' : 'live' };
+    // a copy without the link is writing the logs: MT5 hasn't reloaded the scanner since the update
+    if (wrote && now - wrote < RECENT_WRITE_MS && (!hb || wrote > hb.sent)) return { ...base, state: linkInstalled ? 'old' : 'quiet' };
+    if (!mt5.known) return { ...base, state: 'quiet' };                       // can't tell whether MT5 is open
+    if (hb) {
+      if (hb.terminal && !term) return { ...base, state: 'closed' };
+      if (term && term.started != null && now - term.started < graceMs) return { ...base, state: 'starting' };
+      return { ...base, state: 'stopped' };
+    }
+    if (linkInstalled && settled.length) return { ...base, state: 'nolink' };
+    return { ...base, state: open.length ? 'quiet' : 'closed' };
+  });
+  const rank = { old: 0, nolink: 1, nolog: 2, stopped: 3, restart: 4, starting: 5, live: 6, quiet: 7, closed: 8 };
+  return rows.sort((a, b) => rank[a.state] - rank[b.state] || a.server.localeCompare(b.server));
+}
+
+// What each state means for Galib: the sidebar line, whether it is a problem, and the fix.
+export const SCANNER_WARN = new Set(['old', 'nolink', 'nolog', 'stopped', 'restart']);
+export function scannerHealthText(h) {
+  const v = h.version ? ` ${h.version}` : '';
+  const where = h.terminal ? ` in ${h.terminal}` : '';
+  switch (h.state) {
+    case 'live': return { text: `Scanner${v} · live${h.alertsToday != null ? ` · ${h.alertsToday} alert${h.alertsToday === 1 ? '' : 's'} today` : ''}` };
+    case 'restart': return { text: `Scanner${v} running · ${h.installed} installed`, fix: `MT5 is still running the old copy${where}. Close and reopen MT5 to load ${h.installed}.` };
+    case 'old': return { text: 'Scanner: old version running', fix: `An older SmaEngulfScanner without the Ledger link is still running. Ledger reads its log, but close and reopen MT5 to load ${h.installed}.` };
+    case 'nolog': return { text: `Scanner${v} · alert log off`, fix: 'SmaEngulfScanner is running with its "Alert log" input off, so no alerts reach Ledger. Turn it on in the scanner\'s inputs (right-click the chart → Indicators list → SmaEngulfScanner → Inputs).' };
+    case 'nolink': return { text: 'Scanner not linked yet', fix: `SmaEngulfScanner ${h.installed} is installed but hasn't reported. If it's on a chart, close and reopen MT5; otherwise add it to a chart.` };
+    case 'stopped': return { text: `Scanner stopped${where}`, fix: `No word from SmaEngulfScanner since ${hhmm(h.lastSent)}. Check it is still on a chart${where}, or close and reopen MT5.` };
+    case 'starting': return { text: 'Scanner: MT5 starting' };
+    case 'closed': return { text: 'Scanner: MT5 closed' };
+    default: return { text: h.lastSent ? `Scanner last heard ${hhmm(h.lastSent)}` : 'Scanner: reading its log' };
+  }
+}
+const hhmm = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+// Setups that just went from waiting to rejected with no reason yet: Ledger asks why. prev: the states seen last time
+// (null on the first pass after start, which only records them, so old or imported alerts never cause a burst).
+export function newlyRejected(prev, setups) {
+  const next = new Map(setups.map(s => [s.key, s.status]));
+  const due = prev ? setups.filter(s => s.status === 'rejected' && prev.get(s.key) === 'waiting' && s.reason_tag_id == null && !s.overridden) : [];
+  return { next, due };
 }
 
 // ---------- taken or rejected ----------
@@ -103,6 +272,7 @@ export function setupsOf(matched, { gap = SETUP_GAP } = {}) {
     s.overridden = s.alerts.some(a => a.override);
     s.track = s.first.track || null;
     s.ids = s.alerts.map(a => a.alert_id);
+    s.screenshots = s.alerts.flatMap(a => a.screenshots || []);
   }
   return setups;
 }

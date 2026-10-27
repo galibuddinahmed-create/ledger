@@ -35,7 +35,7 @@ test('a journal from before confidence existed gets the column, and its trades a
   const again = new Store(dir);
   assert.equal(again.listTrades().length, 1);
   assert.equal(again.listTrades()[0].confidence, null);
-  assert.equal(again.get("SELECT value FROM meta WHERE key='schema'").value, '4', 'upgraded to the current schema (4: scanner alerts)');
+  assert.equal(again.get("SELECT value FROM meta WHERE key='schema'").value, '5', 'upgraded to the current schema (5: alert screenshots)');
   again.close();
   // the Claude connector reads the journal read-only; the new column is visible there too
   const ro = new DatabaseSync(path.join(dir, 'ledger.db'), { readOnly: true });

@@ -3,9 +3,9 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_SETTINGS } from '../shared/defaults.js';
-import { loadTrades, ALERTS_SQL, alertFromRow } from '../shared/journal-read.js';
+import { loadTrades, ALERTS_SQL, ALERT_SHOTS_SQL, alertFromRow, withAlertShots } from '../shared/journal-read.js';
 
-const SCHEMA_VERSION = 4; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts
+const SCHEMA_VERSION = 5; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots
 
 export { DEFAULT_SETTINGS };
 
@@ -143,6 +143,13 @@ CREATE TABLE IF NOT EXISTS alert_tracks(
   entry REAL, stop REAL, entry_time INTEGER, mfe REAL, mfe_time INTEGER, last REAL,
   status TEXT, stopped_time INTEGER, until INTEGER, updated_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS alert_screenshots(
+  id INTEGER PRIMARY KEY,
+  alert_id TEXT NOT NULL,
+  file TEXT NOT NULL,
+  created_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_alert_shots ON alert_screenshots(alert_id);
 `;
 
 // node:sqlite rejects undefined and booleans; normalise parameters.
@@ -385,7 +392,12 @@ export class Store {
     });
     return added;
   }
-  listAlerts() { return this.all(ALERTS_SQL).map(alertFromRow); }
+  listAlerts() { return withAlertShots(this.all(ALERTS_SQL).map(alertFromRow), this.all(ALERT_SHOTS_SQL)); }
+  // A screenshot for a setup is kept on its first alert (setupsOf gathers them from all its alerts).
+  addAlertScreenshot(alertId, file) {
+    this.run('INSERT INTO alert_screenshots(alert_id,file,created_at) VALUES(?,?,?)', [alertId, file, Date.now()]);
+  }
+  removeAlertScreenshot(id) { this.run('DELETE FROM alert_screenshots WHERE id=?', [id]); }
   // Galib's choices for one setup's alerts: override 'taken' | 'rejected' | null (automatic), reason, note.
   updateAlerts(ids, patch) {
     const cols = ['override', 'reason_tag_id', 'note'].filter(k => k in patch);

@@ -3,6 +3,9 @@
 //   node tools/simulate-ea.js --live               one trade opened now on two accounts, closed after --hold seconds
 //   --alerts                with --history: a SmaEngulfScanner alert log beside the bridge folder (alerts ahead of the FX
 //                           trades plus ones not taken) and the bridge's what-if results for them (alert_track events)
+//   --scanner-live [s]      a stand-in for SmaEngulfScanner 1.21: an alert every s seconds (default 20) appended to the
+//                           alert log, its heartbeat every 10 s, and Ledger's ledger.txt read back as the panel shows it
+//                           (runs --for seconds, default 180)
 //   --comment <text>        order comment on the live trade, e.g. "h4" as the QuickLot position sizer writes it
 //   --dir <bridge folder>   default: ./sandbox/bridge (never your real MT5 folder unless you pass it)
 import fs from 'node:fs';
@@ -135,6 +138,40 @@ if (opt('history')) {
     console.log(`Wrote ${alertRows.length} scanner alerts to ${dir}`);
   }
   console.log(`Wrote ${seq} events to ${INBOX}`);
+}
+
+if (opt('scanner-live')) {
+  const every = (Number(opt('scanner-live')) || 20) * 1000, runFor = Number(opt('for', 180)) * 1000;
+  const dir = path.join(path.dirname(DIR), 'SmaEngulfScanner');
+  const log = path.join(dir, 'Sim-Server_alerts.csv'), beat = path.join(dir, 'Sim-Server_scanner.json');
+  fs.mkdirSync(dir, { recursive: true });
+  if (!fs.existsSync(log)) fs.writeFileSync(log, 'alert_id,alert_utc,alert_pc,candle_open_utc,pair,symbol,tf,side,trigger,close,high,low,close_pct,sma,ema,stoch,pp,csm,fmm,list_mode\r\n');
+  const started = Date.now();
+  let last = { id: '', t: 0 }, today = 0;
+  const sendBeat = () => {
+    fs.writeFileSync(beat + '.tmp', JSON.stringify({ v: 1, scanner: '1.21', server: 'Sim-Server', terminal: 'SIMTERMINAL', started, sent: Date.now(), last_scan: Date.now(),
+      alerts_today: today, last_alert_id: last.id, last_alert_utc: last.t, alert_log: true }));
+    fs.renameSync(beat + '.tmp', beat);
+    let led = {};
+    try { led = Object.fromEntries(fs.readFileSync(path.join(dir, 'ledger.txt'), 'latin1').split(/\r?\n/).filter(Boolean).map(l => l.split('='))); } catch { /* no Ledger yet */ }
+    const fresh = Date.now() - Number(led.sent || 0) < 60000, has = Number(led['Sim-Server.last_alert_utc'] || 0);
+    const state = !fresh ? 'LEDGER OFF' : last.id && has < last.t && Date.now() - last.t > 30000 ? 'LEDGER BEHIND' : 'Ledger OK';
+    console.log(`${new Date().toISOString().slice(11, 23)}  panel: ${state}${fresh ? ` (Ledger ${led.ledger}, newest ${led['Sim-Server.last_alert'] || '-'})` : ''}`);
+  };
+  const sendAlert = () => {
+    alertRows.length = 0;
+    const t = Math.floor(Date.now() / 1000) * 1000;
+    addAlert(t, pick(FX), rnd() < 0.5 ? 1 : -1, false, false);
+    const row = alertRows[0].split(',');
+    row[3] = stamp(t - 5 * 60000); row[0] = `${row[4]}-${row[6]}-${stamp(t - 5 * 60000).replace(/[- :]/g, '').slice(0, 12)}`;
+    fs.appendFileSync(log, row.join(',') + '\r\n');
+    last = { id: row[0], t }; today++;
+    console.log(`${new Date().toISOString().slice(11, 23)}  alert ${row[0]} ${row[7]}`);
+    sendBeat();
+  };
+  sendBeat();
+  const a = setInterval(sendAlert, every), b = setInterval(sendBeat, 10000);
+  setTimeout(() => { clearInterval(a); clearInterval(b); console.log('Scanner stand-in stopped.'); }, runFor);
 }
 
 if (opt('live')) {

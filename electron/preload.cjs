@@ -46,5 +46,8 @@ contextBridge.exposeInMainWorld('ledger', {
   setConnector: enabled => invoke('connector:set', enabled),
   saveDiary: entry => invoke('diary:save', entry),
   updateAlerts: (ids, patch) => invoke('alerts:update', ids, patch),
+  addAlertShot: (alertId, file) => invoke('alerts:shot', { alertId, file }),
+  removeAlertShot: id => invoke('alerts:shotRemove', id),
+  scannerStatus: () => invoke('scanner:status'),
   on,
 });

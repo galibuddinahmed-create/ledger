@@ -19,6 +19,9 @@ import Ruin from './pages/Ruin.jsx';
 import Rejected from './pages/Rejected.jsx';
 import EntryPrompt from './prompts/EntryPrompt.jsx';
 import ExitPrompt from './prompts/ExitPrompt.jsx';
+import RejectPrompt from './prompts/RejectPrompt.jsx';
+import { useAlertSetups, useAlertContext } from './components/Alerts.jsx';
+import { compareVersions } from '../shared/alerts.js';
 
 const PAGES = [
   { id: 'overview', label: 'Overview', group: 'Journal' },
@@ -43,18 +46,51 @@ const shortName = n => String(n || '').replace(/\s*(MetaTrader 5|MT5 Terminal|MT
 
 // Sidebar line: which MT5 terminals are open and whether each one's bridge is recording.
 // Falls back to bridge heartbeats alone when the open terminals could not be listed.
-function Mt5Status({ mt5, terms, connected, onClick }) {
-  let dot, text;
+function Mt5Status({ mt5, terms, connected, bridge, onClick }) {
+  let dot, text, title = 'MT5 connection settings';
+  // a terminal still running an older bridge than this Ledger installs (the service only reloads when MT5 restarts)
+  const old = bridge ? connected.filter(t => t.ea_version && compareVersions(bridge, t.ea_version) > 0) : [];
   if (mt5.known) {
     const open = mt5.terminals, silent = open.filter(t => t.silent), rec = open.filter(t => t.reporting);
     if (silent.length) { dot = 'off'; text = `Bridge off: ${silent.map(t => shortName(t.name)).join(', ')}`; }
+    else if (old.length) {
+      dot = 'off'; text = `Bridge ${old[0].ea_version} running · ${bridge} ready`;
+      title = `MT5 is running bridge ${old[0].ea_version}; Ledger has ${bridge}. Settings → MT5 connection → Install into all, then close and reopen MT5.`;
+    }
     else if (open.length) { dot = 'on'; text = `MT5: ${open.length} open · ${rec.length} recording`; }
     else { dot = ''; text = 'MT5 not open'; }
   } else {
     dot = connected.length ? 'on' : terms.length ? 'off' : '';
     text = terms.length === 0 ? 'No MT5 bridge seen yet' : `MT5: ${connected.length}/${terms.length} connected`;
   }
-  return <div className={'conn' + (dot === 'off' ? ' neg' : '')} style={{ cursor: 'pointer' }} title="MT5 connection settings" onClick={onClick}><span className={'dot ' + dot} />{text}</div>;
+  return <div className={'conn' + (dot === 'off' ? ' neg' : '')} style={{ cursor: 'pointer' }} title={title} onClick={onClick}><span className={'dot ' + dot} />{text}</div>;
+}
+
+// Sidebar line: is SmaEngulfScanner linked (heartbeat), and if not, what to do (hover). Hidden without a scanner.
+function ScannerStatus({ scanner, onClick }) {
+  const r = scanner.rows[0];
+  if (!r) return null;
+  const dot = r.warn ? 'off' : r.state === 'live' ? 'on' : '';
+  return <div className={'conn' + (r.warn ? ' neg' : '')} style={{ cursor: 'pointer' }} title={r.fix || 'Scanner alerts arrive in Rejected trades as they are sent'} onClick={onClick}><span className={'dot ' + dot} />{r.text}</div>;
+}
+
+// The gold number beside Rejected trades: setups rejected with no reason yet.
+function UnreasonedCount({ m, now }) {
+  const setups = useAlertSetups(m, now);
+  const n = setups.filter(s => s.status === 'rejected' && s.reason_tag_id == null).length;
+  return n > 0 ? <span className="badge-count" title="Rejected scanner alerts without a reason yet">{n}</span> : null;
+}
+
+// The "why didn't you take it?" prompt for the first queued setup that has reached the screen.
+function RejectQueue({ m, now, queue, setQueue, toast }) {
+  const setups = useAlertSetups(m, now);
+  const ctx = useAlertContext(m);
+  // a setup given a reason on the page, marked by hand or answered by a late trade no longer needs asking
+  const due = queue.map(k => setups.find(x => x.key === k)).filter(x => x && x.status === 'rejected' && x.reason_tag_id == null && !x.overridden);
+  const s = due[0];
+  if (!s) return null;
+  return <RejectPrompt key={s.key} s={s} ctx={ctx} after={m.settings.alertsAfterMin} queued={due.length - 1}
+    onClose={() => setQueue(q => q.filter(x => x !== s.key))} toast={toast} />;
 }
 
 export default function App() {
@@ -68,15 +104,20 @@ export default function App() {
   const [now, setNow] = useState(Date.now());
   const [mt5, setMt5] = useState({ known: false, terminals: [] });   // open MT5 terminals and their bridges
   const [live, setLive] = useState(null);   // bridge status and balances from heartbeats, newer than `data`
+  const [scanner, setScanner] = useState({ rows: [], bridge: null });   // the scanner link and the bridge version Ledger installs
+  const [rejectQueue, setRejectQueue] = useState([]);   // setup keys awaiting the "why not taken?" prompt
 
   const load = useCallback(async () => { setData(await api.all()); setLive(null); setNow(Date.now()); }, []);
   useEffect(() => {
     load();
     api.mt5Status().then(setMt5);
+    api.scannerStatus().then(setScanner);
     const offs = [
       api.on('data:changed', load),
       api.on('status:changed', s => { setLive(s); setNow(Date.now()); }),
       api.on('mt5:status', setMt5),
+      api.on('scanner:status', setScanner),
+      api.on('prompt:reject', ({ key }) => setRejectQueue(q => (q.includes(key) ? q : [...q, key]))),
       api.on('navigate', setPage),
       api.on('status:tick', () => setNow(Date.now())),
       api.on('prompt:entry', ({ decisionId }) => setEntryQueue(q => (q.includes(decisionId) ? q : [...q, decisionId]))),
@@ -128,12 +169,14 @@ export default function App() {
             <button className={'nav' + (page === p.id ? ' active' : '')} onClick={() => setPage(p.id)}>
               {p.num ? <span className="num">{p.num}</span> : null}{p.label}
               {p.id === 'review' && model.pending.length > 0 && <span className="badge-count" title="Trades waiting for confirmations / screenshot">{model.pending.length}</span>}
+              {p.id === 'rejected' && <UnreasonedCount m={model} now={now} />}
             </button>
           </React.Fragment>
         ))}
         </nav>
         <div className="side-foot">
-          <Mt5Status mt5={mt5} terms={terms} connected={connected} onClick={() => setPage('settings')} />
+          <Mt5Status mt5={mt5} terms={terms} connected={connected} bridge={scanner.bridge} onClick={() => setPage('settings')} />
+          <ScannerStatus scanner={scanner} onClick={() => setPage('rejected')} />
           <div>{model.decisions.length} decisions · {model.open.length} open</div>
           <div>Risk/trade <span style={{ color: 'var(--gold)' }}>{model.rec.perTrade.toFixed(2)}%</span>{!model.rec.confirmed && ' (test)'}</div>
         </div>
@@ -182,6 +225,9 @@ export default function App() {
       {activeExit != null && (
         <ExitPrompt key={'x' + activeExit} m={model} decisionId={activeExit} queued={exitQueue.length - 1}
           onClose={() => setExitQueue(q => q.filter(x => x !== activeExit))} toast={setToast} />
+      )}
+      {activeEntry == null && activeExit == null && rejectQueue.length > 0 && (
+        <RejectQueue m={model} now={now} queue={rejectQueue} setQueue={setRejectQueue} toast={setToast} />
       )}
       {toast && <Toast text={toast} onDone={() => setToast(null)} />}
     </div>

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { matchAlerts, setupsOf, whatIfStops, stopsToCommR, commissionRatios, typicalTarget, isMissedReason, takenR } from '../../shared/alerts.js';
-import { api, fR, fDate, fTime, cls, isNum } from '../lib.js';
+import { api, fR, fDate, fTime, cls, isNum, shotUrl } from '../lib.js';
+import { ShotDrop, Lightbox } from './ui.jsx';
 
 // Scanner alerts grouped into setups, matched against every trade (filters don't apply: a filtered-out trade still
 // answers its alert). `now` moves "waiting" setups on once their 30 minutes have passed.
@@ -101,7 +102,30 @@ function SetupDetails({ s, ctx }) {
         <div className="note" style={{ marginTop: 6 }}>Automatic says <b>{s.alerts.some(a => a.auto === 'taken') ? 'taken' : s.alerts.some(a => a.auto === 'waiting') ? 'waiting' : 'rejected'}</b>: taken when a trade on {s.pair} {s.dir} opens close to one of its alerts (the window is in Settings → Scanner alerts).</div>
         <div className="subhead">Note</div>
         <textarea className="input" rows={2} value={note} onChange={e => setNote(e.target.value)} onBlur={() => note !== s.note && save(s, { note })} placeholder="Why, in a few words" />
+        <div className="subhead">Screenshots</div>
+        <AlertShots s={s} />
       </div>
+    </div>
+  );
+}
+
+// A setup's screenshots: saved at once (no Save button here), kept on its first alert. Paste works only in the prompt,
+// so Ctrl+V on a page never lands on whichever setup happens to be open.
+function AlertShots({ s }) {
+  const [zoom, setZoom] = useState(null);
+  const add = upd => { for (const f of upd([])) api.addAlertShot(s.key, f); };
+  return (
+    <div>
+      {s.screenshots.length > 0 && (
+        <div className="drop-shots">
+          {s.screenshots.map(x => (
+            <div className="th" key={x.id}><img src={shotUrl(x.file)} alt="" onClick={() => setZoom(shotUrl(x.file))} style={{ cursor: 'zoom-in' }} />
+              <button onClick={() => api.removeAlertShot(x.id)} title="Remove">✕</button></div>
+          ))}
+        </div>
+      )}
+      <ShotDrop files={[]} onChange={add} pasteTarget={false} label="Click or drop a chart screenshot" />
+      {zoom && <Lightbox src={zoom} onClose={() => setZoom(null)} />}
     </div>
   );
 }
