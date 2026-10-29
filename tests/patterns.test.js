@@ -56,7 +56,7 @@ test('fundamental alignment and HR analyses', () => {
 });
 
 test('time keys', () => {
-  assert.equal(timeKey(Date.UTC(2026, 0, 5, 13), 'session'), 'London/NY overlap (12–16 UTC)');
+  assert.equal(timeKey(Date.UTC(2026, 0, 5, 13), 'session'), 'London–NY overlap');
   assert.equal(dayKey(Date.UTC(2026, 0, 9, 12)), 'Fri');
 });
 

@@ -3,7 +3,9 @@
 // Every statistic carries its sample size and confidence range; figures come from shared/stats.js,
 // the same code the app's screens use.
 import { summarize, slices, rolling, sizing, recentVsExpected, orderTests, monteCarlo, mean, quantile, bootMeanCI, sum, riskAdjusted } from './stats.js';
-import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk, riskOf, stopsToR, concurrency } from './decisions.js';
+import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk, riskOf, stopsToR, concurrency, keepLastDecisions } from './decisions.js';
+import { SESSION_IDS, SESSION_LABEL, SESSION_HELP, sessionId, passesClock } from './sessions.js';
+import { COMPARE_MODES, compareBy, headToHead } from './compare.js';
 import { exposureLegs } from './symbols.js';
 import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowth, accountPeriodReturns } from './growth.js';
 import { analysePatterns, analyseOptional, CONF_BAND_LABEL } from './patterns.js';
@@ -41,7 +43,10 @@ const FILTER_SCHEMA = {
     timeframes: { type: 'array', items: { type: 'string' }, description: 'Entry timeframes, e.g. M3, M5, M15, H1' },
     from: { type: 'string', description: 'Start date YYYY-MM-DD (by open time)' },
     to: { type: 'string', description: 'End date YYYY-MM-DD inclusive' },
-    last_n_decisions: { type: 'integer', description: 'Keep only the most recent N trade decisions' },
+    sessions: { type: 'array', items: { type: 'string', enum: SESSION_IDS.map(id => SESSION_LABEL[id]) }, description: 'Market sessions the trade opened in, each on its own city\'s clock: Asia (Tokyo 09:00 until London opens), London (08:00-17:00 London time before New York opens), London-NY overlap, New York (08:00-17:00 New York time after London closes), Late (after NY)' },
+    hour_from: { type: 'integer', minimum: 0, maximum: 23, description: 'Opened at or after this hour of the journal computer\'s clock' },
+    hour_to: { type: 'integer', minimum: 1, maximum: 24, description: 'Opened before this hour of the journal computer\'s clock; below hour_from wraps past midnight' },
+    last_n_decisions: { type: 'integer', description: 'Keep only the most recent N trade decisions (after the other filters)' },
   },
   additionalProperties: false,
 };
@@ -54,19 +59,17 @@ function applyFilters(j, f = {}) {
   const acctIds = (f.accounts || []).map(n => j.accounts.find(a => lc(a.name) === lc(n) || lc(a.login) === lc(n) || lc(`${a.broker || ''} ${a.login}`).includes(lc(n)))?.id ?? -1);
   const setupIds = tagIds('setup', f.setups), confIds = tagIds('confirmation', f.confirmations);
   const from = f.from ? Date.parse(f.from + 'T00:00:00') : null, to = f.to ? Date.parse(f.to + 'T23:59:59') : null;
-  let out = j.trades.filter(t =>
+  const clock = { sessions: (f.sessions || []).map(sessionId), hourFrom: f.hour_from ?? '', hourTo: f.hour_to ?? '' };
+  const out = j.trades.filter(t =>
     (!acctIds.length || acctIds.includes(t.account_id)) &&
     (!f.markets?.length || f.markets.some(m => lc(m) === lc(t.market))) &&
     (!f.symbols?.length || f.symbols.some(s => lc(s) === lc(t.symbol_norm) || lc(s) === lc(t.symbol))) &&
     (!setupIds.length || setupIds.includes(t.setup_tag_id)) &&
     (!confIds.length || confIds.every(id => t.tag_ids.includes(id))) &&
     (!f.timeframes?.length || f.timeframes.some(x => lc(x) === lc(t.timeframe))) &&
-    (from == null || t.open_time >= from) && (to == null || t.open_time <= to));
-  if (f.last_n_decisions > 0) {
-    const keep = new Set(decisionOutcomes(out.filter(t => t.status === 'closed')).slice(-f.last_n_decisions).map(d => d.key));
-    out = out.filter(t => t.status !== 'closed' || keep.has(t.decision_id ?? `t${t.id}`));
-  }
-  return out;
+    (from == null || t.open_time >= from) && (to == null || t.open_time <= to) &&
+    passesClock(t.open_time, clock));
+  return keepLastDecisions(out, f.last_n_decisions);
 }
 
 const describeFilter = f => (f && Object.keys(f).length ? f : 'none: all accounts and markets combined');
@@ -107,7 +110,12 @@ export const TOOL_DEFS = [
   { name: 'get_consistency', description: 'Account and market consistency: expectancy per account (fills) and per market (decisions) side by side with n and 95% ranges, plus costs and slippage per account. A large gap with separated ranges points to execution or broker differences.', input_schema: filterOnly },
   { name: 'get_execution', description: 'Answer "How is my execution?": exit efficiency, heat taken by winners, losers that were +1R first, manual exits vs holding to plan, expectancy by exit type, risk on plan, rules followed vs broken with the discipline cost. Counted per fill.', input_schema: filterOnly },
   { name: 'get_pattern_scan', description: 'Phase 3 pattern scan (verification only): expectancy by time of day, day of week, number of confirmations, confirmation pairs and exact combinations. Each slice has n, a 95% range and a Bonferroni-adjusted range across its family, plus whether it differs from the rest after adjustment. Report a slice as different only if differs_from_rest is "better" or "worse".',
-    input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA, time_mode: { type: 'string', enum: ['hour2', 'session', 'hour'], description: '2-hour local blocks (default), market sessions in UTC, or hourly' } }, additionalProperties: false } },
+    input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA, time_mode: { type: 'string', enum: ['hour2', 'session', 'hour'], description: '2-hour local blocks (default), market sessions (each on its own city\'s clock), or hourly' } }, additionalProperties: false } },
+  { name: 'get_comparison', description: 'Compare results side by side by market session (each on its own city\'s clock, so daylight saving is followed), time of day (2-hour blocks or hourly, on the journal computer\'s clock) or day of week: per group the decisions and their share, win rate and expectancy with 95% ranges, profit factor, net R, average win and loss, max drawdown, longest losing streak, and whether it differs from the rest after a Bonferroni adjustment. Optionally a head-to-head of two groups: the difference in expectancy with its 95% range. Report a group as different only if differs_from_rest is "better" or "worse".',
+    input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA,
+      by: { type: 'string', enum: ['session', 'hour2', 'hour', 'day'], description: 'Grouping. Default session' },
+      a: { type: 'string', description: 'Head-to-head: first group, as named in the groups list (e.g. "London", "14–16", "Tue")' },
+      b: { type: 'string', description: 'Head-to-head: second group' } }, additionalProperties: false } },
   { name: 'get_fundamental_and_physiology', description: 'Optional analyses: whether the confidence score (1-10) given at entry predicts results (rank correlation with R and its range, expectancy for low 1-4, medium 5-7 and high 8-10), expectancy of fundamentally aligned vs neutral/against trades with the difference and its 95% range (to judge whether raising size on aligned trades is supported), and heart rate / HRV vs results (thirds of the reading and a rank correlation with its range), only when enough trades carry a reading.', input_schema: filterOnly },
   { name: 'get_returns', description: 'Answer "How fast does my account compound?": growth per decision, week, month and year (CAGR) and time to double at a risk per trade and pace of trading, each with a 95% range; a one-year projection (median, middle 50% and 90%, chance up after 1 week, 1/3/6 months and 1 year, chance to double, chance of being down over 10%) in which every run first redraws the edge itself; actual returns per week, month or year at that risk; and each account\'s real % per period against its balance at each entry. Defaults: the recommended risk and the pace of the history.',
     input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA,
@@ -490,6 +498,37 @@ export function runTool(journal, name, input = {}, opts = {}) {
         time_mode: input.time_mode || 'hour2', time_of_day: fam(a.timeOfDay), day_of_week: fam(a.dayOfWeek),
         confirmation_count: fam(a.confirmationCount), confirmation_pairs: fam(a.confirmationPairs), confirmation_combinations: fam(a.confirmationCombos),
       };
+    }
+
+    case 'get_comparison': {
+      const by = COMPARE_MODES[input.by] ? input.by : 'session';
+      const decs = buildDecisions(applyFilters(j, filters).filter(t => t.status === 'closed' && t.r_multiple != null));
+      const c = compareBy(decs, by, { minN });
+      const norm = v => lc(v).replace(/[–—]/g, '-');
+      const keyOf = name => c.rows.find(r => norm(r.label) === norm(name) || norm(r.key) === norm(name) || (by === 'session' && r.key === sessionId(name)))?.key;
+      const out = {
+        filters: describeFilter(filters), counted_by: 'trade decision', min_sample: minN, by: c.label, decisions: c.total,
+        clock: by === 'session' ? 'each session on its own city\'s clock: ' + SESSION_IDS.map(id => `${SESSION_LABEL[id]} = ${SESSION_HELP[id]}`).join('; ') : 'the journal computer\'s clock',
+        groups_tested: c.tested, expected_to_look_different_by_chance: r3(c.expectedChance), differ_after_adjustment: c.flagged,
+        groups: c.rows.map(r => ({
+          group: r.label, n: r.n, share_pct: r3(r.share), insufficient: !r.enough,
+          win_rate_pct: r3(r.winRate), win_rate_ci95_pct: ci(r.winLo, r.winHi), expectancy_r: r3(r.exp), expectancy_ci95_r: ci(r.expLo, r.expHi),
+          profit_factor: r3(r.pf), net_r: r3(r.netR), avg_win_r: r3(r.avgWin), avg_loss_r: r3(r.avgLoss ? -r.avgLoss : r.avgLoss),
+          max_drawdown_r: r3(r.maxDD), longest_losing_streak: r.lossStreak,
+          differs_from_rest: r.enough ? r.vsRest : 'insufficient data', adjusted_difference_vs_rest_ci_r: r.enough ? ci(r.dLo, r.dHi) : null,
+        })),
+      };
+      if (input.a && input.b) {
+        const a = keyOf(input.a), b = keyOf(input.b);
+        if (a == null || b == null) out.head_to_head = { error: `unknown group: ${a == null ? input.a : input.b}` };
+        else {
+          const h = headToHead(decs, by, a, b, { minN });
+          out.head_to_head = { a: input.a, b: input.b, n_a: h.nA, n_b: h.nB, expectancy_difference_a_minus_b_r: r3(h.diff), ci95_r: ci(h.lo, h.hi),
+            verdict: h.verdict === 'a' ? `${input.a} better` : h.verdict === 'b' ? `${input.b} better` : h.verdict === 'unclear' ? 'not distinguishable: the range includes zero' : `not enough data: each group needs ${minN} decisions`,
+            note: 'A single chosen comparison at 95%. Picking the best and worst groups after looking makes a gap look bigger than it is; differs_from_rest already adjusts for that.' };
+        }
+      }
+      return out;
     }
 
     case 'get_fundamental_and_physiology': {

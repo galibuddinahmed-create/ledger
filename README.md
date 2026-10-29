@@ -167,6 +167,7 @@ The log is UTF-16; the last line should read `Result: 0 errors, 0 warnings`.
 | `shared/alerts.js` | Scanner alerts: parsing the log (both formats), taken vs rejected, setups, what-if at a target, the taken-vs-rejected statistics, the scanner's health and the "why not taken?" trigger. |
 | `shared/ruin.js` | Risk of ruin and drawdown: simulated chances with 90% ranges across plausible edges, Lundberg's long-run bound, the table by depth. |
 | `shared/patterns.js` | Pattern scan (Bonferroni-adjusted), confidence score, fundamental alignment, HR/HRV. |
+| `shared/compare.js`, `sessions.js` | Compare page (by session, time of day, day of week; head to head). Market sessions on each city's own clock, the filter bar's hour and date-range filters. |
 | `shared/journal-tools.js` | Read-only AI tools and the rules the AI is given; used by the connector and the panel. |
 | `shared/journal-read.js`, `defaults.js`, `symbols.js`, `time.js` | Read-only loader, default settings, symbol/timeframe helpers, broker time zones. |
 | `mcp/server.js` | Claude desktop connector (stdio MCP server, read-only database). |

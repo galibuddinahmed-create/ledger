@@ -126,7 +126,7 @@ Goal: capture every trade with full context, and review it. Without this, no lat
 - Equity curve in R, current and max drawdown
 - R-multiple distribution
 - Default: all accounts and markets combined, counted by trade decision
-- Trade log, filterable by account, market, instrument, setup, confirmation tag, date range
+- Trade log, filterable by account, market, instrument, setup, confirmation tag, timeframe, date range (with one-click ranges: today, this/last week, this/last month, last 3 months, this/last year), market session and hours of the day, and "last 50 / last 100" decisions (the most recent decisions that pass the other filters). Every analysis page follows the same filter
 - Per-account view: dollar P/L, balance curve, and that account's own R stats
 - Consistency check: expectancy per account and per market side by side (with n and confidence intervals), to confirm the methodology performs the same everywhere. A large gap points to execution or broker differences (spread, slippage), not a different edge
 
@@ -272,7 +272,7 @@ Two ways to use AI on the journal's data. Both are read-only: AI never changes t
 - The journal includes a small local connector (an MCP server) that the Claude desktop app can talk to. Turned on with one switch in Settings; the app writes the Claude desktop configuration automatically
 - Then, in the Claude desktop app, you ask questions in normal chat: "How has my expectancy on M5 entries changed over the last 100 trades?" Claude pulls the numbers from the journal and answers
 - Uses your existing Claude plan; no extra API cost
-- Tools the connector exposes: summary stats (with n and confidence ranges), trade list with filters, single trade detail (including notes and confirmations), edge verification results, variance/drawdown check, sizing numbers, returns and compounding, risk of ruin and drawdown, account/market consistency view
+- Tools the connector exposes: summary stats (with n and confidence ranges), trade list with filters, single trade detail (including notes and confirmations), edge verification results, variance/drawdown check, sizing numbers, returns and compounding, risk of ruin and drawdown, account/market consistency view, comparison by session, time of day or day of week. Every tool's filters match the app's, including sessions, hours and the last N decisions
 - ChatGPT: its desktop app doesn't currently connect to local connectors the same way, so ChatGPT use goes through option B
 
 **B. Built-in AI panel inside the journal (your own API key)**
@@ -299,6 +299,15 @@ Two ways to use AI on the journal's data. Both are read-only: AI never changes t
 - Expectancy sliced by time of day, day of week, confirmation combinations
 - Same rules as 2.1: n and interval on every slice, minimum-n threshold, no slice reported as "an edge" unless its interval excludes zero
 - Multiple-comparison warning when many slices are tested at once
+
+### Compare sessions & times (own page)
+
+Results side by side by market session, time of day (2-hour blocks or hourly, this computer's clock) or day of week, counted by trade decision and following the page filters.
+- **Sessions** follow each market's own clock, so they stay right through daylight saving: London 08:00–17:00 London time, New York 08:00–17:00 New York time, Asia from Tokyo 09:00. A moment belongs to one session: the London–NY overlap first, then London, New York, Asia, and the late hours after New York closes. The page shows today's hours on the user's clock. The pattern scan's session view and the filter bar use the same definition
+- **Table**, one row per group: decisions and share, win rate (Wilson 95% range), expectancy (bootstrap 95% range), profit factor, net R, average win and loss, max drawdown, and "against the rest": better or worse only when the Bonferroni-adjusted difference from all other decisions excludes zero, as in 3.1. Groups under the minimum sample are greyed and say "not enough data"
+- **Charts:** net R per group (green/red), expectancy with its 95% range per group
+- **Head to head:** any two groups, both columns of the table plus each one's equity curve, and the difference in expectancy with its 95% range (better only when the range excludes zero, "not enough data" below the minimum sample). A note warns that picking the best and worst after looking inflates the gap; the table's adjusted verdict allows for that
+- The same figures are available to the AI as `get_comparison`
 
 ## 3.2 Optional
 

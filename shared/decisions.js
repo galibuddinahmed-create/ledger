@@ -38,6 +38,14 @@ export function decisionOutcomes(trades) {
     .sort((a, b) => (a.open_time - b.open_time) || String(a.key).localeCompare(String(b.key)));
 }
 
+// The most recent n closed decisions (with R) and every trade that is not closed; closed trades of older
+// decisions drop out. Used by the "last 50 / 100" filter and the AI tools' last_n_decisions.
+export function keepLastDecisions(trades, n) {
+  if (!(n > 0)) return trades;
+  const keep = new Set(decisionOutcomes(trades.filter(t => t.status === 'closed')).slice(-n).map(d => d.key));
+  return trades.filter(t => t.status !== 'closed' || keep.has(t.decision_id ?? `t${t.id}`));
+}
+
 function groupFills(fills) {
   const m = new Map();
   for (const f of fills) { const k = accountKey(f); if (!m.has(k)) m.set(k, []); m.get(k).push(f); }

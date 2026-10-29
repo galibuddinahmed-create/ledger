@@ -4,6 +4,7 @@
 // tested at once, each family also gets Bonferroni-adjusted intervals (95% overall across the family),
 // and a slice is only said to differ from the rest of the trades when its adjusted difference interval excludes zero.
 import { mean, rng, quantile } from './stats.js';
+import { SESSION_IDS, SESSION_LABEL, sessionOf } from './sessions.js';
 
 const sq = (s, p) => { const pos = (s.length - 1) * p, lo = Math.floor(pos), hi = Math.ceil(pos); return s[lo] + (s[hi] - s[lo]) * (pos - lo); };
 
@@ -61,21 +62,16 @@ export function scanFamily(items, keysOf, rOf, { minN = 30, seed = 1, B = 3000, 
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const dayKey = ms => DAYS[(new Date(ms).getDay() + 6) % 7];
 
-// Sessions by UTC hour (approximate; they shift an hour with daylight saving).
-export const SESSIONS = ['Asia (00–07 UTC)', 'London (07–12 UTC)', 'London/NY overlap (12–16 UTC)', 'New York (16–21 UTC)', 'Late (21–24 UTC)'];
+// Sessions follow each market's own clock (shared/sessions.js); hours are this computer's clock.
 export function timeKey(ms, mode = 'hour2') {
-  const d = new Date(ms);
-  if (mode === 'session') {
-    const h = d.getUTCHours();
-    return h < 7 ? SESSIONS[0] : h < 12 ? SESSIONS[1] : h < 16 ? SESSIONS[2] : h < 21 ? SESSIONS[3] : SESSIONS[4];
-  }
-  const h = d.getHours();
+  if (mode === 'session') return SESSION_LABEL[sessionOf(ms)];
+  const h = new Date(ms).getHours();
   if (mode === 'hour') return `${String(h).padStart(2, '0')}:00`;
   const b = h - (h % 2);
   return `${String(b).padStart(2, '0')}–${String(b + 2).padStart(2, '0')}`;
 }
 export function timeOrder(mode = 'hour2') {
-  if (mode === 'session') return SESSIONS;
+  if (mode === 'session') return SESSION_IDS.map(id => SESSION_LABEL[id]);
   if (mode === 'hour') return Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`);
   return Array.from({ length: 12 }, (_, i) => `${String(i * 2).padStart(2, '0')}–${String(i * 2 + 2).padStart(2, '0')}`);
 }

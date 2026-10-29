@@ -1,5 +1,7 @@
 // UI helpers: formatting, filtering, and the shared data model the pages read from.
-import { buildDecisions, decisionOutcomes } from '../shared/decisions.js';
+import { buildDecisions, decisionOutcomes, keepLastDecisions } from '../shared/decisions.js';
+import { passesClock } from '../shared/sessions.js';
+export { DATE_PRESETS, datePreset, presetOf } from '../shared/sessions.js';
 import { sizing } from '../shared/stats.js';
 
 export const api = window.ledger;
@@ -39,7 +41,9 @@ export function accountLabel(a) {
 }
 
 // ---------- filters ----------
-export const EMPTY_FILTER = { accounts: [], markets: [], symbols: [], setups: [], tags: [], timeframes: [], from: '', to: '' };
+// sessions / hourFrom / hourTo: when in the day a trade opened (sessions on their markets' clocks, hours on this
+// computer's). lastN: only the most recent N decisions that pass the other filters (0 = all).
+export const EMPTY_FILTER = { accounts: [], markets: [], symbols: [], setups: [], tags: [], timeframes: [], sessions: [], hourFrom: '', hourTo: '', from: '', to: '', lastN: 0 };
 
 export function filterActive(f) {
   return Object.entries(f).some(([k, v]) => (Array.isArray(v) ? v.length : !!v));
@@ -48,14 +52,15 @@ export function filterActive(f) {
 export function applyFilter(trades, f) {
   const from = f.from ? new Date(f.from + 'T00:00:00').getTime() : null;
   const to = f.to ? new Date(f.to + 'T23:59:59').getTime() : null;
-  return trades.filter(t =>
+  return keepLastDecisions(trades.filter(t =>
     (!f.accounts.length || f.accounts.includes(t.account_id)) &&
     (!f.markets.length || f.markets.includes(t.market)) &&
     (!f.symbols.length || f.symbols.includes(t.symbol_norm)) &&
     (!f.setups.length || f.setups.includes(t.setup_tag_id)) &&
     (!f.tags.length || f.tags.every(id => t.tag_ids.includes(id))) &&
     (!f.timeframes.length || f.timeframes.includes(t.timeframe)) &&
-    (from == null || t.open_time >= from) && (to == null || t.open_time <= to));
+    (from == null || t.open_time >= from) && (to == null || t.open_time <= to) &&
+    passesClock(t.open_time, f)), f.lastN);
 }
 
 // sizing() runs a 2,000-resample bootstrap; cache it by its inputs so re-renders stay instant.

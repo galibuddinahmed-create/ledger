@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
-import { api, buildModel, EMPTY_FILTER, filterActive, eaStatus, accountLabel } from './lib.js';
-import { MultiSelect, Toast } from './components/ui.jsx';
+import { api, buildModel, EMPTY_FILTER, filterActive, eaStatus, accountLabel, DATE_PRESETS, datePreset, presetOf } from './lib.js';
+import { MultiSelect, PickOne, ClockFilter, Toast } from './components/ui.jsx';
 import { JOURNAL_TIMEFRAMES } from '../shared/symbols.js';
 import Overview from './pages/Overview.jsx';
 import Edge from './pages/Edge.jsx';
@@ -17,6 +17,7 @@ import Optional from './pages/Optional.jsx';
 import Returns from './pages/Returns.jsx';
 import Ruin from './pages/Ruin.jsx';
 import Rejected from './pages/Rejected.jsx';
+import Compare from './pages/Compare.jsx';
 import EntryPrompt from './prompts/EntryPrompt.jsx';
 import ExitPrompt from './prompts/ExitPrompt.jsx';
 import RejectPrompt from './prompts/RejectPrompt.jsx';
@@ -31,6 +32,7 @@ const PAGES = [
   { id: 'normality', label: 'Is my curve normal?', num: '4', group: 'The four questions' },
   { id: 'returns', label: 'Returns & compounding', group: 'Deeper analysis' },
   { id: 'ruin', label: 'Risk of ruin & drawdown', group: 'Deeper analysis' },
+  { id: 'compare', label: 'Compare sessions & times', group: 'Deeper analysis' },
   { id: 'patterns', label: 'Pattern scan', group: 'Deeper analysis' },
   { id: 'optional', label: 'Confidence & fundamentals', group: 'Deeper analysis' },
   { id: 'ask', label: 'Ask AI', group: 'Deeper analysis' },
@@ -40,7 +42,8 @@ const PAGES = [
   { id: 'import', label: 'Import history', group: 'Trades' },
   { id: 'settings', label: 'Settings', group: 'App' },
 ];
-const FILTERED_PAGES = ['overview', 'edge', 'execution', 'normality', 'review', 'patterns', 'optional', 'returns', 'ruin'];
+const FILTERED_PAGES = ['overview', 'edge', 'execution', 'normality', 'review', 'compare', 'patterns', 'optional', 'returns', 'ruin'];
+const LAST_N = [[0, 'All trades'], [50, 'Last 50'], [100, 'Last 100']];
 
 const shortName = n => String(n || '').replace(/\s*(MetaTrader 5|MT5 Terminal|MT5)$/i, '');
 
@@ -151,6 +154,7 @@ export default function App() {
     timeframes: [...new Set([...JOURNAL_TIMEFRAMES, ...model.trades.map(t => t.timeframe).filter(Boolean)])].map(tf => ({ value: tf, label: tf })),
   };
   const set = k => v => setFilter(f => ({ ...f, [k]: v }));
+  const patch = p => setFilter(f => ({ ...f, ...p }));
   const props = { m: model, openReview, openEntry, openExit, setPage, toast: setToast, reload: load, now };
 
   // a prompt waits until the trade data it describes has reached the screen
@@ -193,11 +197,18 @@ export default function App() {
               <MultiSelect label="Setup" options={opts.setups} value={filter.setups} onChange={set('setups')} />
               <MultiSelect label="Confirmation" options={opts.tags} value={filter.tags} onChange={set('tags')} />
               <MultiSelect label="Timeframe" options={opts.timeframes} value={filter.timeframes} onChange={set('timeframes')} />
+              {filterActive(filter) ? <button className="link" style={{ marginLeft: 'auto' }} onClick={() => setFilter(EMPTY_FILTER)}>clear all</button>
+                : <span className="note" style={{ marginLeft: 'auto' }}>all accounts and markets combined</span>}
+              <span className="fbreak" />
+              <span className="lbl">When</span>
+              <ClockFilter value={filter} onChange={patch} now={now} />
+              <PickOne label="Dates" options={DATE_PRESETS} value={presetOf(filter.from, filter.to, now)} onChange={id => patch(datePreset(id, now))} title="Quick date ranges" />
               <input type="date" value={filter.from} onChange={e => set('from')(e.target.value)} title="From" />
               <span className="muted">–</span>
               <input type="date" value={filter.to} onChange={e => set('to')(e.target.value)} title="To" />
-              {filterActive(filter) ? <button className="link" onClick={() => setFilter(EMPTY_FILTER)}>clear all</button>
-                : <span className="note" style={{ marginLeft: 'auto' }}>all accounts and markets combined</span>}
+              <div className="seg sm" title="Only your most recent trade decisions that match the other filters">
+                {LAST_N.map(([n, l]) => <button key={n} className={filter.lastN === n ? 'on' : ''} onClick={() => set('lastN')(n)}>{l}</button>)}
+              </div>
             </div>
           )}
           {page === 'overview' && <Overview {...props} />}
@@ -210,6 +221,7 @@ export default function App() {
           {page === 'import' && <Import {...props} />}
           {page === 'settings' && <Settings {...props} />}
           {page === 'ask' && <AskAI {...props} />}
+          {page === 'compare' && <Compare {...props} />}
           {page === 'patterns' && <Patterns {...props} />}
           {page === 'optional' && <Optional {...props} />}
           {page === 'returns' && <Returns {...props} />}

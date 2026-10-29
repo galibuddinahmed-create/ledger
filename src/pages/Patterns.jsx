@@ -36,7 +36,7 @@ export default function Patterns({ m }) {
           </div>
         </Card>
 
-        <Card title="Time of day" sub={mode === 'session' ? 'market sessions, UTC (shift an hour with daylight saving)' : 'your local time'}>
+        <Card title="Time of day" sub={mode === 'session' ? "market sessions, each on its own city's clock" : 'your local time'}>
           <div className="seg" style={{ marginBottom: 12 }}>
             {[['hour2', '2-hour blocks'], ['session', 'Sessions'], ['hour', 'Hourly']].map(([v, l]) => <button key={v} className={mode === v ? 'on' : ''} onClick={() => setMode(v)}>{l}</button>)}
           </div>

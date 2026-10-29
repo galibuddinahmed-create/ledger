@@ -94,9 +94,15 @@ and the test size. The defaults come from your mockup and are placeholders.
 | Accounts | Dollar P/L and balance per account |
 | Returns & compounding | Growth per week, month and year at a risk per trade, a one-year projection, your actual returns |
 | Risk of ruin & drawdown | In plain words: how likely you are to hit your ruin line, how deep drops get, and what changes if you risk more or less |
+| Compare sessions & times | Your results side by side by session, time of day or day of week, and any two head to head |
 | Pattern scan | Expectancy by time of day, day of week and confirmation combinations (verification only) |
 | Confidence & fundamentals | Do high-confidence or fundamentally aligned trades earn more? Heart rate and HRV vs results |
 | Ask AI | Questions and weekly/monthly reviews answered from the journal's statistics |
+
+**The filter bar** at the top of the analysis pages has two rows. *Filter* narrows by account, market, instrument,
+setup, confirmation and timeframe. *When* narrows by time: *Time of day* (sessions such as London, or hours such as
+09:00 to 13:00 on your clock), *Dates* (this week, last month and so on, or your own From and To), and *All trades /
+Last 50 / Last 100* for just your most recent trades. Every page then shows only those trades. *Clear all* resets it.
 
 ## 6. AI analysis (optional)
 
@@ -117,6 +123,10 @@ Both options are read-only: the AI can look things up but never changes trades o
   combination. It is not a hunt for new edges. With many slices tested at once, a few will look different by
   chance, so Ledger uses stricter adjusted ranges. A slice is only marked "better/worse than the rest" when it
   passes that stricter test. Expect "insufficient data" on most slices until you have a few hundred context-rich trades.
+- **Compare sessions & times** puts your results side by side by session, time of day or day of week. A group is
+  only called better or worse than the rest when the difference holds up after allowing for every group being
+  compared at once; groups with fewer than 30 trades are greyed. *Head to head* compares any two, with both equity
+  curves. Combine it with the filter bar, e.g. *Last 100* to compare only your recent trades by session.
 - **Confidence & fundamentals** shows whether your high-confidence trades, and trades tagged *aligned*, actually
   earn more, before you raise size on them. The confidence analysis appears once 30+ trades carry a score.
   Heart rate and HRV analysis appears once 30+ trades carry a reading. Log those under

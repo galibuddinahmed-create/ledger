@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import Chart from 'chart.js/auto';
 import { fR, isNum, api, fileToShot, shotUrl } from '../lib.js';
+import { SESSION_HELP, sessionTimes, clockFilterText } from '../../shared/sessions.js';
 
 // ---------- theme colours for charts ----------
 export function useColors() {
   const read = () => {
     const s = getComputedStyle(document.documentElement);
     const v = n => s.getPropertyValue(n).trim();
-    return { text: v('--text'), muted: v('--muted'), line: v('--line'), gold: v('--gold'), pos: v('--pos'), neg: v('--neg'), surface: v('--surface'), surface2: v('--surface2') };
+    return { text: v('--text'), muted: v('--muted'), line: v('--line'), gold: v('--gold'), blue: v('--blue'), pos: v('--pos'), neg: v('--neg'), surface: v('--surface'), surface2: v('--surface2') };
   };
   const [c, setC] = useState(read);
   useEffect(() => {
@@ -90,8 +91,8 @@ export function Slices({ rows, minN, label = r => r.key, unit = fR, emptyText = 
   );
 }
 
-// ---------- multi-select dropdown for the filter bar ----------
-export function MultiSelect({ label, options, value, onChange }) {
+// A filter-bar popup's open state; a click outside it closes it.
+function usePopup() {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
@@ -100,6 +101,12 @@ export function MultiSelect({ label, options, value, onChange }) {
     document.addEventListener('mousedown', h);
     return () => document.removeEventListener('mousedown', h);
   }, [open]);
+  return [open, setOpen, ref];
+}
+
+// ---------- multi-select dropdown for the filter bar ----------
+export function MultiSelect({ label, options, value, onChange }) {
+  const [open, setOpen, ref] = usePopup();
   const toggle = v => onChange(value.includes(v) ? value.filter(x => x !== v) : [...value, v]);
   const text = value.length === 0 ? label : value.length === 1 ? (options.find(o => o.value === value[0])?.label ?? label) : `${label} · ${value.length}`;
   return (
@@ -112,6 +119,56 @@ export function MultiSelect({ label, options, value, onChange }) {
             <label key={String(o.value)}><input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} />{o.label}</label>
           ))}
           {value.length > 0 && <button className="link" onClick={() => onChange([])}>clear</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- single choice dropdown for the filter bar (e.g. date ranges) ----------
+export function PickOne({ label, options, value, onChange, title }) {
+  const [open, setOpen, ref] = usePopup();
+  const cur = value ? options.find(o => o.value === value) : null;
+  return (
+    <div className="fsel" ref={ref}>
+      <button className={cur ? 'set' : ''} title={title} onClick={() => setOpen(!open)}>{cur ? cur.label : label} ▾</button>
+      {open && (
+        <div className="fsel-pop">
+          {options.map(o => <button key={o.value} className={'pop-item' + (o.value === value ? ' on' : '')} onClick={() => { onChange(o.value); setOpen(false); }}>{o.label}</button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- when in the day a trade opened: market sessions (on their own clocks) and hours (this computer's) ----------
+const hh = h => `${String(h).padStart(2, '0')}:00`;
+export function ClockFilter({ value, onChange, now }) {
+  const [open, setOpen, ref] = usePopup();
+  const on = value.sessions.length > 0 || value.hourFrom !== '' || value.hourTo !== '';
+  const toggle = id => onChange({ sessions: value.sessions.includes(id) ? value.sessions.filter(x => x !== id) : [...value.sessions, id] });
+  return (
+    <div className="fsel" ref={ref}>
+      <button className={on ? 'set' : ''} title="Market sessions and hours of the day the trade opened in" onClick={() => setOpen(!open)}>{clockFilterText(value) || 'Time of day'} ▾</button>
+      {open && (
+        <div className="fsel-pop clock-pop">
+          <div className="pop-head">Sessions <span>your time today</span></div>
+          {sessionTimes(now).map(x => (
+            <label key={x.id} title={SESSION_HELP[x.id]}>
+              <input type="checkbox" checked={value.sessions.includes(x.id)} onChange={() => toggle(x.id)} />{x.label}<span className="pop-time">{x.from}–{x.to}</span>
+            </label>
+          ))}
+          <div className="pop-head">Hours <span>your time</span></div>
+          <div className="pop-hours">
+            <select value={value.hourFrom} onChange={e => onChange({ hourFrom: e.target.value })}>
+              <option value="">any</option>{Array.from({ length: 24 }, (_, h) => <option key={h} value={String(h)}>{hh(h)}</option>)}
+            </select>
+            <span>to</span>
+            <select value={value.hourTo} onChange={e => onChange({ hourTo: e.target.value })}>
+              <option value="">any</option>{Array.from({ length: 24 }, (_, h) => <option key={h} value={String(h + 1)}>{hh(h + 1)}</option>)}
+            </select>
+          </div>
+          {on && <button className="link" onClick={() => onChange({ sessions: [], hourFrom: '', hourTo: '' })}>clear</button>}
         </div>
       )}
     </div>

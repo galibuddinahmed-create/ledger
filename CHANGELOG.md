@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.11.0 — 2026-10-29
+- New page **Compare sessions & times** (Deeper analysis): your results side by side by market session (Asia, London,
+  London–NY overlap, New York, late), time of day (2-hour blocks or hourly) or day of week.
+  - One row per group: decisions and their share, win rate and expectancy with 95% ranges, profit factor, net R,
+    average win and loss, max drawdown, and whether it is better or worse than the rest. That verdict allows for
+    every group being tested at once, and groups under the minimum sample are greyed with "not enough data".
+  - Net R and expectancy charts per group.
+  - **Head to head:** any two groups side by side with their equity curves and the difference in expectancy with its
+    95% range.
+- **Sessions follow each market's own clock**, so London and New York move with their own daylight saving. Today's
+  hours on your clock are shown on the page and in the filter. The pattern scan's session view uses the same
+  definition (it was fixed UTC hours).
+- **Filter bar: a second row, "When":**
+  - **Time of day:** only trades opened in chosen sessions and/or between two hours of your clock (22:00 to 02:00
+    wraps past midnight).
+  - **Dates:** one-click ranges (today, this or last week, this or last month, last 3 months, this or last year)
+    beside the From and To dates.
+  - **All trades / Last 50 / Last 100:** only your most recent trade decisions that match the other filters.
+  - Every filtered page follows them, Compare included.
+- AI: new tool `get_comparison`; the AI tools' filters take `sessions`, `hour_from` and `hour_to` too.
+- Fixed: the explanation list on Overview showed in two squeezed columns (a Risk of ruin style leaked onto it).
+
 ## 1.10.0 — 2026-10-28
 - **Live link with SmaEngulfScanner (1.21).** Ledger watches the scanner's folder, so an alert is on *Rejected
   trades* about a second after it is sent (it was up to 10 s). Both sides now check on each other every 10 seconds:
