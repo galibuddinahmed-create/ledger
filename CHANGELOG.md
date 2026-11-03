@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.11.1 — 2026-11-03
+- **Keeps the PC awake while a trade is open** and MT5 is running (Settings → App, on by default). On 2 November the
+  PC went to sleep from idle with a trade open on two accounts; the FTMO trade was closed from the phone at 01:15, but
+  TradeRelay could only close its Fusion copy when the PC briefly woke at 04:00, at a different price (−0.85R vs
+  −0.50R). The screen still turns off and locks; closing a laptop lid or choosing Sleep still sleeps. Settings shows
+  what it is doing now.
+
 ## 1.11.0 — 2026-10-29
 - New page **Compare sessions & times** (Deeper analysis): your results side by side by market session (Asia, London,
   London–NY overlap, New York, late), time of day (2-hour blocks or hourly) or day of week.

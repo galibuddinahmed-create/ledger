@@ -6,7 +6,9 @@ Double-click **Ledger Setup 1.4.1.exe**. The installer isn't code-signed, so Win
 "Windows protected your PC". Click **More info** → **Run anyway**.
 
 Ledger starts with Windows and stays in the system tray (bottom-right, near the clock). Closing the window
-keeps it running so it can catch trades. To quit fully, right-click the tray icon → **Quit**.
+keeps it running so it can catch trades. To quit fully, right-click the tray icon → **Quit**. While you have a trade
+open and MT5 is running, Ledger stops Windows going to sleep (the screen still turns off), so nothing is missed if you
+manage the trade from your phone. Switch it off in **Settings → App**.
 
 Your journal is saved in its data folder (database plus screenshots). You can change the folder in **Settings → App**.
 **Back up now** saves everything as one `.zip` file. **Restore…** puts a backup `.zip` back, after first saving your

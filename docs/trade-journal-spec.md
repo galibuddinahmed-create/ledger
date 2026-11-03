@@ -60,6 +60,7 @@ Why not fork TradeSlate: this spec's core (trade decisions across accounts, R-fi
 - **Ruin level** — the fall below today's balance that counts as ruin, default 10% (e.g. the room a prop account has left before its maximum loss)
 - **Post-exit tracking limit** for held-to-plan results — default 7 days (up to 90)
 - Start with Windows on/off, data folder location, backup/export
+- **Keep the PC awake while a trade is open** — default on. Windows doesn't go to sleep from idle while the journal has an open trade and MT5 is running, so the bridge keeps recording (closes, MAE/MFE) and a trade copier can close its copies when a trade is closed from the phone. The screen may still turn off; a closed lid or Sleep chosen by hand still sleeps. Never with MT5 closed, so a trade left open in the journal can't keep the PC up for good
 
 ## Data model (per trade)
 

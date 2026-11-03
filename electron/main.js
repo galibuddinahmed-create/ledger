@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Tray, Menu, ipcMain, dialog, Notification, nativeImage, protocol, shell, net, clipboard } from 'electron';
+import { app, BrowserWindow, Tray, Menu, ipcMain, dialog, Notification, nativeImage, protocol, shell, net, clipboard, powerSaveBlocker } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -10,6 +10,7 @@ import { AlertsWatcher, alertsDirFor } from './alerts-watch.js';
 import { readImportFile, importPositions } from './importer.js';
 import { findTerminals, installBridge } from './ea-install.js';
 import { runningTerminals, terminalStatus, GRACE_MS } from './mt5-watch.js';
+import { KeepAwake, keepAwakeState } from './keep-awake.js';
 import { tradesToCsv } from './export.js';
 import { createBackupZip, extractBackupZip, inspectDb, swapInJournal, backupFileName, fmtSize } from './backup.js';
 import { AiService, ANTHROPIC_MODELS, reviewPrompt } from './ai.js';
@@ -211,6 +212,23 @@ async function checkTerminals() {
   }
   send('mt5:status', mt5);
   checkScanner();
+  checkAwake();
+}
+
+// ---------- keep the PC awake while a trade is open ----------
+// Checked every 15 s and with the terminals. A PC asleep while a trade is open records nothing, and a copier can't
+// close its copies when the trade is closed from the phone (2 Nov: a copy closed 2h45m late, at another price).
+const keepAwake = new KeepAwake(powerSaveBlocker);
+let awake = keepAwakeState({ enabled: false });
+function checkAwake() {
+  if (!store || quitting) return;
+  let openTrades;
+  try { openTrades = store.openTradeCount(); } catch { return; }   // the journal is closing (restore, data-folder move)
+  const next = keepAwakeState({ enabled: store.getSettings().keepAwake !== false, openTrades, mt5 });
+  keepAwake.set(next.on);
+  if (next.state !== awake.state) console.log('[awake]', next.text);
+  if (next.text !== awake.text) send('awake:status', next);
+  awake = next;
 }
 
 // ---------- the scanner link ----------
@@ -333,6 +351,7 @@ function registerIpc() {
   h('alerts:shot', ({ alertId, file }) => { store.addAlertScreenshot(alertId, file); notifyChange(); return true; });
   h('alerts:shotRemove', id => { store.removeAlertScreenshot(id); notifyChange(); return true; });
   h('scanner:status', () => scanner);
+  h('awake:status', () => awake);
   h('diary:save', entry => { const r = store.saveDiary(entry); notifyChange(); return r; });
   h('trade:detail', id => store.tradeDetail(id));
   h('trade:edit', (id, patch) => { ingestor.editTrade(id, patch); return store.tradeDetail(id); });
@@ -341,7 +360,7 @@ function registerIpc() {
   h('prompt:saveEntry', p => { ingestor.saveEntryContext(p); notifyChange(); return true; });
   h('prompt:saveExit', p => { ingestor.saveExitContext(p); notifyChange(); return true; });
 
-  h('settings:set', patch => { const s = store.setSettings(patch); ingestor.invalidate(); applyLoginItem(s); pushEaConfig(); notifyChange(); return s; });
+  h('settings:set', patch => { const s = store.setSettings(patch); ingestor.invalidate(); applyLoginItem(s); pushEaConfig(); notifyChange(); checkAwake(); return s; });
   h('tags:save', t => { const r = store.saveTag(t); notifyChange(); return r; });
   h('tags:reorder', ids => { store.reorderTags(ids); notifyChange(); return true; });
   h('account:update', a => { store.updateAccount(a); notifyChange(); return true; });
@@ -526,10 +545,11 @@ app.whenReady().then(() => {
   });
   try { refreshConnector(); startConnectorWatch(); } catch (e) { console.error('connector refresh failed', e); }
   // re-evaluate EA connection status regularly
-  setInterval(() => { send('status:tick'); checkRejected(); }, 15000);
+  setInterval(() => { send('status:tick'); checkRejected(); checkAwake(); }, 15000);
+  checkAwake();
   const check = () => checkTerminals().catch(e => console.error('MT5 terminal check failed', e));
   setTimeout(() => { check(); setInterval(check, 60000); }, 5000);
 });
 
-app.on('before-quit', () => { quitting = true; watcher?.stop(); alertsWatcher?.stop(); store?.close(); });
+app.on('before-quit', () => { quitting = true; keepAwake.set(false); watcher?.stop(); alertsWatcher?.stop(); store?.close(); });
 app.on('window-all-closed', () => { /* stay in the tray */ });

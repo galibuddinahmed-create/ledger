@@ -1,7 +1,7 @@
 {
   "name": "ledger-trade-journal",
   "productName": "Ledger",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "description": "Ledger - personal trade journal with an MT5 bridge",
   "author": "Ledger",
   "license": "UNLICENSED",

@@ -59,6 +59,8 @@ export default function Settings({ m, reload, toast, now }) {
         <Card title="App">
           <Row t="Start with Windows" h="Ledger starts minimised in the system tray so it's always ready to catch trades.">
             <label className="toggle"><input type="checkbox" checked={!!s.startWithWindows} onChange={e => save({ startWithWindows: e.target.checked })} />{s.startWithWindows ? 'On' : 'Off'}</label></Row>
+          <Row t="Keep the PC awake while a trade is open" h={<>Stops Windows going to sleep while you have a trade open and MT5 is running, so the bridge keeps recording and a trade copier can close its copies when you close a trade from your phone. The screen still turns off and locks; closing a laptop lid or choosing Sleep still sleeps. <AwakeNow /></>}>
+            <label className="toggle"><input type="checkbox" checked={s.keepAwake !== false} onChange={e => save({ keepAwake: e.target.checked })} />{s.keepAwake !== false ? 'On' : 'Off'}</label></Row>
           <Row t="Notifications when Ledger is in the background" h="A Windows notification on each new trade; click it to open the entry prompt.">
             <label className="toggle"><input type="checkbox" checked={!!s.notifyInBackground} onChange={e => save({ notifyInBackground: e.target.checked })} />{s.notifyInBackground ? 'On' : 'Off'}</label></Row>
           <Row t="Theme" h="System follows the Windows light/dark setting.">
@@ -101,6 +103,13 @@ function ScannerLink() {
         ))}
     </div>
   );
+}
+
+// What the keep-awake setting is doing right now.
+function AwakeNow() {
+  const [a, setA] = useState(null);
+  useEffect(() => { api.awakeStatus().then(setA); return api.on('awake:status', setA); }, []);
+  return a?.text ? <span style={{ color: a.on ? 'var(--gold)' : undefined }}>Now: {a.text}.</span> : null;
 }
 
 const Row = ({ t, h, children }) => (

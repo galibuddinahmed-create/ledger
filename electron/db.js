@@ -311,6 +311,7 @@ export class Store {
 
   // All trades with their tags, screenshots and account labels, for the UI.
   listTrades() { return loadTrades(this.db); }
+  openTradeCount() { return this.get("SELECT COUNT(*) n FROM trades WHERE status='open'").n; }
 
   tradeDetail(id) {
     const t = this.trade(id);

@@ -15,6 +15,7 @@ export const DEFAULT_SETTINGS = {
   alertsWarn: true,         // notify when the scanner stops or MT5 runs an old copy of it
   heldLimitHours: 168,      // post-exit tracking limit for held-to-plan results (7 days; higher-timeframe trades)
   startWithWindows: true,
+  keepAwake: true,          // keep Windows from sleeping while a trade is open and MT5 is running
   notifyInBackground: true,
   theme: 'system',          // 'system' | 'dark' | 'light'
   // AI analysis (spec 2.6)

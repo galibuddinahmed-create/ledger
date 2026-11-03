@@ -161,6 +161,7 @@ The log is UTF-16; the last line should read `Result: 0 errors, 0 warnings`.
 | `electron/claude-connector.js` | Adds/removes Ledger in Claude desktop's `claude_desktop_config.json`. |
 | `electron/secrets.js` | API keys encrypted with Electron safeStorage (kept out of the database and backups). |
 | `electron/ea-install.js`, `mt5-watch.js` | Installs the bridge service into each terminal; checks which MT5 terminals are open and whether their bridge reports. |
+| `electron/keep-awake.js` | Keeps Windows from sleeping while a trade is open and MT5 is running (setting `keepAwake`). |
 | `electron/export.js`, `preload.cjs` | CSV export, the renderer bridge. |
 | `shared/stats.js` | Statistics: bootstrap ranges, Kelly + range, sizing, risk-adjusted ratios, normality tests, Monte Carlo. Pure and seeded. |
 | `shared/decisions.js` | One decision = one data point; scaling-in and multi-account fills; trade ideas by day for the review page. |

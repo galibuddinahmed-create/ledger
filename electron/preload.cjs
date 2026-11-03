@@ -49,5 +49,6 @@ contextBridge.exposeInMainWorld('ledger', {
   addAlertShot: (alertId, file) => invoke('alerts:shot', { alertId, file }),
   removeAlertShot: id => invoke('alerts:shotRemove', id),
   scannerStatus: () => invoke('scanner:status'),
+  awakeStatus: () => invoke('awake:status'),
   on,
 });
