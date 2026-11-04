@@ -6,6 +6,7 @@
 //   --scanner-live [s]      a stand-in for SmaEngulfScanner 1.21: an alert every s seconds (default 20) appended to the
 //                           alert log, its heartbeat every 10 s, and Ledger's ledger.txt read back as the panel shows it
 //                           (runs --for seconds, default 180)
+//   --move-tp               with --live: halfway through, move the target half as far again (an 'update' event)
 //   --comment <text>        order comment on the live trade, e.g. "h4" as the QuickLot position sizer writes it
 //   --dir <bridge folder>   default: ./sandbox/bridge (never your real MT5 folder unless you pass it)
 import fs from 'node:fs';
@@ -180,6 +181,13 @@ if (opt('live')) {
   const fills = makeTrade(Date.now(), ACCOUNTS.slice(0, 2));
   for (const f of fills) { f.pos.open_time = Date.now(); if (opt('comment')) f.pos.comment = String(opt('comment')); write(f.acc, 'open', f.pos); }
   console.log(`Opened ${fills[0].pos.symbol} ${fills[0].pos.direction} on 2 accounts; closing in ${hold / 1000}s…`);
+  if (opt('move-tp')) setTimeout(() => {
+    for (const f of fills) {
+      const q = f.pos, tp = +(q.tp + (q.tp - q.entry_price) * 0.5).toFixed(q.digits);
+      write(f.acc, 'update', { ...q, tp, time: Date.now() });
+    }
+    console.log('Target moved.');
+  }, hold / 2);
   setTimeout(() => {
     for (const f of fills) { f.close.open_time = f.pos.open_time; f.close.close_time = Date.now(); f.close.deals[1].time = Date.now(); write(f.acc, 'close', f.close); }
     console.log('Closed.');

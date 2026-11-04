@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reviewIdeas, ideasByDay, dayKey } from '../shared/decisions.js';
+import { reviewIdeas, ideasByDay, dayKey, targetR } from '../shared/decisions.js';
 
 const at = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min).getTime();   // local time, like the app
 let id = 0;
@@ -50,4 +50,21 @@ test('days are local calendar days, the same key the diary uses', () => {
   assert.equal(dayKey(at(2026, 1, 5)), '2026-01-05');
   const late = reviewIdeas([fill({ open_time: at(2026, 3, 9, 23, 30) }), fill({ open_time: at(2026, 3, 10, 0, 30) })]);
   assert.deepEqual([...ideasByDay(late).keys()], ['2026-03-09', '2026-03-10']);
+});
+
+test('planned target in R follows TP moves and keeps the first one', () => {
+  // EURAUD short like 2 Nov: 31.1-pip stop, $120.01 to the stop + $2.76 commission
+  const t = { direction: 'short', entry_price: 1.59743, sl_initial: 1.60054, tp_initial: 1.59143, tp_current: 1.59143, digits: 5, risk_money: 120.01, risk_total: 122.77 };
+  const first = targetR(t);
+  assert.equal(first.moved, false);
+  assert.ok(Math.abs(first.now - (600 / 311 * 120.01 / 122.77 - 2.76 / 122.77)) < 1e-9, 'net of commission');
+  const moved = targetR({ ...t, tp_current: 1.58843 });
+  assert.equal(moved.moved, true);
+  assert.ok(moved.now > first.now);
+  assert.ok(Math.abs(moved.first - first.now) < 1e-12, 'the first target is kept');
+  assert.equal(targetR({ ...t, tp_current: 0 }).removed, true, 'TP taken off');
+  assert.equal(targetR({ ...t, tp_current: null }).moved, false, 'older rows without a current target use the first one');
+  const long = targetR({ direction: 'long', entry_price: 1.1, sl_initial: 1.099, tp_initial: 1.102, tp_current: 1.103, digits: 5 });
+  assert.ok(Math.abs(long.now - 3) < 1e-6 && Math.abs(long.first - 2) < 1e-6, 'no commission figures: plain stop distances');
+  assert.equal(targetR({ direction: 'long', entry_price: 1.1, sl_initial: null, tp_initial: 1.102 }), null, 'no stop, no R');
 });

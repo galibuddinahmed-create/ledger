@@ -11,6 +11,19 @@ export const riskOf = t => (t.risk_total > 0 ? t.risk_total : t.risk_money);
 // best point reached can be compared with what the trade closed at.
 export const stopsToR = (t, v) => (v == null ? null : v * (t.risk_money > 0 && t.risk_total > 0 ? t.risk_money / t.risk_total : 1));
 
+// The target in R, net of commission like every R in the journal, against the initial stop (which defines 1R).
+// now: the latest target (follows TP moves; null once the target is removed), first: the target at entry.
+export function targetR(t) {
+  const dist = t.entry_price && t.sl_initial ? Math.abs(t.entry_price - t.sl_initial) : 0;
+  if (!dist) return null;
+  const stopR = t.risk_money > 0 && t.risk_total > 0 ? t.risk_money / t.risk_total : 1;
+  const r = tp => (tp ? (t.direction === 'short' ? t.entry_price - tp : tp - t.entry_price) / dist * stopR - (1 - stopR) : null);
+  const cur = t.tp_current == null ? t.tp_initial : t.tp_current;
+  const moved = !!t.tp_initial && Math.abs((cur || 0) - t.tp_initial) > 0.5 * 10 ** -(t.digits ?? 5);
+  if (!cur && !t.tp_initial) return null;
+  return { now: r(cur), first: r(t.tp_initial), moved, removed: !cur };
+}
+
 // R of one account's fills in a decision. Falls back to the plain average when money figures are missing.
 export function accountR(fills) {
   if (fills.length === 1) return fills[0].r_multiple;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.11.2 — 2026-11-03
+- **Trade review: the planned R follows your TP.** The Exit box's "planned" target was always worked out from the
+  first TP, so moving the TP didn't change it. It now uses the latest TP and shows the first one beside it once it
+  has moved ("planned 3.37R (was 2.23R)"), or "no target now" if the TP was removed. 1R is still the stop at entry.
+- *Stop / target* shows the latest (or last, once closed) stop and target beside the ones at entry when they moved.
+
 ## 1.11.1 — 2026-11-03
 - **Keeps the PC awake while a trade is open** and MT5 is running (Settings → App, on by default). On 2 November the
   PC went to sleep from idle with a trade open on two accounts; the FTMO trade was closed from the phone at 01:15, but

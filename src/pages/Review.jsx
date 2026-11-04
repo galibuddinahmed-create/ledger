@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, fR, fPct, fPrice, fDate, fDateTime, fTime, fDuration, fMoney, cls, accountLabel, shotUrl, isNum, EXIT_LABEL, plural, CONFIDENCE_OPTIONS } from '../lib.js';
 import { Card, PageHead, Chips, ShotDrop, Lightbox } from '../components/ui.jsx';
 import { JOURNAL_TIMEFRAMES } from '../../shared/symbols.js';
-import { reviewIdeas, ideasByDay, dayKey } from '../../shared/decisions.js';
+import { reviewIdeas, ideasByDay, dayKey, targetR } from '../../shared/decisions.js';
 import { useAlertSetups, useAlertContext, SetupTable } from '../components/Alerts.jsx';
 
 const PAGE = 50;
@@ -219,9 +219,13 @@ function Detail({ m, idea, t, edit, pick, toast }) {
   const cur = shots[Math.min(shot, shots.length - 1)];
   const acct = m.acctById.get(t.account_id);
   const rules = m.tags.filter(x => x.kind === 'rule');
-  // Target in R, net of commission like every R in the journal: stopR is one stop distance in R.
-  const stopR = t.risk_money > 0 && t.risk_total > 0 ? t.risk_money / t.risk_total : 1;
-  const plannedR = t.sl_initial && t.tp_initial && t.entry_price ? Math.abs(t.tp_initial - t.entry_price) / Math.abs(t.entry_price - t.sl_initial) * stopR - (1 - stopR) : null;
+  // the target in R follows TP moves; the target at entry is kept beside it once it has moved
+  const tR = targetR(t);
+  const plannedText = !tR ? '' : tR.removed ? `no target now (was ${tR.first.toFixed(2)}R)`
+    : `planned ${tR.now.toFixed(2)}R${tR.moved && isNum(tR.first) ? ` (was ${tR.first.toFixed(2)}R)` : ''}`;
+  const near = (a, b) => a == null || b == null || Math.abs(a - b) <= 0.5 * 10 ** -(t.digits ?? 5);
+  const slNow = t.sl_current ?? t.sl_initial, tpNow = t.tp_current ?? t.tp_initial;
+  const stopsMoved = !near(slNow, t.sl_initial) || !near(tpNow, t.tp_initial) || (!tpNow) !== (!t.tp_initial);
   const money = v => fMoney(v, t.account_currency).replace('+', '');
   const fStops = v => (isNum(v) ? (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2) : '—');   // MAE / MFE in stop distances
   const comm = t.risk_total > 0 && t.risk_money > 0 ? t.risk_total - t.risk_money : 0;
@@ -243,7 +247,8 @@ function Detail({ m, idea, t, edit, pick, toast }) {
     ['Closed', t.close_time ? fDateTime(t.close_time) : 'still open'],
     ['Entry', `${fPrice(t.entry_price, t.digits)}${isNum(t.requested_price) ? ` (requested ${fPrice(t.requested_price, t.digits)})` : ''}`],
     ['Exit', t.exit_price ? `${fPrice(t.exit_price, t.digits)}${t.partials ? ' · partial closes' : ''}` : '—'],
-    ['Stop / target', `${fPrice(t.sl_initial, t.digits)} / ${fPrice(t.tp_initial, t.digits)}`],
+    ['Stop / target', <>{fPrice(t.sl_initial, t.digits)} / {fPrice(t.tp_initial, t.digits)}
+      {stopsMoved && <span className="muted"> · {t.status === 'open' ? 'now' : 'last'} {slNow ? fPrice(slNow, t.digits) : 'none'} / {tpNow ? fPrice(tpNow, t.digits) : 'none'}</span>}</>],
     ['MAE / MFE', isNum(t.mae_r) || isNum(t.mfe_r) ? `${fStops(t.mae_r)} / ${fStops(t.mfe_r)} × stop` : '—'],
     ...(t.exit_type === 'manual' ? [['Held to plan', t.held_r != null ? <span className={cls(t.held_r)}>{fR(t.held_r)} ({t.held_status === 'timeout' ? 'time limit' : t.held_status === 'sl' ? 'stop would have hit' : 'target would have hit'})</span> : t.held_status === 'tracking' ? 'EA still tracking…' : 'not available']] : []),
   ];
@@ -276,7 +281,7 @@ function Detail({ m, idea, t, edit, pick, toast }) {
       <div className="card detcol">
         <div className="facts">
           <div><div className="l">Result</div><div className={'v ' + cls(t.r_multiple)}>{t.status === 'open' ? 'open' : fR(t.r_multiple)}</div><div className="s">{fMoney(t.net_pnl, t.account_currency)}</div></div>
-          <div><div className="l">Exit</div><div className="v">{t.status === 'open' ? '—' : EXIT_LABEL[t.exit_type] || '—'}</div><div className="s">{plannedR ? `planned ${plannedR.toFixed(2)}R` : ''}</div></div>
+          <div><div className="l">Exit</div><div className="v">{t.status === 'open' ? '—' : EXIT_LABEL[t.exit_type] || '—'}</div><div className="s" title="The target in R (net of commission) against the stop at entry">{plannedText}</div></div>
           <div><div className="l">Held</div><div className="v">{t.close_time ? fDuration(t.close_time - t.open_time) : '—'}</div><div className="s">{t.timeframe || ''}</div></div>
         </div>
         {idea.fills.length > 1 && (
