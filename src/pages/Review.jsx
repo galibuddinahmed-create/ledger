@@ -254,7 +254,7 @@ function Detail({ m, idea, t, edit, pick, toast }) {
   ];
   const costs = [
     ['Account', `${accountLabel(acct)}${acct?.broker ? ' · ' + acct.broker : ''}`],
-    ['Risk', `${fPct(t.risk_pct, 2)} actual · ${fPct(t.planned_risk_pct, 2)} planned${riskMoney}`],
+    ['Risk', `${fPct(t.risk_pct, 2)} actual · ${fPct(t.planned_risk_pct, 2)} ${t.planned_risk_source === 'account' ? 'planned for this account' : 'planned (recommended)'}${riskMoney}`],
     ['Costs', `${fMoney((t.commission || 0) + (t.swap || 0) + (t.fee || 0), t.account_currency)} (comm. ${fMoney(t.commission, t.account_currency)}, swap ${fMoney(t.swap, t.account_currency)})`],
     ['Slippage', isNum(t.slippage_pips) ? `${t.slippage_pips.toFixed(2)} pips · ${fR(t.slippage_r, 3)}` : '—'],
     ['Spread at entry', isNum(t.spread_points) ? `${t.spread_points} points` : '—'],

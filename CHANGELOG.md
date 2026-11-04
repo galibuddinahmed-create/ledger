@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.12.0 — 2026-11-04
+- **Planned risk per account** (Settings → Accounts): set each account's risk per trade, e.g. FTMO 0.13% and Fusion
+  0.5%, from a chosen day. A new value applies to trades opened from that day on; earlier trades keep what they had,
+  and removing a value brings back the one before it. Accounts without one use the recommended risk, as before.
+- R is still measured from each trade's own stop. The plan is what its risk is checked against: the entry prompt's
+  warning, the open trades on Overview, Trade review ("planned for this account") and *Risk on plan* on
+  *How is my execution?*.
+- Journal schema 6 (`account_risk`). The AI's `get_trade` says whether the planned risk is the account's plan or the
+  recommendation at entry.
+
 ## 1.11.2 — 2026-11-03
 - **Trade review: the planned R follows your TP.** The Exit box's "planned" target was always worked out from the
   first TP, so moving the TP didn't change it. It now uses the latest TP and shows the first one beside it once it

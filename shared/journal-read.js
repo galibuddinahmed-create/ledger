@@ -1,6 +1,7 @@
 // Read-only loading of the journal from an open node:sqlite DatabaseSync.
 // Used by the app (Store) and by the MCP connector, which opens the database read-only.
 import { DEFAULT_SETTINGS } from './defaults.js';
+import { applyAccountRisk } from './decisions.js';
 
 function groupBy(rows, f) {
   const m = new Map();
@@ -22,7 +23,12 @@ export function loadTrades(db) {
     t.screenshots = shotM.get(t.id) || [];
     t.chart_timeframes = t.chart_timeframes ? JSON.parse(t.chart_timeframes) : [];
   }
-  return trades;
+  return applyAccountRisk(trades, loadAccountRisk(db));
+}
+
+// Each account's dated planned risk per trade. Empty for journals before schema 6.
+export function loadAccountRisk(db) {
+  try { return db.prepare('SELECT * FROM account_risk ORDER BY account_id, from_time').all(); } catch { return []; }
 }
 
 export function loadSettings(db) {
@@ -60,6 +66,7 @@ export function loadJournal(db) {
   return {
     trades: loadTrades(db),
     accounts: db.prepare('SELECT * FROM accounts ORDER BY id').all(),
+    accountRisk: loadAccountRisk(db),
     tags: db.prepare('SELECT * FROM tags ORDER BY kind, sort, id').all(),
     settings: loadSettings(db),
     diary: (() => { try { return db.prepare('SELECT * FROM diary ORDER BY date').all(); } catch { return []; } })(),

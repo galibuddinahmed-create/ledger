@@ -5,7 +5,7 @@ import path from 'node:path';
 import { DEFAULT_SETTINGS } from '../shared/defaults.js';
 import { loadTrades, ALERTS_SQL, ALERT_SHOTS_SQL, alertFromRow, withAlertShots } from '../shared/journal-read.js';
 
-const SCHEMA_VERSION = 5; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots
+const SCHEMA_VERSION = 6; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account
 
 export { DEFAULT_SETTINGS };
 
@@ -150,6 +150,15 @@ CREATE TABLE IF NOT EXISTS alert_screenshots(
   created_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_alert_shots ON alert_screenshots(alert_id);
+-- planned risk per trade for one account, in force from from_time (local midnight of the chosen day) until the next entry
+CREATE TABLE IF NOT EXISTS account_risk(
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL,
+  from_time INTEGER NOT NULL,
+  risk_pct REAL NOT NULL,
+  created_at INTEGER,
+  UNIQUE(account_id, from_time)
+);
 `;
 
 // node:sqlite rejects undefined and booleans; normalise parameters.
@@ -261,6 +270,13 @@ export class Store {
     return this.all(`SELECT a.*, (SELECT COUNT(*) FROM trades t WHERE t.account_id=a.id) AS trade_count,
       (SELECT MAX(last_seen) FROM terminals tm WHERE tm.account_id=a.id) AS ea_last_seen FROM accounts a ORDER BY a.id`);
   }
+  // Planned risk per trade, per account, dated: a trade uses the entry in force when it opened (see journal-read.js).
+  listAccountRisk() { return this.all('SELECT * FROM account_risk ORDER BY account_id, from_time'); }
+  setAccountRisk({ account_id, from_time, risk_pct }) {
+    this.run(`INSERT INTO account_risk(account_id, from_time, risk_pct, created_at) VALUES(?,?,?,?)
+      ON CONFLICT(account_id, from_time) DO UPDATE SET risk_pct=excluded.risk_pct`, [account_id, from_time, risk_pct, Date.now()]);
+  }
+  removeAccountRisk(id) { this.run('DELETE FROM account_risk WHERE id=?', [id]); }
   updateAccount({ id, name, active, kind }) {
     this.run('UPDATE accounts SET name=COALESCE(?,name), active=COALESCE(?,active), trade_mode=COALESCE(?,trade_mode) WHERE id=?',
       [name ?? null, active == null ? null : (active ? 1 : 0), kind ?? null, id]);

@@ -215,7 +215,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
         requested_price: t.requested_price, entry_price: t.entry_price, exit_price: t.exit_price, exit_type: t.exit_type, partial_closes: !!t.partials,
         initial_stop: t.sl_initial, initial_target: t.tp_initial, stop_target_changes: ex.sltp,
         balance_at_entry: t.balance_at_entry, risk_to_stop: r3(t.risk_money), risk_incl_commission: r3(riskOf(t)),
-        commission_estimated: t.status !== 'closed' && t.commission_est != null, risk_pct: r3(t.risk_pct), planned_risk_pct: r3(t.planned_risk_pct),
+        commission_estimated: t.status !== 'closed' && t.commission_est != null, risk_pct: r3(t.risk_pct), planned_risk_pct: r3(t.planned_risk_pct), planned_risk_from: t.planned_risk_source === 'account' ? 'account plan' : 'recommendation at entry',
         gross_pnl: t.gross_pnl, commission: t.commission, swap: t.swap, net_pnl: r3(t.net_pnl), currency: t.account_currency, r: r3(t.r_multiple),
         spread_points: t.spread_points, slippage_pips: r3(t.slippage_pips), slippage_r: r3(t.slippage_r),
         mae_in_stops: r3(t.mae_r), mfe_in_stops: r3(t.mfe_r), held_to_plan: t.exit_type === 'manual' ? { status: t.held_status, r: r3(t.held_r) } : 'not a manual exit',

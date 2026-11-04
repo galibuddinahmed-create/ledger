@@ -345,7 +345,7 @@ function registerIpc() {
   h('app:info', () => ({ version: app.getVersion(), dataDir: store.dataDir, bridgeDir: watcher.dir, packaged: app.isPackaged }));
   h('data:all', () => ({
     trades: store.listTrades(), accounts: store.listAccounts(), tags: store.listTags(), settings: store.getSettings(),
-    terminals: store.listTerminals(), diary: store.listDiary(), alerts: store.listAlerts(), now: Date.now(),
+    terminals: store.listTerminals(), diary: store.listDiary(), alerts: store.listAlerts(), accountRisk: store.listAccountRisk(), now: Date.now(),
   }));
   h('alerts:update', (ids, patch) => { store.updateAlerts(ids, patch); notifyChange(); return true; });
   h('alerts:shot', ({ alertId, file }) => { store.addAlertScreenshot(alertId, file); notifyChange(); return true; });
@@ -364,6 +364,8 @@ function registerIpc() {
   h('tags:save', t => { const r = store.saveTag(t); notifyChange(); return r; });
   h('tags:reorder', ids => { store.reorderTags(ids); notifyChange(); return true; });
   h('account:update', a => { store.updateAccount(a); notifyChange(); return true; });
+  h('account:setRisk', r => { store.setAccountRisk(r); notifyChange(); return true; });
+  h('account:removeRisk', id => { store.removeAccountRisk(id); notifyChange(); return true; });
 
   h('shot:save', ({ data, ext }) => saveScreenshot(Buffer.from(data), ext));
   h('shot:fromClipboard', () => { const img = clipboard.readImage(); return img.isEmpty() ? null : saveScreenshot(img.toPNG(), 'png'); });

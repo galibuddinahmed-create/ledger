@@ -54,6 +54,7 @@ Why not fork TradeSlate: this spec's core (trade decisions across accounts, R-fi
 - **Setup tags** — same management as confirmation tags
 - **Trade decision grouping window** — default **5 minutes** (same instrument and direction across accounts)
 - **Accounts** — auto-registered by the EA; user sets a display name and can mark an account inactive
+- **Planned risk per trade, per account** — optional and dated: a value (e.g. 0.13% for a prop account sized smaller) applies to trades opened from its day on, until the next value; earlier trades keep what they had. Without one, a trade's planned risk is the recommendation stored when it opened. R is always measured from the trade's own stop; the plan is only what its risk is checked against (entry prompt warning, open trades, Trade review, risk on plan)
 - **Minimum sample size** for showing a sliced statistic — default 30
 - **Test size** — risk per trade used while the edge is not confirmed, default 0.25%
 - **Recent window K** for the equity-curve normality check — default 30 trades

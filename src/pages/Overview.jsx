@@ -118,7 +118,7 @@ export default function Overview({ m, setPage, openReview, openEntry }) {
                       <td>{fDateTime(t.open_time)}</td><td>{accountLabel(m.acctById.get(t.account_id))}</td><td>{t.symbol}</td>
                       <td><span className={'dir ' + t.direction}>{t.direction}</span></td>
                       <td className="num">{fPrice(t.entry_price, t.digits)}</td><td className="num">{fPrice(t.sl_current ?? t.sl_initial, t.digits)}</td>
-                      <td className={'num ' + (t.risk_pct > m.rec.perTrade * 1.1 ? 'neg' : '')}>{fPct(t.risk_pct, 2)}</td>
+                      <td className={'num ' + (t.risk_pct > (t.planned_risk_pct || m.rec.perTrade) * 1.1 ? 'neg' : '')} title={`planned ${fPct(t.planned_risk_pct || m.rec.perTrade, 2)}${t.planned_risk_source === 'account' ? ' for this account' : ' (recommended)'}`}>{fPct(t.risk_pct, 2)}</td>
                       <td>{t.context === 'pending' ? <span className="flag" onClick={e => { e.stopPropagation(); openEntry(t.decision_id); }}>add context</span> : <span className="muted">✓</span>}</td>
                     </tr>
                   ))}

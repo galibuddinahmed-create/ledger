@@ -45,7 +45,9 @@ export default function EntryPrompt({ m, decisionId, queued, onClose, toast }) {
     const name = accountLabel(m.acctById.get(f.account_id));
     if (openIdeas > N) warnings.push(<><b>{name}:</b> {openIdeas} trades open, above your maximum of {N}.</>);
     if (openRisk > rec.budget * 1.0001) warnings.push(<><b>{name}:</b> total open risk {fPct(openRisk, 2)} is above the budget of {fPct(rec.budget, 2)}.</>);
-    if (idea.risk_pct != null && idea.risk_pct > rec.perTrade * 1.1) warnings.push(<><b>{name}:</b> this trade risks {fPct(idea.risk_pct, 2)}{idea.fills.length > 1 ? ` across ${idea.fills.length} fills` : ''}, above the recommended {fPct(rec.perTrade, 2)} per trade.</>);
+    // against the account's own plan when one is set (Settings → Accounts), else the recommendation
+    const own = idea.planned_risk_source === 'account', plan = own ? idea.planned_risk_pct : rec.perTrade;
+    if (idea.risk_pct != null && idea.risk_pct > plan * 1.1) warnings.push(<><b>{name}:</b> this trade risks {fPct(idea.risk_pct, 2)}{idea.fills.length > 1 ? ` across ${idea.fills.length} fills` : ''}, above {own ? 'your plan for this account of' : 'the recommended'} {fPct(plan, 2)} per trade.</>);
     if (idea.fills.some(x => x.sl_initial == null)) warnings.push(<><b>{name}:</b> no stop loss yet, so risk and R can't be measured. Set a stop in MT5.</>);
   }
 

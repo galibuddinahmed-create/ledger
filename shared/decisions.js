@@ -11,6 +11,26 @@ export const riskOf = t => (t.risk_total > 0 ? t.risk_total : t.risk_money);
 // best point reached can be compared with what the trade closed at.
 export const stopsToR = (t, v) => (v == null ? null : v * (t.risk_money > 0 && t.risk_total > 0 ? t.risk_money / t.risk_total : 1));
 
+// An account's planned risk per trade when a trade opened: the latest entry of its dated plan on or before that time.
+// history: rows { account_id, from_time, risk_pct }. null when the account had no plan yet (the recommendation applies).
+export function plannedRiskAt(history, accountId, time) {
+  let best = null;
+  for (const h of history) if (h.account_id === accountId && h.from_time <= time && (!best || h.from_time > best.from_time)) best = h;
+  return best ? best.risk_pct : null;
+}
+
+// Puts each account's plan on its trades: planned_risk_pct becomes the plan in force at open, planned_risk_source says
+// where it came from ('account' or 'recommended'), and planned_risk_rec keeps the recommendation stored at open.
+export function applyAccountRisk(trades, history) {
+  for (const t of trades) {
+    if (t.planned_risk_rec === undefined) t.planned_risk_rec = t.planned_risk_pct;
+    const p = history.length && t.open_time != null ? plannedRiskAt(history, t.account_id, t.open_time) : null;
+    t.planned_risk_pct = p ?? t.planned_risk_rec;
+    t.planned_risk_source = p != null ? 'account' : 'recommended';
+  }
+  return trades;
+}
+
 // The target in R, net of commission like every R in the journal, against the initial stop (which defines 1R).
 // now: the latest target (follows TP moves; null once the target is removed), first: the target at entry.
 export function targetR(t) {
@@ -76,7 +96,7 @@ export function ideasByAccount(trades) {
   return [...m.values()].map(g => {
     const first = g.fills.reduce((a, b) => ((b.open_time ?? Infinity) < (a.open_time ?? Infinity) ? b : a));
     const risks = g.fills.filter(f => f.risk_pct != null);
-    return { ...g, risk_pct: risks.length ? risks.reduce((a, f) => a + f.risk_pct, 0) : null, planned_risk_pct: first.planned_risk_pct };
+    return { ...g, risk_pct: risks.length ? risks.reduce((a, f) => a + f.risk_pct, 0) : null, planned_risk_pct: first.planned_risk_pct, planned_risk_source: first.planned_risk_source };
   });
 }
 

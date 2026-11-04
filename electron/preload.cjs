@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('ledger', {
   saveTag: t => invoke('tags:save', t),
   reorderTags: ids => invoke('tags:reorder', ids),
   updateAccount: a => invoke('account:update', a),
+  setAccountRisk: r => invoke('account:setRisk', r),
+  removeAccountRisk: id => invoke('account:removeRisk', id),
   saveShot: (data, ext) => invoke('shot:save', { data, ext }),
   shotFromClipboard: () => invoke('shot:fromClipboard'),
   attachShot: (tradeIds, file, phase) => invoke('shot:attach', { tradeIds, file, phase }),

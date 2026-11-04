@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { api, accountLabel, fDateTime, eaStatus } from '../lib.js';
+import { api, accountLabel, fDateTime, fDate, fPct, eaStatus } from '../lib.js';
 import { Card, PageHead, NumField } from '../components/ui.jsx';
 import AiSettings from './AiSettings.jsx';
 import { compareVersions } from '../../shared/alerts.js';
@@ -47,9 +47,9 @@ export default function Settings({ m, reload, toast, now }) {
 
         <TagEditor m={m} reload={reload} />
 
-        <Card title="Accounts" sub="registered automatically by the EA or an import">
+        <Card title="Accounts" sub="registered automatically by the EA or an import · planned risk per trade for each">
           {m.accounts.length === 0 && <div className="note">No accounts yet.</div>}
-          {m.accounts.map(a => <AccountRow key={a.id} a={a} reload={reload} />)}
+          {m.accounts.map(a => <AccountRow key={a.id} a={a} plans={(m.accountRisk || []).filter(r => r.account_id === a.id)} rec={m.rec} reload={reload} />)}
         </Card>
 
         <MT5 m={m} info={info} now={now} toast={toast} />
@@ -212,17 +212,58 @@ function TagEditor({ m, reload }) {
   );
 }
 
-function AccountRow({ a, reload }) {
+function AccountRow({ a, plans, rec, reload }) {
   return (
     <div className="set-row">
       <div>
         <div className="t">{accountLabel(a)}</div>
         <div className="h">{a.broker || 'Unknown broker'} · login {a.login}{a.server ? ` · ${a.server}` : ''} · {a.currency || '?'} · {a.trade_mode || 'type unknown'} · {a.trade_count} trades</div>
+        <RiskPlan a={a} plans={plans} rec={rec} reload={reload} />
       </div>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
         <input className="input" style={{ width: 220, fontFamily: 'var(--sans)' }} placeholder="Display name, e.g. Fusion personal" defaultValue={a.name || ''}
           onBlur={async e => { if (e.target.value !== (a.name || '')) { await api.updateAccount({ id: a.id, name: e.target.value.trim() }); reload(); } }} />
         <label className="toggle"><input type="checkbox" checked={!!a.active} onChange={async e => { await api.updateAccount({ id: a.id, active: e.target.checked }); reload(); }} />active</label>
+      </div>
+    </div>
+  );
+}
+
+// One account's planned risk per trade, dated. R is still measured from each trade's stop; the plan is what its risk is
+// checked against (entry prompt, open trades, Trade review, Execution's "risk on plan"). A value applies to trades
+// opened from its day on; earlier trades keep what they had.
+const ymdOf = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function RiskPlan({ a, plans, rec, reload }) {
+  const [pct, setPct] = useState('');
+  const [from, setFrom] = useState(() => ymdOf(Date.now()));
+  const now = Date.now();
+  const current = [...plans].reverse().find(p => p.from_time <= now);
+  const ok = Number(pct) > 0 && Number(pct) <= 20 && !!from;
+  const add = async () => {
+    if (!ok) return;
+    await api.setAccountRisk({ account_id: a.id, from_time: new Date(from + 'T00:00:00').getTime(), risk_pct: Number(pct) });
+    setPct(''); reload();
+  };
+  const remove = async p => {
+    if (!confirm(`Remove ${fPct(p.risk_pct, 2)} from ${fDate(p.from_time)}? Trades from that day go back to the value before it.`)) return;
+    await api.removeAccountRisk(p.id); reload();
+  };
+  return (
+    <div className="risk-plan">
+      <div className="h">
+        Planned risk per trade: {current ? <b>{fPct(current.risk_pct, 2)}</b> : <>the recommended {fPct(rec.perTrade, 2)}</>}
+        {plans.map(p => (
+          <span key={p.id} className="plan-chip" title={p.from_time > now ? 'starts later' : 'trades opened from this day on'}>
+            {fPct(p.risk_pct, 2)} from {fDate(p.from_time)}<button onClick={() => remove(p)} title="Remove">✕</button>
+          </span>
+        ))}
+      </div>
+      <div className="risk-set">
+        <input className="input" type="number" step="0.01" min="0.01" max="20" placeholder="0.5" value={pct} style={{ width: 90 }}
+          onChange={e => setPct(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') add(); }} />
+        <span className="muted">% from</span>
+        <input className="input" type="date" value={from} style={{ width: 150 }} onChange={e => setFrom(e.target.value)} />
+        <button className="btn ghost small" disabled={!ok} onClick={add}>Set</button>
       </div>
     </div>
   );
