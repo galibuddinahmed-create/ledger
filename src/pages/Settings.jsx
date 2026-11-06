@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { api, accountLabel, fDateTime, fDate, fPct, eaStatus } from '../lib.js';
+import { api, accountLabel, fDateTime, fDate, fPct, fMoney, eaStatus } from '../lib.js';
 import { Card, PageHead, NumField } from '../components/ui.jsx';
 import AiSettings from './AiSettings.jsx';
 import { compareVersions } from '../../shared/alerts.js';
@@ -229,39 +229,48 @@ function AccountRow({ a, plans, rec, reload }) {
   );
 }
 
-// One account's planned risk per trade, dated. R is still measured from each trade's stop; the plan is what its risk is
+// One account's planned risk per trade, dated: a % of the balance at entry or a fixed amount (commission included, like R). R is still measured from each trade's stop; the plan is what its risk is
 // checked against (entry prompt, open trades, Trade review, Execution's "risk on plan"). A value applies to trades
 // opened from its day on; earlier trades keep what they had.
 const ymdOf = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 function RiskPlan({ a, plans, rec, reload }) {
-  const [pct, setPct] = useState('');
+  const [val, setVal] = useState('');
+  const [unit, setUnit] = useState('pct');
   const [from, setFrom] = useState(() => ymdOf(Date.now()));
   const now = Date.now();
+  const ccy = a.currency || 'USD', sign = ccy === 'USD' ? '$' : ccy;   // as fMoney writes it
+  const fPlan = p => (p.risk_money != null ? fMoney(p.risk_money, ccy).replace('+', '') : fPct(p.risk_pct, 2));
   const current = [...plans].reverse().find(p => p.from_time <= now);
-  const ok = Number(pct) > 0 && Number(pct) <= 20 && !!from;
+  const v = Number(val);
+  const ok = v > 0 && (unit === 'money' || v <= 20) && !!from;
   const add = async () => {
     if (!ok) return;
-    await api.setAccountRisk({ account_id: a.id, from_time: new Date(from + 'T00:00:00').getTime(), risk_pct: Number(pct) });
-    setPct(''); reload();
+    await api.setAccountRisk({ account_id: a.id, from_time: new Date(from + 'T00:00:00').getTime(), ...(unit === 'money' ? { risk_money: v } : { risk_pct: v }) });
+    setVal(''); reload();
   };
   const remove = async p => {
-    if (!confirm(`Remove ${fPct(p.risk_pct, 2)} from ${fDate(p.from_time)}? Trades from that day go back to the value before it.`)) return;
+    if (!confirm(`Remove ${fPlan(p)} from ${fDate(p.from_time)}? Trades from that day go back to the value before it.`)) return;
     await api.removeAccountRisk(p.id); reload();
   };
   return (
     <div className="risk-plan">
       <div className="h">
-        Planned risk per trade: {current ? <b>{fPct(current.risk_pct, 2)}</b> : <>the recommended {fPct(rec.perTrade, 2)}</>}
+        Planned risk per trade: {current ? <b>{fPlan(current)}</b> : <>the recommended {fPct(rec.perTrade, 2)}</>}
+        {current?.risk_money != null && a.balance > 0 && <> (about {fPct(current.risk_money / a.balance * 100, 2)} of today's balance)</>}
         {plans.map(p => (
           <span key={p.id} className="plan-chip" title={p.from_time > now ? 'starts later' : 'trades opened from this day on'}>
-            {fPct(p.risk_pct, 2)} from {fDate(p.from_time)}<button onClick={() => remove(p)} title="Remove">✕</button>
+            {fPlan(p)} from {fDate(p.from_time)}<button onClick={() => remove(p)} title="Remove">✕</button>
           </span>
         ))}
       </div>
       <div className="risk-set">
-        <input className="input" type="number" step="0.01" min="0.01" max="20" placeholder="0.5" value={pct} style={{ width: 90 }}
-          onChange={e => setPct(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') add(); }} />
-        <span className="muted">% from</span>
+        <div className="seg sm" title="A % of the balance at entry, or a fixed amount per trade (commission included, like R)">
+          {[['pct', '%'], ['money', sign]].map(([u, l]) => <button key={u} className={unit === u ? 'on' : ''} onClick={() => setUnit(u)}>{l}</button>)}
+        </div>
+        <input className="input" type="number" step={unit === 'pct' ? '0.01' : '1'} min="0.01" max={unit === 'pct' ? '20' : undefined}
+          placeholder={unit === 'pct' ? '0.5' : '125'} value={val} style={{ width: 90 }}
+          onChange={e => setVal(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') add(); }} />
+        <span className="muted">{unit === 'pct' ? '%' : `${ccy} per trade`} from</span>
         <input className="input" type="date" value={from} style={{ width: 150 }} onChange={e => setFrom(e.target.value)} />
         <button className="btn ghost small" disabled={!ok} onClick={add}>Set</button>
       </div>

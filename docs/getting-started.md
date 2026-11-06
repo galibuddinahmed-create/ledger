@@ -82,8 +82,8 @@ Ledger still shows as open but the report shows closed are closed.
 In **Settings**, edit your confirmation tags, setup tags and rules. Set N (max trades open at once per account)
 and the test size. The defaults come from your mockup and are placeholders.
 
-If you size an account differently on purpose (say a prop account at 0.13% and a personal one at 0.5%), set each
-account's **planned risk per trade** in **Settings → Accounts**, from the day it started. Ledger then checks each trade's
+If you size an account differently on purpose (say a prop account at $125 a trade and a personal one at 0.5%), set
+each account's **planned risk per trade** in **Settings → Accounts**, as a % or a $ amount, from the day it started. Ledger then checks each trade's
 risk against that account's plan instead of the recommendation. A later change applies from its own day on. R is still
 measured from each trade's stop.
 

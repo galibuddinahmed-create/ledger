@@ -1,10 +1,11 @@
-// Planned risk per account, dated (1.12.0). R is still measured from each trade's stop.
+// Planned risk per account, dated (1.12.0), as a % or a fixed amount (1.13.0). R is still measured from each trade's stop.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { plannedRiskAt, applyAccountRisk, ideasByAccount } from '../shared/decisions.js';
+import { planAt, applyAccountRisk, ideasByAccount } from '../shared/decisions.js';
+import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../electron/db.js';
 import { Ingestor } from '../electron/ingest.js';
 import { loadJournal } from '../shared/journal-read.js';
@@ -18,12 +19,13 @@ test('a trade uses the plan in force on the day it opened', () => {
     { account_id: 1, from_time: day(10), risk_pct: 0.25 },
     { account_id: 2, from_time: day(5), risk_pct: 0.5 },
   ];
-  assert.equal(plannedRiskAt(history, 1, day(1)), 0.13, 'from midnight of the chosen day');
-  assert.equal(plannedRiskAt(history, 1, day(9, 23)), 0.13);
-  assert.equal(plannedRiskAt(history, 1, day(10, 9)), 0.25);
-  assert.equal(plannedRiskAt(history, 1, day(0, 23)), null, 'before the first entry');
-  assert.equal(plannedRiskAt(history, 2, day(3)), null, 'other accounts keep their own');
-  assert.equal(plannedRiskAt(history, 3, day(20)), null);
+  const at = (a, t) => planAt(history, a, t)?.risk_pct ?? null;
+  assert.equal(at(1, day(1)), 0.13, 'from midnight of the chosen day');
+  assert.equal(at(1, day(9, 23)), 0.13);
+  assert.equal(at(1, day(10, 9)), 0.25);
+  assert.equal(at(1, day(0, 23)), null, 'before the first entry');
+  assert.equal(at(2, day(3)), null, 'other accounts keep their own');
+  assert.equal(at(3, day(20)), null);
 
   const trades = [
     { id: 1, account_id: 1, open_time: day(0, 12), planned_risk_pct: 0.73 },
@@ -68,5 +70,39 @@ test('plans are stored per account and dated; risk on plan follows them', () => 
 
   store.removeAccountRisk(store.listAccountRisk()[0].id);
   assert.equal(store.listTrades()[1].planned_risk_source, 'recommended');
+  store.close();
+});
+
+test("a fixed amount per trade is checked as a % of each trade's balance", () => {
+  const history = [{ account_id: 1, from_time: day(1), risk_money: 125, risk_pct: null }];
+  const trades = [
+    { id: 1, account_id: 1, open_time: day(2), planned_risk_pct: 0.73, balance_at_entry: 92883.62, risk_total: 122.77, risk_pct: 0.132 },
+    { id: 2, account_id: 1, open_time: day(3), planned_risk_pct: 0.73, balance_at_entry: 100000, risk_total: 250, risk_pct: 0.25 },
+    { id: 3, account_id: 1, open_time: day(4), planned_risk_pct: 0.73, balance_at_entry: null },
+  ];
+  applyAccountRisk(trades, history);
+  assert.equal(trades[0].planned_risk_money, 125);
+  assert.ok(Math.abs(trades[0].planned_risk_pct - 125 / 92883.62 * 100) < 1e-12);
+  assert.ok(Math.abs(trades[1].planned_risk_pct - 0.125) < 1e-12, 'the same $125 is a smaller % of a bigger balance');
+  assert.equal(trades[2].planned_risk_pct, null, 'no balance, no %: nothing is flagged');
+  const idea = ideasByAccount([{ ...trades[1], decision_id: 5 }])[0];
+  assert.equal(idea.planned_risk_money, 125);
+  assert.equal(idea.risk_total, 250, "the idea's risk in money, for the entry prompt");
+});
+
+test('a 1.12.0 journal keeps its % plans when a plan can be a fixed amount', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ledger-plan6-'));
+  new Store(dir).close();
+  const db = new DatabaseSync(path.join(dir, 'ledger.db'));   // put the table back the way schema 6 had it
+  db.exec(`DROP TABLE account_risk; CREATE TABLE account_risk(id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, from_time INTEGER NOT NULL,
+    risk_pct REAL NOT NULL, created_at INTEGER, UNIQUE(account_id, from_time)); INSERT INTO account_risk VALUES(1, 3, 1000, 0.13, 5);
+    UPDATE meta SET value='6' WHERE key='schema';`);
+  db.close();
+  const store = new Store(dir);
+  assert.deepEqual(store.listAccountRisk().map(r => [r.id, r.account_id, r.from_time, r.risk_pct, r.risk_money]), [[1, 3, 1000, 0.13, null]]);
+  store.setAccountRisk({ account_id: 3, from_time: 2000, risk_money: 125 });
+  store.setAccountRisk({ account_id: 3, from_time: 1000, risk_money: 100, risk_pct: 0.5 });   // switching a day to $ clears its %
+  assert.deepEqual(store.listAccountRisk().map(r => [r.from_time, r.risk_pct, r.risk_money]), [[1000, null, 100], [2000, null, 125]]);
+  assert.equal(store.get("SELECT value FROM meta WHERE key='schema'").value, '7');
   store.close();
 });

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { DEFAULT_SETTINGS } from '../shared/defaults.js';
 import { loadTrades, ALERTS_SQL, ALERT_SHOTS_SQL, alertFromRow, withAlertShots } from '../shared/journal-read.js';
 
-const SCHEMA_VERSION = 6; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account
+const SCHEMA_VERSION = 7; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account · 7: …as a $ amount or a %
 
 export { DEFAULT_SETTINGS };
 
@@ -150,12 +150,14 @@ CREATE TABLE IF NOT EXISTS alert_screenshots(
   created_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_alert_shots ON alert_screenshots(alert_id);
--- planned risk per trade for one account, in force from from_time (local midnight of the chosen day) until the next entry
+-- planned risk per trade for one account, in force from from_time (local midnight of the chosen day) until the next entry:
+-- either a % of the balance at entry (risk_pct) or a fixed amount in the account's currency (risk_money), commission included
 CREATE TABLE IF NOT EXISTS account_risk(
   id INTEGER PRIMARY KEY,
   account_id INTEGER NOT NULL,
   from_time INTEGER NOT NULL,
-  risk_pct REAL NOT NULL,
+  risk_pct REAL,
+  risk_money REAL,
   created_at INTEGER,
   UNIQUE(account_id, from_time)
 );
@@ -215,6 +217,13 @@ export class Store {
     if (!cols.has('confidence')) this.db.exec('ALTER TABLE trades ADD COLUMN confidence INTEGER');
     if (!cols.has('commission_est')) this.db.exec('ALTER TABLE trades ADD COLUMN commission_est REAL');
     if (!cols.has('risk_total')) this.db.exec('ALTER TABLE trades ADD COLUMN risk_total REAL');
+    // 7: a plan can be a fixed amount; schema 6 had risk_pct NOT NULL, so the (small) table is rebuilt with its rows
+    const riskCols = new Set(this.db.prepare('PRAGMA table_info(account_risk)').all().map(c => c.name));
+    if (!riskCols.has('risk_money')) this.tx(() => this.db.exec(`ALTER TABLE account_risk RENAME TO account_risk_6;
+      CREATE TABLE account_risk(id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, from_time INTEGER NOT NULL,
+        risk_pct REAL, risk_money REAL, created_at INTEGER, UNIQUE(account_id, from_time));
+      INSERT INTO account_risk(id, account_id, from_time, risk_pct, created_at) SELECT id, account_id, from_time, risk_pct, created_at FROM account_risk_6;
+      DROP TABLE account_risk_6;`));
     // 4: reasons for rejected scanner alerts, added once to journals that existed before
     if (v > 0 && v < 4) this.seedRejectReasons();
     if (v < SCHEMA_VERSION) this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema',?)").run(String(SCHEMA_VERSION));
@@ -272,9 +281,11 @@ export class Store {
   }
   // Planned risk per trade, per account, dated: a trade uses the entry in force when it opened (see journal-read.js).
   listAccountRisk() { return this.all('SELECT * FROM account_risk ORDER BY account_id, from_time'); }
-  setAccountRisk({ account_id, from_time, risk_pct }) {
-    this.run(`INSERT INTO account_risk(account_id, from_time, risk_pct, created_at) VALUES(?,?,?,?)
-      ON CONFLICT(account_id, from_time) DO UPDATE SET risk_pct=excluded.risk_pct`, [account_id, from_time, risk_pct, Date.now()]);
+  // Either risk_pct (% of the balance at entry) or risk_money (a fixed amount); the other is cleared.
+  setAccountRisk({ account_id, from_time, risk_pct = null, risk_money = null }) {
+    if (risk_money != null) risk_pct = null;
+    this.run(`INSERT INTO account_risk(account_id, from_time, risk_pct, risk_money, created_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(account_id, from_time) DO UPDATE SET risk_pct=excluded.risk_pct, risk_money=excluded.risk_money`, [account_id, from_time, risk_pct, risk_money, Date.now()]);
   }
   removeAccountRisk(id) { this.run('DELETE FROM account_risk WHERE id=?', [id]); }
   updateAccount({ id, name, active, kind }) {

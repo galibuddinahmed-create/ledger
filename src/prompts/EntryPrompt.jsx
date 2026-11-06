@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { api, fPct, fPrice, fTime, accountLabel, CONFIDENCE_OPTIONS } from '../lib.js';
+import { api, fPct, fPrice, fTime, fMoney, accountLabel, CONFIDENCE_OPTIONS } from '../lib.js';
 import { Chips, ShotDrop } from '../components/ui.jsx';
 import { JOURNAL_TIMEFRAMES, timeframeFromComment } from '../../shared/symbols.js';
 import { ideasByAccount } from '../../shared/decisions.js';
@@ -47,7 +47,10 @@ export default function EntryPrompt({ m, decisionId, queued, onClose, toast }) {
     if (openRisk > rec.budget * 1.0001) warnings.push(<><b>{name}:</b> total open risk {fPct(openRisk, 2)} is above the budget of {fPct(rec.budget, 2)}.</>);
     // against the account's own plan when one is set (Settings → Accounts), else the recommendation
     const own = idea.planned_risk_source === 'account', plan = own ? idea.planned_risk_pct : rec.perTrade;
-    if (idea.risk_pct != null && idea.risk_pct > plan * 1.1) warnings.push(<><b>{name}:</b> this trade risks {fPct(idea.risk_pct, 2)}{idea.fills.length > 1 ? ` across ${idea.fills.length} fills` : ''}, above {own ? 'your plan for this account of' : 'the recommended'} {fPct(plan, 2)} per trade.</>);
+    const cash = own && idea.planned_risk_money != null, ccy = m.acctById.get(f.account_id)?.currency;
+    const amt = v => fMoney(v, ccy).replace('+', '');
+    const over = cash ? idea.risk_total != null && idea.risk_total > idea.planned_risk_money * 1.1 : idea.risk_pct != null && plan != null && idea.risk_pct > plan * 1.1;
+    if (over) warnings.push(<><b>{name}:</b> this trade risks {cash ? amt(idea.risk_total) : fPct(idea.risk_pct, 2)}{idea.fills.length > 1 ? ` across ${idea.fills.length} fills` : ''}, above {own ? 'your plan for this account of' : 'the recommended'} {cash ? amt(idea.planned_risk_money) : fPct(plan, 2)} per trade.</>);
     if (idea.fills.some(x => x.sl_initial == null)) warnings.push(<><b>{name}:</b> no stop loss yet, so risk and R can't be measured. Set a stop in MT5.</>);
   }
 

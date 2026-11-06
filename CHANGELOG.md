@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.13.0 — 2026-11-06
+- **An account's planned risk can be a fixed amount** (Settings → Accounts, the new **% / $** switch): e.g. FTMO $125 per
+  trade, Fusion 0.5%. Like a % plan it is dated, and a new value applies from its day on. The amount includes
+  commission, like R; each trade is checked against it (entry prompt warning, open trades, Trade review,
+  *Risk on plan*), and Settings shows what it is as a % of today's balance.
+- R is still measured from each trade's own stop.
+- Journal schema 7: plans already set as a % are kept.
+
 ## 1.12.0 — 2026-11-04
 - **Planned risk per account** (Settings → Accounts): set each account's risk per trade, e.g. FTMO 0.13% and Fusion
   0.5%, from a chosen day. A new value applies to trades opened from that day on; earlier trades keep what they had,
