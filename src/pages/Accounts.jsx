@@ -1,16 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import { summarize } from '../../shared/stats.js';
-import { api, fR, fPct, fNum, fMoney, fRange, cls, accountLabel, plural, fDateTime, eaStatus } from '../lib.js';
+import { api, fR, fPct, fNum, fMoney, fRange, cls, accountLabel, plural, fDateTime, eaStatus, isArchived } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis } from '../components/ui.jsx';
 import { equityConfig } from '../components/charts.js';
 
 // Per-account view: the only place dollar figures appear, since accounts differ in size and currency.
 export default function Accounts({ m, now, reload }) {
   const c = useColors();
-  const [sel, setSel] = useState(m.accounts[0]?.id ?? null);
+  const [pick, setSel] = useState(null);
+  const [showArchived, setShowArchived] = useState(() => !m.liveAccounts.length);
   const terms = eaStatus(m.terminals, now);
+  const rows = showArchived ? [...m.liveAccounts, ...m.archivedAccounts] : m.liveAccounts;
+  const sel = rows.some(x => x.id === pick) ? pick : rows[0]?.id ?? null;   // the first one shown until one is picked
   const a = m.acctById.get(sel);
-  const ts = useMemo(() => m.trades.filter(t => t.account_id === sel && t.status === 'closed').sort((x, y) => (x.close_time ?? 0) - (y.close_time ?? 0)), [m.trades, sel]);
+  // an archived account's own history shows here even when its trades are left out of the statistics
+  const all = m.allTrades || m.trades;
+  const ts = useMemo(() => all.filter(t => t.account_id === sel && t.status === 'closed').sort((x, y) => (x.close_time ?? 0) - (y.close_time ?? 0)), [all, sel]);
+  const leftOut = isArchived(a) && m.settings.archivedInStats === false;
   const rs = useMemo(() => ts.filter(t => t.r_multiple != null).map(t => t.r_multiple), [ts]);
   const s = useMemo(() => summarize(rs, { B: 3000 }), [rs]);
   const net = ts.reduce((x, t) => x + (t.net_pnl || 0), 0);
@@ -39,25 +45,30 @@ export default function Accounts({ m, now, reload }) {
           <div className="scroll">
             <table className="rows-click">
               <thead><tr><th>Account</th><th>Broker</th><th>Login</th><th>Type</th><th>Ccy</th><th className="num">Balance</th><th className="num">Trades</th><th>EA</th><th>Status</th></tr></thead>
-              <tbody>{m.accounts.map(x => {
+              <tbody>{rows.map(x => {
                 const t = terms.find(tm => tm.account_id === x.id);
                 return (
-                  <tr key={x.id} className={x.id === sel ? 'sel' : ''} onClick={() => setSel(x.id)}>
+                  <tr key={x.id} className={(x.id === sel ? 'sel' : '') + (isArchived(x) ? ' archived' : '')} onClick={() => setSel(x.id)}>
                     <td>{accountLabel(x)}</td><td className="muted trunc">{x.broker || '—'}</td><td title={x.server || ''}>{x.login}</td>
                     <td>{x.trade_mode || '—'}</td><td>{x.currency || '—'}</td>
                     <td className="num">{x.balance != null ? x.balance.toLocaleString('en-US', { maximumFractionDigits: 0 }) : '—'}</td><td className="num">{x.trade_count}</td>
                     <td>{t ? <span className="conn"><span className={'dot ' + (t.connected ? 'on' : 'off')} />{t.connected ? 'connected' : 'last seen ' + fDateTime(t.last_seen)}</span> : <span className="muted">never</span>}</td>
-                    <td>{x.active ? 'active' : <span className="muted">inactive</span>}</td>
+                    <td>{isArchived(x) ? 'archived' : 'in use'}</td>
                   </tr>
                 );
               })}</tbody>
             </table>
           </div>
-          <div className="note" style={{ marginTop: 10 }}>Rename accounts or mark them inactive in Settings → Accounts.</div>
+          <div className="note" style={{ marginTop: 10 }}>
+            {m.archivedAccounts.length > 0 && <><button className="link" style={{ paddingLeft: 0 }} onClick={() => setShowArchived(!showArchived)}>
+              {showArchived ? '▾ Hide' : '▸ Show'} archived accounts ({m.archivedAccounts.length})</button>{' · '}</>}
+            Rename or archive accounts in Settings → Accounts.
+          </div>
         </Card>
 
         {a && (
           <>
+            {isArchived(a) && <div className="note">{accountLabel(a)} is archived. Its trades {leftOut ? 'are left out of' : 'still count in'} the statistics (Settings → Accounts).</div>}
             <Tiles big>
               <Tile l="Net P/L" v={fMoney(net, a.currency)} c={cls(net)} d={`${plural(ts.length, 'closed trade')}`} />
               <Tile l="Costs paid" v={fMoney(costs, a.currency)} c="neg" d="commission, swap, fees" />

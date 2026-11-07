@@ -148,7 +148,9 @@ export default function App() {
   const terms = eaStatus(model.terminals, now).filter(t => t.last_seen && now - t.last_seen < 14 * 86400000);
   const connected = terms.filter(t => t.connected);
   const opts = {
-    accounts: model.accounts.map(a => ({ value: a.id, label: accountLabel(a) })),
+    // accounts in use, then archived ones that still have trades in the statistics
+    accounts: [...model.liveAccounts.map(a => ({ value: a.id, label: accountLabel(a) })),
+      ...model.archivedAccounts.filter(a => model.trades.some(t => t.account_id === a.id)).map(a => ({ value: a.id, label: `${accountLabel(a)} (archived)` }))],
     markets: [...new Set(model.trades.map(t => t.market).filter(Boolean))].sort().map(m => ({ value: m, label: m })),
     symbols: [...new Set(model.trades.map(t => t.symbol_norm))].sort().map(s => ({ value: s, label: s })),
     setups: model.tags.filter(t => t.kind === 'setup').map(t => ({ value: t.id, label: t.name + (t.archived ? ' (archived)' : '') })),

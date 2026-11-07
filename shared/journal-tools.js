@@ -8,6 +8,7 @@ import { SESSION_IDS, SESSION_LABEL, SESSION_HELP, sessionId, passesClock } from
 import { COMPARE_MODES, compareBy, headToHead } from './compare.js';
 import { exposureLegs } from './symbols.js';
 import { costSummary, sharedPairs, sameIdeas, byStopSize, bySymbol } from './costs.js';
+import { countedTrades, isArchived } from './journal-read.js';
 import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowth, accountPeriodReturns } from './growth.js';
 import { analysePatterns, analyseOptional, CONF_BAND_LABEL } from './patterns.js';
 import { riskOfRuin, defaultHorizon } from './ruin.js';
@@ -75,6 +76,14 @@ function applyFilters(j, f = {}) {
 
 const describeFilter = f => (f && Object.keys(f).length ? f : 'none: all accounts and markets combined');
 const acctName = (j, id) => { const a = j.accounts.find(x => x.id === id); return a ? a.name || `${(a.broker || '').split(' ')[0] || 'Account'} ${a.login}` : '?'; };
+// Accounts archived in Settings (no longer in use) and whether their trades count, for the summary.
+function archivedNote(j) {
+  const gone = j.accounts.filter(isArchived);
+  if (!gone.length) return {};
+  const counted = j.settings.archivedInStats !== false;
+  return { archived_accounts: { accounts: gone.map(a => acctName(j, a.id)), fills: j.trades.filter(t => gone.some(a => a.id === t.account_id)).length,
+    counted_in_statistics: counted, note: counted ? 'No longer in use; their trades still count in every statistic.' : 'No longer in use; left out of every statistic (Settings: Count archived accounts in the statistics is off).' } };
+}
 const tagName = (j, id) => j.tags.find(t => t.id === id)?.name ?? '?';
 
 function sliceOut(rows, minN, label = k => k) {
@@ -154,7 +163,8 @@ export function toolDefs({ screenshots = false } = {}) {
 // journal: { trades, accounts, tags, settings }. opts: { shareNotes, shareScreenshots, extras(id) -> {deals, sltp} }.
 // Returns a plain JSON-serialisable object, or for screenshots { screenshot: { file, phase } }.
 export function runTool(journal, name, input = {}, opts = {}) {
-  const j = journal, S = j.settings, minN = S.minSample;
+  // archived accounts' trades leave every statistic when Settings says so (as in the app); journal.trades keeps them
+  const j = { ...journal, trades: countedTrades(journal.trades, journal.accounts, journal.settings) }, S = j.settings, minN = S.minSample;
   const filters = input?.filters || {};
   const notesOn = !!opts.shareNotes;
 
@@ -173,6 +183,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
         incomplete_context: ft.filter(t => t.context === 'pending').length,
         imported_without_context: ft.filter(t => t.context === 'none').length,
         first_decision: iso(times[0]), last_decision: iso(times[times.length - 1]),
+        ...archivedNote(journal),
         risk_adjusted: (() => {
           const ra = riskAdjusted(decs.map(d => d.r), { firstTime: times[0], lastTime: times[times.length - 1], times: decs.map(d => d.close_time || d.open_time) });
           return {
@@ -209,10 +220,10 @@ export function runTool(journal, name, input = {}, opts = {}) {
     }
 
     case 'get_trade': {
-      const t = j.trades.find(x => x.id === input.trade_id);
+      const t = journal.trades.find(x => x.id === input.trade_id);
       if (!t) return { error: `No trade with id ${input.trade_id}` };
       const ex = opts.extras ? opts.extras(t.id) : {};
-      const siblings = t.decision_id ? j.trades.filter(x => x.decision_id === t.decision_id && x.id !== t.id) : [];
+      const siblings = t.decision_id ? journal.trades.filter(x => x.decision_id === t.decision_id && x.id !== t.id) : [];
       return {
         id: t.id, decision_id: t.decision_id, account: acctName(j, t.account_id), broker: t.account_broker, source: t.source,
         symbol: t.symbol, symbol_normalised: t.symbol_norm, market: t.market, direction: t.direction, volume: t.volume, status: t.status,
@@ -369,7 +380,8 @@ export function runTool(journal, name, input = {}, opts = {}) {
     case 'get_rejected_trades': {
       const alerts = j.alerts || [];
       if (!alerts.length) return { alerts: 0, note: 'No scanner alerts in the journal yet: Ledger reads SmaEngulfScanner\'s alert log (Common\\Files\\SmaEngulfScanner\\<server>_alerts.csv) when the scanner\'s alert log is on.' };
-      const setups = setupsOf(matchAlerts(alerts, j.trades, { before: S.alertsBeforeMin, after: S.alertsAfterMin }));
+      // every trade answers an alert, an archived account's too
+      const setups = setupsOf(matchAlerts(alerts, journal.trades, { before: S.alertsBeforeMin, after: S.alertsAfterMin }));
       const closed = j.trades.filter(t => t.status === 'closed');
       const typical = typicalTarget(closed), kOf = commissionRatios(closed);
       const T = Number(input.target_stops) > 0 ? Number(input.target_stops) : (S.alertsTarget > 0 ? S.alertsTarget : typical);
@@ -449,7 +461,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
           if (!ts.length) return null;
           const sl = ts.filter(t => t.slippage_pips != null);
           const costsR = ts.filter(t => riskOf(t) > 0).map(t => ((t.commission || 0) + (t.swap || 0) + (t.fee || 0)) / riskOf(t));
-          return { account: acctName(j, a.id), broker: a.broker, fills: ts.length, avg_slippage_pips: sl.length ? r3(mean(sl.map(t => t.slippage_pips))) : null,
+          return { account: acctName(j, a.id), ...(isArchived(a) ? { archived: true } : {}), broker: a.broker, fills: ts.length, avg_slippage_pips: sl.length ? r3(mean(sl.map(t => t.slippage_pips))) : null,
             slippage_n: sl.length, avg_cost_per_trade_r: r3(mean(costsR)), total_costs_r: r3(sum(costsR)) };
         }).filter(Boolean),
       };
@@ -462,7 +474,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
         const ts = ft.filter(t => t.account_id === a.id), s = costSummary(ts, { seed: 5 + a.id });
         if (!s.n) return null;
         return {
-          account: acctName(j, a.id), broker: a.broker, currency: a.currency, fills: s.n,
+          account: acctName(j, a.id), ...(isArchived(a) ? { archived: true } : {}), broker: a.broker, currency: a.currency, fills: s.n,
           money: { gross_pnl: R(s.gross), commission: R(-s.commission), swap: R(-s.swap), fees: R(-s.fee), paid_costs: R(s.paid), net_pnl: R(s.net),
             winners_gross: R(s.winnersGross), spread_estimate: R(s.spread), entry_slippage_estimate: R(s.slip) },
           paid_costs_pct_of_gross_pnl: s.shareOfGross == null ? (s.n ? 'gross P/L was not a profit' : null) : R(s.shareOfGross),

@@ -7,7 +7,9 @@ import { ShotDrop, Lightbox } from './ui.jsx';
 // answers its alert). `now` moves "waiting" setups on once their 30 minutes have passed.
 export function useAlertSetups(m, now) {
   const { alertsBeforeMin: before, alertsAfterMin: after } = m.settings;
-  return useMemo(() => setupsOf(matchAlerts(m.alerts || [], m.trades, { before, after, now })), [m.alerts, m.trades, before, after, now]);
+  // every trade answers an alert, an archived account's too
+  const trades = m.allTrades || m.trades;
+  return useMemo(() => setupsOf(matchAlerts(m.alerts || [], trades, { before, after, now })), [m.alerts, trades, before, after, now]);
 }
 
 // The target the what-if uses (setting, else Galib's typical one), the commission ratio per symbol, and the reasons.

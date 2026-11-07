@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { api, accountLabel, fDateTime, fDate, fPct, fMoney, eaStatus } from '../lib.js';
+import { api, accountLabel, fDateTime, fDate, fPct, fMoney, eaStatus, isArchived, plural } from '../lib.js';
 import { Card, PageHead, NumField } from '../components/ui.jsx';
 import AiSettings from './AiSettings.jsx';
 import { compareVersions } from '../../shared/alerts.js';
@@ -47,10 +47,7 @@ export default function Settings({ m, reload, toast, now }) {
 
         <TagEditor m={m} reload={reload} />
 
-        <Card title="Accounts" sub="registered automatically by the EA or an import · planned risk per trade for each">
-          {m.accounts.length === 0 && <div className="note">No accounts yet.</div>}
-          {m.accounts.map(a => <AccountRow key={a.id} a={a} plans={(m.accountRisk || []).filter(r => r.account_id === a.id)} rec={m.rec} reload={reload} />)}
-        </Card>
+        <Accounts m={m} reload={reload} save={save} />
 
         <MT5 m={m} info={info} now={now} toast={toast} />
 
@@ -212,7 +209,55 @@ function TagEditor({ m, reload }) {
   );
 }
 
-function AccountRow({ a, plans, rec, reload }) {
+// Accounts in use, each with its planned risk; archived ones folded underneath with Restore. Archiving only takes an
+// account out of the lists: its trades stay, and count in the statistics unless the switch below says otherwise.
+function Accounts({ m, reload, save }) {
+  const [showArchived, setShowArchived] = useState(false);
+  const live = m.accounts.filter(a => !isArchived(a)), archived = m.accounts.filter(isArchived);
+  const counted = m.settings.archivedInStats !== false;
+  const tradesOf = id => (m.allTrades || m.trades).filter(t => t.account_id === id);
+  const archive = async a => {
+    const ts = tradesOf(a.id), open = ts.filter(t => t.status === 'open').length;
+    const msg = [`Archive ${accountLabel(a)}?`,
+      `It leaves the account lists and the Account filter. ${ts.length ? `Its ${plural(ts.length, 'trade')} stay in the journal${counted ? ' and still count in your statistics' : ', left out of the statistics'}.` : 'It has no trades.'}`,
+      open ? `Ledger still shows ${plural(open, 'open trade')} on it.` : null,
+      'Restore it any time under Archived accounts. A new trade on it brings it back by itself.'].filter(Boolean).join('\n\n');
+    if (!confirm(msg)) return;
+    await api.updateAccount({ id: a.id, active: false }); reload();
+  };
+  const restore = async a => { await api.updateAccount({ id: a.id, active: true }); reload(); };
+  return (
+    <Card title="Accounts" sub="registered automatically by the EA or an import · planned risk per trade for each">
+      {live.length === 0 && <div className="note">{archived.length ? 'Every account is archived.' : 'No accounts yet.'}</div>}
+      {live.map(a => <AccountRow key={a.id} a={a} plans={(m.accountRisk || []).filter(r => r.account_id === a.id)} rec={m.rec} reload={reload} onArchive={() => archive(a)} />)}
+      {archived.length > 0 && (
+        <div style={{ marginTop: 14 }}>
+          <button className="link" style={{ paddingLeft: 0 }} onClick={() => setShowArchived(!showArchived)}>
+            {showArchived ? '▾' : '▸'} Archived accounts ({archived.length})
+          </button>
+          {showArchived && archived.map(a => {
+            const ts = tradesOf(a.id), last = Math.max(0, ...ts.map(t => t.close_time || t.open_time || 0));
+            return (
+              <div key={a.id} className="set-row archived">
+                <div>
+                  <div className="t">{accountLabel(a)}</div>
+                  <div className="h">{a.broker || 'Unknown broker'} · login {a.login}{a.server ? ` · ${a.server}` : ''} · {plural(ts.length, 'trade')}{last ? `, the last on ${fDate(last)}` : ''}</div>
+                </div>
+                <button className="btn ghost small" onClick={() => restore(a)}><Icon d={RESTORE} size={13} /> Restore</button>
+              </div>
+            );
+          })}
+          <Row t="Count archived accounts in the statistics" h={counted
+            ? 'On: their trades still count everywhere. Leaving out the accounts that went badly would make your results look better than they were.'
+            : 'Off: every page, Ask AI and the Claude connector leave them out. The Accounts page still shows their own history.'}>
+            <label className="toggle"><input type="checkbox" checked={counted} onChange={e => save({ archivedInStats: e.target.checked })} />{counted ? 'On' : 'Off'}</label></Row>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function AccountRow({ a, plans, rec, reload, onArchive }) {
   return (
     <div className="set-row">
       <div>
@@ -223,7 +268,7 @@ function AccountRow({ a, plans, rec, reload }) {
       <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
         <input className="input" style={{ width: 220, fontFamily: 'var(--sans)' }} placeholder="Display name, e.g. Fusion personal" defaultValue={a.name || ''}
           onBlur={async e => { if (e.target.value !== (a.name || '')) { await api.updateAccount({ id: a.id, name: e.target.value.trim() }); reload(); } }} />
-        <label className="toggle"><input type="checkbox" checked={!!a.active} onChange={async e => { await api.updateAccount({ id: a.id, active: e.target.checked }); reload(); }} />active</label>
+        <button className="btn ghost small" title="For an account you no longer use: it leaves the lists, its trades stay" onClick={onArchive}><Icon d={ARCHIVE} size={13} /> Archive</button>
       </div>
     </div>
   );

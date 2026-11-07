@@ -26,6 +26,17 @@ export function loadTrades(db) {
   return applyAccountRisk(trades, loadAccountRisk(db));
 }
 
+// Archived accounts (accounts.active = 0, archived in Settings → Accounts) leave the account lists. Their trades stay in
+// the journal and count in every statistic unless "Count archived accounts in the statistics" is off; then the app,
+// Ask AI and the connector all leave them out. Counted by default: the accounts that get archived are often the ones
+// that went badly, so dropping them would flatter the results.
+export const isArchived = a => !!a && !a.active;
+export function countedTrades(trades, accounts, settings) {
+  if (settings?.archivedInStats !== false) return trades;
+  const gone = new Set(accounts.filter(isArchived).map(a => a.id));
+  return gone.size ? trades.filter(t => !gone.has(t.account_id)) : trades;
+}
+
 // Each account's dated planned risk per trade. Empty for journals before schema 6.
 export function loadAccountRisk(db) {
   try { return db.prepare('SELECT * FROM account_risk ORDER BY account_id, from_time').all(); } catch { return []; }

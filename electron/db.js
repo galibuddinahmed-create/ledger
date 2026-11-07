@@ -292,6 +292,8 @@ export class Store {
     this.run('UPDATE accounts SET name=COALESCE(?,name), active=COALESCE(?,active), trade_mode=COALESCE(?,trade_mode) WHERE id=?',
       [name ?? null, active == null ? null : (active ? 1 : 0), kind ?? null, id]);
   }
+  // A new trade on an archived account means it's in use again: bring it back. True when it was archived.
+  unarchiveAccount(id) { return this.run('UPDATE accounts SET active=1 WHERE id=? AND active=0', [id]).changes > 0; }
   ensureAccount(a) {
     const login = String(a.login), server = a.server || '';
     let row = this.get('SELECT * FROM accounts WHERE login=? AND server=?', [login, server]);

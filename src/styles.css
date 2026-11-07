@@ -276,6 +276,8 @@ details.daydiary > summary::marker { color: var(--gold); }
 .set-row:last-child { border-bottom: none; }
 .set-row .t { font-size: 13.5px; }
 .set-row .h { font-size: 12px; color: var(--muted); margin-top: 3px; line-height: 1.5; max-width: 62ch; }
+.set-row.archived .t { color: var(--muted); }
+tr.archived td { color: var(--muted); }
 .taglist { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .taglist .note { padding: 12px; }
 .tag-hint { font-size: 12px; color: var(--muted); margin-bottom: 12px; line-height: 1.5; }

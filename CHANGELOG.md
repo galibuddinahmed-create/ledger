@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.15.0 — 2026-11-07
+- **Archive accounts you no longer use** (Settings → Accounts, **Archive** beside each account; it replaces the old
+  *active* tick box). An archived account leaves the account lists: Settings, the Accounts page table, the Account
+  filter and live exposure. Its trades stay in the journal.
+  - They still count in every statistic by default, since leaving out the accounts that went badly would flatter the
+    results. **Count archived accounts in the statistics** (under *Archived accounts*) leaves them out of every page,
+    Ask AI and the Claude connector when turned off.
+  - The Accounts page still shows an archived account's own history (*Show archived accounts*).
+  - **Restore** brings an account back, and so does a new trade on it.
+- Ask AI and the connector see which accounts are archived (`get_summary_stats`, `get_costs`, `get_consistency`).
+- No journal upgrade needed.
+
 ## 1.14.0 — 2026-11-07
 - **Trading costs** (new page under Deeper analysis): what commission, swap, fees and the spread cost on each account,
   and how much of your gross profit they take.

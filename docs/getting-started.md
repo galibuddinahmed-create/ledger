@@ -87,6 +87,12 @@ each account's **planned risk per trade** in **Settings → Accounts**, as a % o
 risk against that account's plan instead of the recommendation. A later change applies from its own day on. R is still
 measured from each trade's stop.
 
+When you stop using an account (a challenge that ended, an account you closed), click **Archive** beside it in
+**Settings → Accounts**. It leaves the account lists and the Account filter; its trades stay in the journal and still
+count in your statistics, since leaving out the accounts that went badly would flatter your results. To leave them out
+anyway, turn off **Count archived accounts in the statistics** under *Archived accounts*. **Restore** brings an account
+back, and a new trade on it brings it back by itself.
+
 ## Where things are
 
 | Screen | Answers |
@@ -98,7 +104,7 @@ measured from each trade's stop.
 | 4 Is my curve normal? | Recent results vs expected range, drawdown and streak tests, Monte Carlo |
 | Trade review & diary | Calendar, each day's trades, scanner alerts and diary; one trade at a time with its screenshot beside the details |
 | Rejected trades | Every SmaEngulfScanner alert as taken or rejected (live), your reasons and screenshots, and whether your rejections save or cost R |
-| Accounts | Dollar P/L and balance per account |
+| Accounts | Dollar P/L and balance per account (archived ones under *Show archived accounts*) |
 | Returns & compounding | Growth per week, month and year at a risk per trade, a one-year projection, your actual returns |
 | Risk of ruin & drawdown | In plain words: how likely you are to hit your ruin line, how deep drops get, and what changes if you risk more or less |
 | Compare sessions & times | Your results side by side by session, time of day or day of week, and any two head to head |

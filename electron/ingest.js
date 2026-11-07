@@ -240,6 +240,8 @@ export class Ingestor {
       }
     });
     if (type === 'close' || type === 'held') this.invalidate();
+    // a new trade on an archived account: it's in use again (a re-announced or closing trade doesn't count)
+    if (result?.notify === 'opened' && this.store.unarchiveAccount(acct.id)) console.log('[accounts] new trade on archived account', acct.id, '- restored');
     if (result?.notify === 'opened') this.hooks.onTradeOpened?.(result.id);
     if (result?.notify === 'closed') this.hooks.onTradeClosed?.(result.id);
     this.hooks.onChange?.();

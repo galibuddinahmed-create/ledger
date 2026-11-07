@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS = {
   alertsTarget: null,       // what-if target in stop distances; null = the typical target of Galib's own trades
   alertsAsk: true,          // ask why when a scanner alert's 30 minutes pass with no trade
   alertsWarn: true,         // notify when the scanner stops or MT5 runs an old copy of it
+  archivedInStats: true,    // archived accounts' trades still count in the statistics (Settings → Accounts)
   heldLimitHours: 168,      // post-exit tracking limit for held-to-plan results (7 days; higher-timeframe trades)
   startWithWindows: true,
   keepAwake: true,          // keep Windows from sleeping while a trade is open and MT5 is running
