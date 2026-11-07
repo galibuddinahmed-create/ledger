@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.14.0 — 2026-11-07
+- **Trading costs** (new page under Deeper analysis): what commission, swap, fees and the spread cost on each account,
+  and how much of your gross profit they take.
+  - *Accounts side by side:* gross P/L, commission, swap, fees, paid costs and net in each account's money; paid costs
+    as a share of gross profit and of what the winning trades made; per trade in R (gross and net expectancy with 95%
+    ranges, paid costs, the spread and entry slippage, the all-in cost); commission per FX lot, average spread and
+    median stop.
+  - *Same ideas on two accounts:* on the trades both accounts took (e.g. copied from FTMO to Fusion), the gap in R per
+    idea with its 95% range, split into the spread, slippage, commission and the rest (exits, copy timing, prices).
+  - *Details for one account:* gross vs net trade by trade, costs by stop size (FX and metals) and by instrument.
+  - The spread and entry slippage are already inside gross P/L, so they are estimates from the spread and requested
+    price when each trade opened, never added as a second charge.
+- Ask AI and the Claude connector get the same figures as `get_costs`.
+
 ## 1.13.0 — 2026-11-06
 - **An account's planned risk can be a fixed amount** (Settings → Accounts, the new **% / $** switch): e.g. FTMO $125 per
   trade, Fusion 0.5%. Like a % plan it is dated, and a new value applies from its day on. The amount includes

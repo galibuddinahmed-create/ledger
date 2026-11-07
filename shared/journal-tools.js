@@ -7,6 +7,7 @@ import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk, riskOf,
 import { SESSION_IDS, SESSION_LABEL, SESSION_HELP, sessionId, passesClock } from './sessions.js';
 import { COMPARE_MODES, compareBy, headToHead } from './compare.js';
 import { exposureLegs } from './symbols.js';
+import { costSummary, sharedPairs, sameIdeas, byStopSize, bySymbol } from './costs.js';
 import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowth, accountPeriodReturns } from './growth.js';
 import { analysePatterns, analyseOptional, CONF_BAND_LABEL } from './patterns.js';
 import { riskOfRuin, defaultHorizon } from './ruin.js';
@@ -108,6 +109,10 @@ export const TOOL_DEFS = [
   { name: 'get_sizing', description: 'Answer "Am I using my edge efficiently?": Kelly with its 90% range, cautious Kelly, half-Kelly budget, recommended risk per trade (budget / N, or the test size while the edge is unconfirmed), change since last month, measured actual risk, current open exposure per account, stacked currency exposure and history of exceeding N. Uses every closed decision.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'get_consistency', description: 'Account and market consistency: expectancy per account (fills) and per market (decisions) side by side with n and 95% ranges, plus costs and slippage per account. A large gap with separated ranges points to execution or broker differences.', input_schema: filterOnly },
+  { name: 'get_costs', description: 'Trading costs per account, counted per fill: gross P/L, commission, swap, fees and net in each account currency; the share of gross profit and of the winning fills gross that paid costs took; per-fill averages in R (gross and net expectancy with 95% ranges, paid costs); the spread at entry and entry slippage as estimates of costs already inside gross P/L; commission per FX lot; costs by stop size (FX and metals) and the costliest instruments. For ideas closed on two accounts (copied trades): the difference in net R per idea with its 95% range, split into spread, slippage, paid costs and the rest (exits, copy timing, price feed). Defaults to the pair of accounts with the most shared ideas.',
+    input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA,
+      account_a: { type: 'string', description: 'Same-ideas comparison: first account, by name or part of it (e.g. "FTMO")' },
+      account_b: { type: 'string', description: 'Same-ideas comparison: second account' } }, additionalProperties: false } },
   { name: 'get_execution', description: 'Answer "How is my execution?": exit efficiency, heat taken by winners, losers that were +1R first, manual exits vs holding to plan, expectancy by exit type, risk on plan, rules followed vs broken with the discipline cost. Counted per fill.', input_schema: filterOnly },
   { name: 'get_pattern_scan', description: 'Phase 3 pattern scan (verification only): expectancy by time of day, day of week, number of confirmations, confirmation pairs and exact combinations. Each slice has n, a 95% range and a Bonferroni-adjusted range across its family, plus whether it differs from the rest after adjustment. Report a slice as different only if differs_from_rest is "better" or "worse".',
     input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA, time_mode: { type: 'string', enum: ['hour2', 'session', 'hour'], description: '2-hour local blocks (default), market sessions (each on its own city\'s clock), or hourly' } }, additionalProperties: false } },
@@ -447,6 +452,53 @@ export function runTool(journal, name, input = {}, opts = {}) {
           return { account: acctName(j, a.id), broker: a.broker, fills: ts.length, avg_slippage_pips: sl.length ? r3(mean(sl.map(t => t.slippage_pips))) : null,
             slippage_n: sl.length, avg_cost_per_trade_r: r3(mean(costsR)), total_costs_r: r3(sum(costsR)) };
         }).filter(Boolean),
+      };
+    }
+
+    case 'get_costs': {
+      const ft = applyFilters(j, filters).filter(t => t.status === 'closed');
+      const R = v => r3(v);
+      const accounts = j.accounts.map(a => {
+        const ts = ft.filter(t => t.account_id === a.id), s = costSummary(ts, { seed: 5 + a.id });
+        if (!s.n) return null;
+        return {
+          account: acctName(j, a.id), broker: a.broker, currency: a.currency, fills: s.n,
+          money: { gross_pnl: R(s.gross), commission: R(-s.commission), swap: R(-s.swap), fees: R(-s.fee), paid_costs: R(s.paid), net_pnl: R(s.net),
+            winners_gross: R(s.winnersGross), spread_estimate: R(s.spread), entry_slippage_estimate: R(s.slip) },
+          paid_costs_pct_of_gross_pnl: s.shareOfGross == null ? (s.n ? 'gross P/L was not a profit' : null) : R(s.shareOfGross),
+          paid_costs_pct_of_winners_gross: R(s.shareOfWinners),
+          per_fill_r: { n: s.nR, gross: R(s.grossR), gross_ci95: ci(s.grossLo, s.grossHi), paid_costs: R(s.paidR), net: R(s.netR), net_ci95: ci(s.netLo, s.netHi),
+            spread_estimate: R(s.spreadR), spread_n: s.spreadRN, entry_slippage: R(s.slipR), slippage_n: s.slipRN },
+          commission_per_fx_lot_round_trip: R(s.fxCommPerLot), fx_lots: R(s.fxLots),
+          avg_spread_at_entry_pips: R(s.spreadPips), spread_pips_n: s.spreadPipsN, median_stop_pips: R(s.stopPips),
+          by_stop_size: byStopSize(ts).filter(b => b.n).map(b => ({ stop: b.label, fills: b.n, median_stop_pips: R(b.stopPips), paid_costs_r: R(b.paidR), spread_r: R(b.spreadR), slippage_r: R(b.slipR) })),
+          costliest_instruments: bySymbol(ts).slice(0, 8).map(x => ({ symbol: x.symbol, fills: x.n, lots: R(x.lots), paid_costs: R(x.paid), commission_per_lot: R(x.commPerLot),
+            avg_spread_pips: R(x.spreadPips), paid_costs_r: R(x.paidR), spread_r: R(x.spreadR) })),
+        };
+      }).filter(Boolean);
+      const pairs = sharedPairs(ft);
+      const find = q => { const s = String(q).toLowerCase(); return j.accounts.find(a => acctName(j, a.id).toLowerCase() === s) || j.accounts.find(a => acctName(j, a.id).toLowerCase().includes(s) || (a.broker || '').toLowerCase().includes(s)); };
+      let same;
+      const qa = input.account_a, qb = input.account_b;
+      const A = qa ? find(qa) : null, B = qb ? find(qb) : null;
+      if ((qa && !A) || (qb && !B)) same = { error: `No account matches ${[qa && !A ? qa : null, qb && !B ? qb : null].filter(Boolean).join(' or ')}` };
+      else {
+        const pair = A && B ? { a: A.id, b: B.id } : A || B ? pairs.find(p => p.a === (A || B).id || p.b === (A || B).id) : pairs[0];
+        const [ia, ib] = pair && A && !B && pair.b === A.id ? [pair.b, pair.a] : pair && B && !A && pair.a === B.id ? [pair.b, pair.a] : pair ? [pair.a, pair.b] : [];
+        const h = pair ? sameIdeas(ft, ia, ib) : null;
+        same = !h || !h.n ? 'no ideas closed on both accounts' : {
+          account_a: acctName(j, ia), account_b: acctName(j, ib), ideas: h.n, insufficient: h.n < minN, min_sample: minN, counted_by: 'idea (fills of one idea on one account combined)',
+          net_r_per_idea: { a: R(h.A.net), b: R(h.B.net) }, difference_a_minus_b_r: R(h.diff), difference_ci95: ci(h.lo, h.hi),
+          gap_explained_by_r: { spread_estimate: R(h.parts.spread), entry_slippage: R(h.parts.slip), paid_costs: R(h.parts.paid), rest_exits_copy_timing_price_feed: R(h.parts.before) },
+          per_idea_r: Object.fromEntries([['a', h.A], ['b', h.B]].map(([k, x]) => [k, { before_costs_estimate: R(x.before), spread_estimate: R(-x.spread), entry_slippage: R(-x.slip), paid_costs: R(-x.paid), net: R(x.net) }])),
+          spread_known_on_both: h.spreadN, slippage_known_on_both: h.slipN,
+        };
+      }
+      return {
+        filters: describeFilter(filters), counted_by: 'fill', min_sample: minN,
+        definitions: 'Paid costs = commission + swap + fees as booked (positive = paid; a swap credit lowers them). Gross P/L is after the spread and slippage, before paid costs; net = gross − paid costs. The spread estimate is the spread when each trade opened, paid once per round trip; the entry slippage compares the fill with the requested price. Both are already inside gross P/L, so they are estimates, not extra charges. Money is per account; compare accounts in R.',
+        accounts, same_ideas: same,
+        other_account_pairs: pairs.slice(1, 6).map(p => ({ a: acctName(j, p.a), b: acctName(j, p.b), shared_ideas: p.n })),
       };
     }
 

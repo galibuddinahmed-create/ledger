@@ -311,6 +311,17 @@ Results side by side by market session, time of day (2-hour blocks or hourly, th
 - **Head to head:** any two groups, both columns of the table plus each one's equity curve, and the difference in expectancy with its 95% range (better only when the range excludes zero, "not enough data" below the minimum sample). A note warns that picking the best and worst after looking inflates the gap; the table's adjusted verdict allows for that
 - The same figures are available to the AI as `get_comparison`
 
+### Trading costs (own page)
+
+What it costs to trade on each account and how much of the gross result it takes, counted per fill (costs are charged on each account) and following the page filters.
+- **Paid costs** are what the broker booked: commission + swap + fees (a swap credit lowers them). Gross P/L is after the spread and slippage, before paid costs; net = gross − paid costs, so every R in the journal is already net of them
+- **Estimated costs inside gross:** the spread when each trade opened, paid once per round trip, in money = spread × the trade's money per unit of price (its risk to the stop ÷ the stop distance); and the entry slippage against the requested price. Shown separately and labelled as estimates, never subtracted a second time
+- **Accounts side by side:** per account (and all accounts, money only when they share a currency): gross P/L, commission, swap, fees, paid costs, net and the spread estimate in money; paid costs ÷ gross P/L (only when gross was a profit) and ÷ the winning fills' gross; per fill in R: gross and net expectancy with bootstrap 95% ranges, paid costs, spread and slippage, and the all-in cost; commission per FX lot (round trip), average spread at entry and median stop in pips (FX and metals). One plain sentence per account says what paid costs did to its gross result
+- **Charts:** all-in cost per trade stacked by component; expectancy before costs (estimate), after the spread (gross) and after paid costs (net)
+- **Same ideas on two accounts:** ideas closed on both (copied trades, or one idea placed twice), each account's fills of an idea combined as in the decision's R. Per idea: before costs (estimate), spread, slippage, paid costs and net R on each side, the difference in each and the gap in net R with a bootstrap 95% range ("not enough data" below the minimum sample). The lines add up to the gap, so it splits into what costs explain and the rest (exits, copy timing, each broker's prices). Defaults to the pair with the most shared ideas; any pair can be chosen and swapped
+- **Details for one account:** cumulative gross vs net P/L (the gap is the paid costs); costs per trade by stop size (FX and metals: under 5, 5–10, 10–20, 20–40, 40+ pips), since commission per lot is fixed and a tighter stop makes it a bigger share of 1R; costs by instrument (fills, lots, gross, paid costs, commission per lot, spread, per-trade R)
+- The same figures are available to the AI as `get_costs`
+
 ## 3.2 Optional
 
 - Confidence score: does the score given at entry predict results? Rank correlation with R and its 95% range, and expectancy for low (1–4), medium (5–7) and high (8–10) confidence, each with n and a range ("insufficient data" below the minimum sample). Like fundamental alignment, it must show higher expectancy before any bet size is raised on high-confidence trades

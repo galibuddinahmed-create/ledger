@@ -18,6 +18,7 @@ import Returns from './pages/Returns.jsx';
 import Ruin from './pages/Ruin.jsx';
 import Rejected from './pages/Rejected.jsx';
 import Compare from './pages/Compare.jsx';
+import Costs from './pages/Costs.jsx';
 import EntryPrompt from './prompts/EntryPrompt.jsx';
 import ExitPrompt from './prompts/ExitPrompt.jsx';
 import RejectPrompt from './prompts/RejectPrompt.jsx';
@@ -33,6 +34,7 @@ const PAGES = [
   { id: 'returns', label: 'Returns & compounding', group: 'Deeper analysis' },
   { id: 'ruin', label: 'Risk of ruin & drawdown', group: 'Deeper analysis' },
   { id: 'compare', label: 'Compare sessions & times', group: 'Deeper analysis' },
+  { id: 'costs', label: 'Trading costs', group: 'Deeper analysis' },
   { id: 'patterns', label: 'Pattern scan', group: 'Deeper analysis' },
   { id: 'optional', label: 'Confidence & fundamentals', group: 'Deeper analysis' },
   { id: 'ask', label: 'Ask AI', group: 'Deeper analysis' },
@@ -42,7 +44,7 @@ const PAGES = [
   { id: 'import', label: 'Import history', group: 'Trades' },
   { id: 'settings', label: 'Settings', group: 'App' },
 ];
-const FILTERED_PAGES = ['overview', 'edge', 'execution', 'normality', 'review', 'compare', 'patterns', 'optional', 'returns', 'ruin'];
+const FILTERED_PAGES = ['overview', 'edge', 'execution', 'normality', 'review', 'compare', 'costs', 'patterns', 'optional', 'returns', 'ruin'];
 const LAST_N = [[0, 'All trades'], [50, 'Last 50'], [100, 'Last 100']];
 
 const shortName = n => String(n || '').replace(/\s*(MetaTrader 5|MT5 Terminal|MT5)$/i, '');
@@ -222,6 +224,7 @@ export default function App() {
           {page === 'settings' && <Settings {...props} />}
           {page === 'ask' && <AskAI {...props} />}
           {page === 'compare' && <Compare {...props} />}
+          {page === 'costs' && <Costs {...props} />}
           {page === 'patterns' && <Patterns {...props} />}
           {page === 'optional' && <Optional {...props} />}
           {page === 'returns' && <Returns {...props} />}

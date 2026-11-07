@@ -143,6 +143,15 @@ table.cmp td .muted, table.h2h td .muted { font-size: 11px; }
 table.h2h td, table.h2h th { padding: 6px 8px; }
 .key-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
 .gsel { display: inline-flex; align-items: center; }
+/* Trading costs page */
+table.costs th, table.costs td { padding: 7px 9px; }
+table.costs td:first-child { color: var(--muted); }
+table.costs tr.strong td { color: var(--text); }
+table.costs tr.sect td { color: var(--gold); font-size: 11px; padding-top: 16px; border-bottom: 1px solid var(--line2); }
+table.costs td .muted { font-size: 11px; }
+table.h2h tr.strong td { border-top: 1px solid var(--line2); }
+.implic p { margin: 0 0 6px; }
+.implic p:last-child { margin-bottom: 0; }
 .dir { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; }
 .dir.long { background: var(--pos-dim); color: var(--pos); }
 .dir.short { background: var(--neg-dim); color: var(--neg); }

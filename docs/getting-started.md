@@ -102,6 +102,7 @@ measured from each trade's stop.
 | Returns & compounding | Growth per week, month and year at a risk per trade, a one-year projection, your actual returns |
 | Risk of ruin & drawdown | In plain words: how likely you are to hit your ruin line, how deep drops get, and what changes if you risk more or less |
 | Compare sessions & times | Your results side by side by session, time of day or day of week, and any two head to head |
+| Trading costs | What commission, swap, fees and the spread cost on each account, and how much of your gross profit they take |
 | Pattern scan | Expectancy by time of day, day of week and confirmation combinations (verification only) |
 | Confidence & fundamentals | Do high-confidence or fundamentally aligned trades earn more? Heart rate and HRV vs results |
 | Ask AI | Questions and weekly/monthly reviews answered from the journal's statistics |
@@ -134,6 +135,12 @@ Both options are read-only: the AI can look things up but never changes trades o
   only called better or worse than the rest when the difference holds up after allowing for every group being
   compared at once; groups with fewer than 30 trades are greyed. *Head to head* compares any two, with both equity
   curves. Combine it with the filter bar, e.g. *Last 100* to compare only your recent trades by session.
+- **Trading costs** shows, for each account, how much commission, swap and fees took out of the gross result (in
+  money, and as a share of the gross profit), and what each trade pays in R, so accounts of different sizes compare
+  fairly. The spread is already inside gross P/L, so it is shown separately as an estimate. *Same ideas on two
+  accounts* takes the trades both accounts took and shows how much more one made per trade, and how much of that is
+  the spread, slippage or commission. *Costs by stop size* shows how a tighter stop makes the same commission a bigger
+  share of 1R.
 - **Confidence & fundamentals** shows whether your high-confidence trades, and trades tagged *aligned*, actually
   earn more, before you raise size on them. The confidence analysis appears once 30+ trades carry a score.
   Heart rate and HRV analysis appears once 30+ trades carry a reading. Log those under
