@@ -98,7 +98,8 @@ as a Windows installer. The bridge is an MQL5 service.
    npm ci
    ```
    `npm ci` installs exactly the versions in `package-lock.json` and downloads the Electron binary.
-3. Check everything works: `npm test` (all tests should pass), then `npm run dist` to build the installer.
+3. Check everything works: `npm test` (all tests should pass), `npm run lint` (no problems) and `npm run test:ui`
+   (every screen opens), then `npm run dist` to build the installer.
 4. To edit the bridge you need MetaTrader 5 (any broker's build includes MetaEditor). See *Compile the bridge* below.
 
 ## Everyday commands (PowerShell, from the repo folder)
@@ -106,6 +107,8 @@ as a Windows installer. The bridge is an MQL5 service.
 | Command | What it does |
 |---|---|
 | `npm test` | Runs the test suite (no Electron needed) |
+| `npm run lint` | The code checker (ESLint): mistakes the tests can miss |
+| `npm run test:ui` | The screen test: opens every page and prompt on a made-up journal (`--keep` leaves it for a look) |
 | `npm run sandbox` | Builds the UI and runs the app on `sandbox/data` + `sandbox/bridge` (never your real journal) |
 | `npm run dev` | Live-reloading development mode (Vite + Electron) |
 | `node tools/simulate-ea.js --history 260 --dir sandbox/bridge` | Fills a sandbox with a year of simulated trades |
@@ -130,7 +133,7 @@ The log is UTF-16; the last line should read `Result: 0 errors, 0 warnings`.
 
 ## Releasing a new version
 
-1. Make the change, add or update tests, run `npm test`.
+1. Make the change, add or update tests, run `npm test`, `npm run lint` and `npm run test:ui`.
 2. If the bridge changed, compile it (above).
 3. Bump `"version"` in `package.json` and add an entry to `CHANGELOG.md`.
 4. `npm run dist` → `release\Ledger Setup <version>.exe`.
@@ -150,7 +153,10 @@ The log is UTF-16; the last line should read `Result: 0 errors, 0 warnings`.
 | Path | What |
 |---|---|
 | `ea/LedgerBridge.mq5` | MT5 service (read-only, never trades; no chart, starts with MT5). Writes one JSON file per event to `%APPDATA%\MetaQuotes\Terminal\Common\Files\TradeJournal\inbox\`, plus heartbeats. Tracks MAE/MFE from every tick and the held-to-plan result after manual exits. |
-| `electron/main.js` | App lifecycle, window, tray, notifications, start with Windows, all IPC handlers. |
+| `electron/main.js` | App lifecycle, window, tray, notifications, start with Windows, all IPC handlers; opens the journal and offers to put back the newest copy if it is damaged. |
+| `electron/auto-backup.js` | Automatic copies of the database in `<data folder>/backups`: one a day (14 days + one a month for a year) and before a new version first opens the journal; each checked before it counts. |
+| `electron/log.js` | The log file, `<data folder>/logs/ledger.log` (local time, rotated at 1 MB). |
+| `electron/dev-aids.js` | Development only: screenshots (`LEDGER_SHOTS`), the screen test (`LEDGER_SMOKE`), the fake AI. |
 | `electron/watcher.js` | Watches the EA bridge folder, imports and archives event files, writes `config.json` for the EA. |
 | `electron/alerts-watch.js` | The live link with SmaEngulfScanner: watches its folder (`Common\Files\SmaEngulfScanner`) for alerts (`*_alerts.csv`, and the old every-signal `<server>.csv`) and its heartbeat (`*_scanner.json`), writes Ledger's own heartbeat `ledger.txt` back, and writes `alert_watch.csv`, the alerts the bridge still has to work out. |
 | `electron/ingest.js` | Turns EA events into trades: R, slippage, MAE/MFE in R, held-to-plan, decision grouping across accounts. |
@@ -170,7 +176,8 @@ The log is UTF-16; the last line should read `Result: 0 errors, 0 warnings`.
 | `shared/patterns.js` | Pattern scan (Bonferroni-adjusted), confidence score, fundamental alignment, HR/HRV. |
 | `shared/compare.js`, `sessions.js` | Compare page (by session, time of day, day of week; head to head). Market sessions on each city's own clock, the filter bar's hour and date-range filters. |
 | `shared/costs.js` | Trading costs page: paid costs per account and their share of gross profit, spread and slippage estimates, the same ideas on two accounts, costs by stop size and instrument. |
-| `shared/journal-tools.js` | Read-only AI tools and the rules the AI is given; used by the connector and the panel. |
+| `shared/journal-tools.js` | Read-only AI tools; used by the connector and the panel. |
+| `shared/tool-defs.js` | The rules the AI is given and each tool's name, description and inputs (re-exported by `journal-tools.js`). |
 | `shared/journal-read.js`, `defaults.js`, `symbols.js`, `time.js` | Read-only loader, default settings, symbol/timeframe helpers, broker time zones. |
 | `mcp/server.js` | Claude desktop connector (stdio MCP server, read-only database). |
 | `src/` | React UI: `pages/` one per screen, `prompts/` entry and exit prompts, `components/` shared UI. |

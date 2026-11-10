@@ -30,8 +30,8 @@ export default function Sizing({ m, reload, setPage }) {
     ] }, options: { plugins: { legend: legend(c), tooltip: { callbacks: { label: x => `${x.dataset.label}: risk ${x.parsed.x.toFixed(2)}% → ${x.parsed.y.toFixed(1)}%` } } },
       scales: { x: axis(c, { type: 'linear', title: 'Risk per trade (%)', grid: { display: false } }), y: axis(c, { title: yTitle, min: bottom }) } } };
   };
-  const gCfg = useMemo(() => curves && chart(curves.g, 'Expected growth', '% per 100 trades'), [curves, c]);
-  const dCfg = useMemo(() => curves && chart(curves.d, 'Median max drawdown', '% per 100 trades'), [curves, c]);
+  const gCfg = useMemo(() => curves && chart(curves.g, 'Expected growth', '% per 100 trades'), [curves, c]); // eslint-disable-line react-hooks/exhaustive-deps -- curves already follows rec
+  const dCfg = useMemo(() => curves && chart(curves.d, 'Median max drawdown', '% per 100 trades'), [curves, c]); // eslint-disable-line react-hooks/exhaustive-deps -- curves already follows rec
 
   const summary = useMemo(() => {
     if (rs.length < 5 || !rec.confirmed) return null;

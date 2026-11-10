@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { recentVsExpected, orderTests, monteCarlo, quantile } from '../../shared/stats.js';
-import { fR, fPct, fNum, isNum, api } from '../lib.js';
+import { recentVsExpected, orderTests, monteCarlo } from '../../shared/stats.js';
+import { fR, fPct, api } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain } from '../components/ui.jsx';
 import { McMetrics, McLegend } from '../components/McMetrics.jsx';
 

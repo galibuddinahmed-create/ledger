@@ -43,7 +43,8 @@ export default function Costs({ m }) {
   const stackCfg = useMemo(() => stackConfig(accts, c), [accts, c]);
   const bitesCfg = useMemo(() => bitesConfig(accts, c), [accts, c]);
   const curveCfg = useMemo(() => (detail ? grossNetConfig(costCurve(detail.ts), detail.a.currency, c) : null), [detail, c]);
-  const sameCfg = useMemo(() => (h?.n ? sameCurveConfig(h, nameOf(ia), nameOf(ib), c) : null), [h, c]);
+  const nameA = nameOf(ia), nameB = nameOf(ib);
+  const sameCfg = useMemo(() => (h?.n ? sameCurveConfig(h, nameA, nameB, c) : null), [h, nameA, nameB, c]);
 
   if (!accts.length) return (<><PageHead title="Trading costs" /><Card><Empty>Trading costs need closed trades. Commission, swap and fees come with every closed trade; the spread at entry comes from the EA.</Empty></Card></>);
 

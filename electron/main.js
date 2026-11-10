@@ -4,7 +4,10 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Store } from './db.js';
-import { Ingestor, DERIVE_VERSION } from './ingest.js';
+import { Ingestor } from './ingest.js';
+import { runAutoBackup, autoBackupStatus, backupsDir, restoreNewestCopy } from './auto-backup.js';
+import { openLog, captureConsole } from './log.js';
+import { captureAllPages, smokeTest, fakeAi } from './dev-aids.js';
 import { BridgeWatcher, defaultBridgeDir } from './watcher.js';
 import { AlertsWatcher, alertsDirFor } from './alerts-watch.js';
 import { readImportFile, importPositions } from './importer.js';
@@ -34,6 +37,13 @@ const configFile = () => path.join(app.getPath('userData'), 'ledger-config.json'
 function readConfig() { try { return JSON.parse(fs.readFileSync(configFile(), 'utf8')); } catch { return {}; } }
 function writeConfig(c) { fs.mkdirSync(path.dirname(configFile()), { recursive: true }); fs.writeFileSync(configFile(), JSON.stringify(c, null, 2)); }
 const dataDir = () => process.env.LEDGER_DATA_DIR || readConfig().dataDir || path.join(app.getPath('documents'), 'Ledger');
+
+// ---------- the log file (log.js): <data folder>/logs/ledger.log ----------
+const logDir = () => path.join(dataDir(), 'logs');
+captureConsole(openLog(logDir()));
+console.log(`[app] Ledger ${app.getVersion()} starting${app.isPackaged ? '' : ' (development)'}`);
+process.on('uncaughtException', e => console.error('[app] unexpected error', e));
+process.on('unhandledRejection', e => console.error('[app] unexpected error (promise)', e));
 
 let store, ingestor, watcher, alertsWatcher, win, tray, ai, quitting = false;
 const resourcePath = (...p) => (app.isPackaged ? path.join(process.resourcesPath, ...p) : path.join(__dirname, '..', ...p));
@@ -66,8 +76,15 @@ function createWindow() {
   win.removeMenu();
   if (isDev) win.loadURL('http://localhost:5173');
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
-  win.once('ready-to-show', () => { if (!startHidden) win.show(); if (process.env.LEDGER_SHOTS) captureAllPages(process.env.LEDGER_SHOTS).catch(e => console.error('[shots] failed', e)); });
+  win.once('ready-to-show', () => {
+    if (!startHidden) win.show();
+    // development aids (dev-aids.js), only when asked for
+    const quit = () => { quitting = true; app.quit(); };
+    if (process.env.LEDGER_SHOTS) captureAllPages(win, process.env.LEDGER_SHOTS, { quit }).catch(e => console.error('[shots] failed', e));
+    if (process.env.LEDGER_SMOKE) smokeTest(win, process.env.LEDGER_SMOKE, { quit, prompts: smokePrompts() }).catch(e => { console.error('[smoke] failed', e); quit(); });
+  });
   win.webContents.on('console-message', e => { if (e.level === 'error' || e.level === 3) console.error('[renderer]', e.message); });
+  win.webContents.on('render-process-gone', (_e, d) => console.error('[renderer] the window stopped:', d.reason, d.exitCode));
   win.on('close', e => {
     if (quitting) return;
     e.preventDefault();
@@ -82,44 +99,11 @@ function createWindow() {
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('http://localhost:5173') && !url.startsWith('file:')) e.preventDefault(); });
 }
 
-// Development aid: click through every page and save a screenshot of each (LEDGER_SHOTS=<folder>).
-async function captureAllPages(dir) {
-  const wait = ms => new Promise(r => setTimeout(r, ms));
-  fs.mkdirSync(dir, { recursive: true });
-  console.log('[shots] start');
-  await wait(2500);
-  console.log('[shots] probing renderer');
-  const labels = await win.webContents.executeJavaScript(`[...document.querySelectorAll('.nav')].map(b => b.textContent)`);
-  for (let i = 0; i < labels.length; i++) {
-    console.log('[shots] page', i, labels[i]);
-    await win.webContents.executeJavaScript(`document.querySelectorAll('.nav')[${i}].click(); document.querySelector('.main').scrollTop = 0;`);
-    await wait(1800);
-    if (process.env.LEDGER_EVAL) console.log('[eval]', i, await win.webContents.executeJavaScript(process.env.LEDGER_EVAL).catch(e => e.message));
-    const h = await win.webContents.executeJavaScript(`document.querySelector('.main').scrollHeight`);
-    for (let y = 0, part = 0, step = Number(process.env.LEDGER_SHOTS_STEP) || 880; y < Math.min(h, 4000); y += step, part++) {
-      await win.webContents.executeJavaScript(`document.querySelector('.main').scrollTop = ${y}`);
-      await wait(400);
-      const img = await win.webContents.capturePage();
-      fs.writeFileSync(path.join(dir, `${String(i).padStart(2, '0')}-${part}.png`), img.toPNG());
-    }
-  }
-  if (process.env.LEDGER_SHOTS_LIVE) {
-    await win.webContents.executeJavaScript(`document.querySelectorAll('.nav')[0].click()`);
-    for (let k = 0; k < Number(process.env.LEDGER_SHOTS_LIVE); k++) {
-      await wait(4000);
-      const clickAt = /\d/.test(process.env.LEDGER_SHOTS_CLICKSAVE || '') ? process.env.LEDGER_SHOTS_CLICKSAVE.split(',').map(Number) : [2, 9];
-      if (process.env.LEDGER_SHOTS_CLICKSAVE && clickAt.includes(k)) {
-        // dev check of the prompt flow: pick the first chip(s) and save
-        await win.webContents.executeJavaScript(`(() => { const c = document.querySelectorAll('.modal .chip'); if (c[0]) c[0].click(); if (c[2]) c[2].click(); })()`);
-        await wait(300);
-        fs.writeFileSync(path.join(dir, `live-${String(k).padStart(2, '0')}-picked.png`), (await win.webContents.capturePage()).toPNG());
-        await win.webContents.executeJavaScript(`document.querySelector('.modal .modal-actions .btn:not(.ghost)')?.click()`);
-        await wait(800);
-      }
-      fs.writeFileSync(path.join(dir, `live-${String(k).padStart(2, '0')}.png`), (await win.webContents.capturePage()).toPNG());
-    }
-  }
-  if (process.env.LEDGER_SHOTS_QUIT) { quitting = true; app.quit(); }
+// The screen test opens the entry prompt for an open trade and the exit prompt for a closed one.
+function smokePrompts() {
+  const ts = store.listTrades(), open = ts.find(t => t.status === 'open'), closed = ts.findLast(t => t.status === 'closed');
+  return [open && { name: 'Entry prompt', channel: 'prompt:entry', payload: { tradeId: open.id, decisionId: open.decision_id } },
+    closed && { name: 'Exit prompt', channel: 'prompt:exit', payload: { tradeId: closed.id, decisionId: closed.decision_id } }].filter(Boolean);
 }
 
 function createTray() {
@@ -279,35 +263,6 @@ function checkRejected() {
     send('prompt:reject', payload);
     if (shouldNotify()) queueNotification({ title: `${x.pair} ${x.side} (${x.tfs.join(', ')}) not taken: why?`, body: 'Click to pick a reason and add a screenshot.', channel: 'prompt:reject', payload });
   }
-}
-
-// Development aid (LEDGER_AI_FAKE=1): a scripted stand-in for the Claude API, so the panel can be
-// exercised without a key or cost. It makes one real journal lookup, then answers.
-function fakeAi() {
-  return {
-    getKey: () => 'fake-key',
-    makeAnthropic: () => ({ beta: { messages: { stream(params) {
-      const last = params.messages.at(-1);
-      const fromTool = Array.isArray(last.content) && last.content[0]?.type === 'tool_result';
-      const stats = fromTool ? JSON.parse(last.content[0].content) : null;
-      const msg = fromTool
-        ? { stop_reason: 'end_turn', model: params.model, usage: { input_tokens: 4200, output_tokens: 380 }, content: [{ type: 'text', text:
-          `### H4 entries
-Across **${stats.decisions} decisions** on H4, expectancy is **${stats.expectancy_r}R** (95% range ${stats.expectancy_ci95_r?.join('R to ')}R).
-
-| Measure | Value |
-|---|---|
-| Win rate | ${stats.win_rate_pct}% (${stats.win_rate_ci95_pct?.join('–')}%) |
-| Profit factor | ${stats.profit_factor} |
-
-- The range sits above zero, so the edge on H4 is confirmed at this sample (certain).
-- The gap to other timeframes overlaps, so it is no reason to trade H4 only (inference).` }] }
-        : { stop_reason: 'tool_use', usage: { input_tokens: 3900, output_tokens: 60 }, content: [{ type: 'tool_use', id: 'fake1', name: 'get_summary_stats', input: { filters: { timeframes: ['H4'] } } }] };
-      const handlers = [];
-      return { on(ev, fn) { if (ev === 'text') handlers.push(fn); return this; },
-        async finalMessage() { await new Promise(r => setTimeout(r, 300)); for (const b of msg.content) if (b.type === 'text') handlers.forEach(h => h(b.text)); return msg; } };
-    } } } }),
-  };
 }
 
 // ---------- Claude desktop connector ----------
@@ -475,7 +430,12 @@ function registerIpc() {
     quitting = true; app.relaunch(); app.exit(0);
     return target;
   });
-  h('folder:open', which => shell.openPath(which === 'bridge' ? watcher.dir : store.dataDir));
+  h('folder:open', which => {
+    const dir = { bridge: watcher.dir, backups: backupsDir(store.dataDir), logs: logDir() }[which] || store.dataDir;
+    fs.mkdirSync(dir, { recursive: true });
+    return shell.openPath(dir);
+  });
+  h('backup:status', () => autoBackupStatus(store.dataDir));
 
   h('ea:terminals', () => findTerminals());
   h('mt5:status', () => mt5);
@@ -504,16 +464,50 @@ function registerIpc() {
 
 app.on('second-instance', () => showWindow());
 
-app.whenReady().then(() => {
-  store = new Store(dataDir());
-  ingestor = new Ingestor(store, { onTradeOpened, onTradeClosed, onChange: notifyChange, onHeartbeat: notifyStatus, onAccountAdded: notifyChange });
-  // An upgrade that changes how R is computed recomputes the whole journal once. Keep a copy of it as it was.
-  if (store.deriveVersion() < DERIVE_VERSION && store.get('SELECT COUNT(*) c FROM trades').c > 0) {
-    try {
-      fs.mkdirSync(path.join(store.dataDir, 'backups'), { recursive: true });
-      store.backupTo(path.join(store.dataDir, 'backups', backupFileName(`Before upgrade to ${app.getVersion()}`).replace(/\.zip$/, '.db')));
-    } catch (e) { console.error('pre-upgrade copy failed', e); }
+// Opens the journal and checks it isn't damaged. If it is, or it can't be opened at all, offers to put back the
+// newest automatic copy (the damaged files are moved into backups/, never deleted). Null when Ledger should quit.
+function openJournal() {
+  const dir = dataDir(), opts = { appVersion: app.getVersion() };
+  let s = null, problem = null;
+  try {
+    s = new Store(dir, opts);
+    const chk = s.quickCheck();
+    if (chk !== 'ok') { problem = chk; s.close(); s = null; }
+  } catch (e) { problem = e.message; try { s?.close(); } catch { /* not open */ } s = null; }
+  if (s) return s;
+  console.error('[journal] could not be opened:', problem);
+  // another program holding the file for a moment is not damage: offer to try again instead
+  if (/locked|busy|EBUSY|EPERM/i.test(problem)) {
+    const r = dialog.showMessageBoxSync({ type: 'warning', buttons: ['Try again', 'Quit'], defaultId: 0, cancelId: 1, title: 'Ledger',
+      message: 'Another program is using your journal', detail: `${problem}\n\nFor example OneDrive while it syncs, or the Claude app. Wait a few seconds, then try again.` });
+    if (r === 0) return openJournal();
+    quitting = true; app.quit(); return null;
   }
+  const c = dialog.showMessageBoxSync({
+    type: 'error', buttons: ['Put back the newest copy', 'Quit'], defaultId: 0, cancelId: 1, title: 'Ledger',
+    message: 'Ledger could not open your journal',
+    detail: `${problem}\n\nLedger keeps a copy of the journal every day in ${backupsDir(dir)}. It can put back the newest one that reads correctly. ` +
+      'The damaged files are moved into that folder, not deleted. Trades closed since that copy can be re-imported from MT5 afterwards.',
+  });
+  if (c !== 0) { quitting = true; app.quit(); return null; }
+  const r = restoreNewestCopy(dir);
+  if (r.error) {
+    dialog.showMessageBoxSync({ type: 'error', title: 'Ledger', message: 'No copy could be put back', detail: `${r.error}\n\nYour journal files were not changed.` });
+    quitting = true; app.quit(); return null;
+  }
+  console.log('[journal] put back', r.restored, '- damaged files kept in', r.aside);
+  dialog.showMessageBoxSync({ type: 'info', title: 'Ledger', message: `Your journal was put back from ${r.restored}`,
+    detail: `It has ${r.trades} trades. The damaged files are in:\n${r.aside}\n\nRe-import your MT5 history (Import history) to add trades closed since then.` });
+  return new Store(dir, opts);
+}
+
+app.whenReady().then(() => {
+  // Opening with the app's version keeps a copy of the journal as the previous version left it (db.js), before
+  // the schema is upgraded or R is recomputed.
+  store = openJournal();
+  if (!store) return;
+  if (store.upgradeCopy) console.log('[backup] kept a copy before the upgrade:', path.basename(store.upgradeCopy));
+  ingestor = new Ingestor(store, { onTradeOpened, onTradeClosed, onChange: notifyChange, onHeartbeat: notifyStatus, onAccountAdded: notifyChange });
   ingestor.rederiveAll();
   watcher = new BridgeWatcher({
     dir: process.env.LEDGER_BRIDGE_DIR || defaultBridgeDir(),
@@ -551,6 +545,17 @@ app.whenReady().then(() => {
   checkAwake();
   const check = () => checkTerminals().catch(e => console.error('MT5 terminal check failed', e));
   setTimeout(() => { check(); setInterval(check, 60000); }, 5000);
+  // One copy of the journal a day (auto-backup.js): soon after starting, then checked every hour, since Ledger
+  // stays running in the tray for days.
+  const autoBackup = () => {
+    if (!store || quitting) return;
+    try {
+      const r = runAutoBackup(store);
+      if (r.made) console.log('[backup] saved', path.basename(r.file), r.pruned.length ? `and removed ${r.pruned.length} old` : '');
+      if (r.error) console.error('[backup] failed:', r.error);
+    } catch (e) { console.error('[backup] failed', e); }
+  };
+  setTimeout(() => { autoBackup(); setInterval(autoBackup, 3600000); }, 10000);
 });
 
 app.on('before-quit', () => { quitting = true; keepAwake.set(false); watcher?.stop(); alertsWatcher?.stop(); store?.close(); });

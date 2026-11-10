@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.16.0 — 2026-11-10
+- **Automatic backups.** Ledger keeps a copy of the journal every day in the data folder's `backups` folder (the last
+  14 days and one a month for a year), and one before a new version first opens it. Each copy is checked before it
+  counts. Settings → App shows the last copy and opens the folder.
+- **A damaged journal can be put back.** If the journal is damaged or can't be opened, Ledger offers to put back the
+  newest good copy when it starts; the damaged files are kept in `backups`, not deleted.
+- **Log file:** `<data folder>/logs/ledger.log` records what Ledger did and any errors (Settings → App → Log file).
+- **A screen that hits a bug shows the problem** in its place, with *Try again*, instead of a blank window. The rest of
+  Ledger keeps working.
+- Under the hood: a code checker (`npm run lint`) and a screen test that opens every page and prompt on a made-up
+  journal (`npm run test:ui`); the development helpers and the AI tool definitions moved into their own files.
+- No journal upgrade needed.
+
 ## 1.15.0 — 2026-11-07
 - **Archive accounts you no longer use** (Settings → Accounts, **Archive** beside each account; it replaces the old
   *active* tick box). An archived account leaves the account lists: Settings, the Accounts page table, the Account

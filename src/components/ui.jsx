@@ -270,3 +270,29 @@ export function NumField({ label, value, onCommit, step = 1, min, max, width = 1
     </div>
   );
 }
+
+// ---------- when a screen hits a bug ----------
+// Shows what went wrong in place of that screen, instead of a blank window. The error reaches the log file through
+// the main process (console.error). "Try again" draws the screen again; switching pages also resets it (App keys it
+// by page).
+export class ErrorBoundary extends React.Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error, info) { console.error(`[screen] ${this.props.name || 'Ledger'} failed:`, error?.stack || String(error), info?.componentStack || ''); }
+  render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    const box = (
+      <div className="card crash" role="alert">
+        <div className="crash-t">{this.props.name ? `${this.props.name} hit a problem` : 'Ledger hit a problem'}</div>
+        <div className="note">Your journal is fine: this only stopped the screen from being drawn. The details are in the log file (Settings → Log file).</div>
+        <pre className="crash-msg">{String(error?.message || error)}</pre>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn small" onClick={() => this.setState({ error: null })}>Try again</button>
+          {this.props.onClose && <button className="btn ghost small" onClick={() => { this.setState({ error: null }); this.props.onClose(); }}>Close</button>}
+        </div>
+      </div>
+    );
+    return this.props.wrap ? this.props.wrap(box) : box;   // e.g. inside a prompt's window
+  }
+}

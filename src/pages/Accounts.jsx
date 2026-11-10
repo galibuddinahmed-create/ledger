@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { summarize } from '../../shared/stats.js';
-import { api, fR, fPct, fNum, fMoney, fRange, cls, accountLabel, plural, fDateTime, eaStatus, isArchived } from '../lib.js';
+import { fR, fPct, fNum, fMoney, fRange, cls, accountLabel, plural, fDateTime, eaStatus, isArchived } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis } from '../components/ui.jsx';
 import { equityConfig } from '../components/charts.js';
 

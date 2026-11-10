@@ -11,8 +11,14 @@ open and MT5 is running, Ledger stops Windows going to sleep (the screen still t
 manage the trade from your phone. Switch it off in **Settings → App**.
 
 Your journal is saved in its data folder (database plus screenshots). You can change the folder in **Settings → App**.
-**Back up now** saves everything as one `.zip` file. **Restore…** puts a backup `.zip` back, after first saving your
-current journal as a `.zip` in the data folder's `backups` folder, so any restore can be undone.
+Ledger also keeps a **copy of the journal every day** in the data folder's `backups` folder (the last 14 days and one a
+month for a year), plus one before a new version of Ledger first opens it. If the journal is ever damaged, Ledger offers
+to put back the newest copy when it starts. Those copies hold the database only; **Back up now** saves everything,
+screenshots included, as one `.zip` file, ideally somewhere off this PC. **Restore…** puts a backup `.zip` back, after
+first saving your current journal as a `.zip` in the `backups` folder, so any restore can be undone.
+
+If something goes wrong, **Settings → App → Log file** opens the folder with Ledger's log: what it did and any errors.
+A screen that hits a bug shows the problem in its place (with *Try again*) instead of going blank.
 
 ## 2. Connect MT5
 

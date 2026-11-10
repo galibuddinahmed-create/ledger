@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { summarize, slices, rolling, rollingSeries } from '../../shared/stats.js';
-import { fR, fPct, fNum, fRange, cls, accountLabel, plural, isNum } from '../lib.js';
+import { fR, fPct, fNum, fRange, cls, accountLabel, plural } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, Slices, ChartView, useColors, Certain, Inference } from '../components/ui.jsx';
 import { equityConfig, distConfig, lineVsConfig } from '../components/charts.js';
 

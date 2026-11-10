@@ -178,17 +178,44 @@ function cleanParams(p) {
 }
 
 export class Store {
-  constructor(dataDir) {
+  // appVersion: the Ledger opening the journal (the app passes it; tests and tools usually don't).
+  constructor(dataDir, { appVersion } = {}) {
     this.dataDir = dataDir;
     fs.mkdirSync(dataDir, { recursive: true });
     fs.mkdirSync(path.join(dataDir, 'screenshots'), { recursive: true });
     this.file = path.join(dataDir, 'ledger.db');
     this.db = new DatabaseSync(this.file);
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;');
+    if (appVersion) this.copyBeforeUpgrade(appVersion);   // before this version changes anything
     this.db.exec(SCHEMA);
     this.migrate();
     this.seed();
     this._cache = new Map();
+    if (appVersion) this.run("INSERT OR REPLACE INTO meta(key,value) VALUES('app_version',?)", [appVersion]);
+  }
+
+  // A different version of Ledger last used this journal: keep a copy of it exactly as that version left it, in
+  // <data folder>/backups (auto-backup.js keeps the newest few). upgradeCopy is the file, when one was made.
+  copyBeforeUpgrade(appVersion) {
+    let last, trades;
+    try {
+      last = this.db.prepare("SELECT value FROM meta WHERE key='app_version'").get()?.value;
+      trades = this.db.prepare('SELECT COUNT(*) c FROM trades').get().c;
+    } catch { return; }   // a new journal: no tables yet
+    if (last === appVersion || !trades) return;
+    try {
+      const dir = path.join(this.dataDir, 'backups');
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, `Before upgrade to ${appVersion} ${new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '-')}.db`);
+      this.backupTo(file);
+      this.upgradeCopy = file;
+    } catch (e) { console.error('copy before upgrade failed', e); }
+  }
+
+  // 'ok', or what SQLite found wrong with the file.
+  quickCheck() {
+    try { const rows = this.db.prepare('PRAGMA quick_check').all(); return rows.length === 1 ? Object.values(rows[0])[0] : 'the file is damaged'; }
+    catch (e) { return e.message; }
   }
 
   stmt(sql) {

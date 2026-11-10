@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { api, buildModel, EMPTY_FILTER, filterActive, eaStatus, accountLabel, DATE_PRESETS, datePreset, presetOf } from './lib.js';
-import { MultiSelect, PickOne, ClockFilter, Toast } from './components/ui.jsx';
+import { MultiSelect, PickOne, ClockFilter, Toast, ErrorBoundary } from './components/ui.jsx';
 import { JOURNAL_TIMEFRAMES } from '../shared/symbols.js';
 import Overview from './pages/Overview.jsx';
 import Edge from './pages/Edge.jsx';
@@ -51,6 +51,11 @@ const shortName = n => String(n || '').replace(/\s*(MetaTrader 5|MT5 Terminal|MT
 
 // Sidebar line: which MT5 terminals are open and whether each one's bridge is recording.
 // Falls back to bridge heartbeats alone when the open terminals could not be listed.
+// A prompt that hits a bug shows the problem in its own window, with Close, instead of blanking Ledger.
+function PromptGuard({ name, onClose, children }) {
+  return <ErrorBoundary name={name} onClose={onClose} wrap={box => <div className="overlay"><div className="modal">{box}</div></div>}>{children}</ErrorBoundary>;
+}
+
 function Mt5Status({ mt5, terms, connected, bridge, onClick }) {
   let dot, text, title = 'MT5 connection settings';
   // a terminal still running an older bridge than this Ledger installs (the service only reloads when MT5 restarts)
@@ -215,6 +220,7 @@ export default function App() {
               </div>
             </div>
           )}
+          <ErrorBoundary key={page} name={PAGES.find(p => p.id === page)?.label}>
           {page === 'overview' && <Overview {...props} />}
           {page === 'edge' && <Edge {...props} />}
           {page === 'sizing' && <Sizing {...props} />}
@@ -232,19 +238,26 @@ export default function App() {
           {page === 'returns' && <Returns {...props} />}
           {page === 'ruin' && <Ruin {...props} />}
           {page === 'rejected' && <Rejected {...props} />}
+          </ErrorBoundary>
         </div>
       </main>
 
       {activeEntry != null && (
-        <EntryPrompt key={'e' + activeEntry} m={model} decisionId={activeEntry} queued={entryQueue.length - 1}
-          onClose={() => setEntryQueue(q => q.filter(x => x !== activeEntry))} toast={setToast} />
+        <PromptGuard key={'e' + activeEntry} name="The entry prompt" onClose={() => setEntryQueue(q => q.filter(x => x !== activeEntry))}>
+          <EntryPrompt m={model} decisionId={activeEntry} queued={entryQueue.length - 1}
+            onClose={() => setEntryQueue(q => q.filter(x => x !== activeEntry))} toast={setToast} />
+        </PromptGuard>
       )}
       {activeExit != null && (
-        <ExitPrompt key={'x' + activeExit} m={model} decisionId={activeExit} queued={exitQueue.length - 1}
-          onClose={() => setExitQueue(q => q.filter(x => x !== activeExit))} toast={setToast} />
+        <PromptGuard key={'x' + activeExit} name="The exit prompt" onClose={() => setExitQueue(q => q.filter(x => x !== activeExit))}>
+          <ExitPrompt m={model} decisionId={activeExit} queued={exitQueue.length - 1}
+            onClose={() => setExitQueue(q => q.filter(x => x !== activeExit))} toast={setToast} />
+        </PromptGuard>
       )}
       {activeEntry == null && activeExit == null && rejectQueue.length > 0 && (
-        <RejectQueue m={model} now={now} queue={rejectQueue} setQueue={setRejectQueue} toast={setToast} />
+        <PromptGuard name="The reject prompt" onClose={() => setRejectQueue([])}>
+          <RejectQueue m={model} now={now} queue={rejectQueue} setQueue={setRejectQueue} toast={setToast} />
+        </PromptGuard>
       )}
       {toast && <Toast text={toast} onDone={() => setToast(null)} />}
     </div>

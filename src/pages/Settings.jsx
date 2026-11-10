@@ -68,6 +68,10 @@ export default function Settings({ m, reload, toast, now }) {
               <button className="btn ghost small" onClick={() => api.openFolder('data')}>Open</button>
               <button className="btn ghost small" onClick={async () => { if (confirm('Move the journal to a new folder? Ledger will restart.')) await api.changeDataDir(); }}>Change…</button>
             </div></Row>
+          <Row t="Automatic backups" h={<>A copy of the journal every day, and before a new version of Ledger first opens it, in the data folder’s “backups” folder: the last 14 days and one a month for a year. Screenshots aren’t in them; “Back up now” saves both. <AutoBackupNow /></>}>
+            <button className="btn ghost small" onClick={() => api.openFolder('backups')}>Open folder</button></Row>
+          <Row t="Log file" h="What Ledger did and any errors, in the data folder’s “logs” folder. Useful when something goes wrong.">
+            <button className="btn ghost small" onClick={() => api.openFolder('logs')}>Open folder</button></Row>
           <Row t="Backup" h="Saves the database and every screenshot into one .zip file wherever you choose: another drive, a USB stick or a cloud folder.">
             <button className="btn small" onClick={async () => { const d = await api.backup(); if (d) toast(`Backup saved (${d.size}, ${d.trades} trades): ${d.path}`); }}>Back up now</button></Row>
           <Row t="Restore from a backup" h={<>Replaces the current journal with a backup .zip. Your current journal is saved first as a .zip in the data folder’s “backups” folder, so a restore can be undone. Ledger restarts afterwards.{' '}
@@ -100,6 +104,15 @@ function ScannerLink() {
         ))}
     </div>
   );
+}
+
+// The newest automatic copy, for the Automatic backups row.
+function AutoBackupNow() {
+  const [b, setB] = useState(null);
+  useEffect(() => { api.backupStatus().then(setB); }, []);
+  if (!b) return null;
+  if (!b.last) return <span>No copy yet: the first is made a few seconds after Ledger starts.</span>;
+  return <span style={{ color: 'var(--gold)' }}>Last copy: {fDateTime(b.last.time)}, {b.count} kept.</span>;
 }
 
 // What the keep-awake setting is doing right now.

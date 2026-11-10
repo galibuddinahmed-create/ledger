@@ -33,6 +33,10 @@ language, verify before claiming something works, and say plainly what was not t
 ## Testing safely
 
 - `npm test` runs the whole suite (Node's built-in test runner; no Electron needed). Keep it green.
+- `npm run lint` runs the code checker (ESLint, `eslint.config.js`). Keep it at zero problems.
+- `npm run test:ui` is the screen test: builds the UI, makes a made-up journal (`tools/ui-fixture.mjs`) in a temp
+  folder, opens Ledger on it and visits every page at 1280 and 980 px wide plus the entry and exit prompts. A page
+  fails on the error screen, a logged error, an empty page or sideways scrolling. Run it after any change to `src/`.
 - Never test against the owner's real journal. Use a sandbox: set `LEDGER_DATA_DIR` and `LEDGER_BRIDGE_DIR`
   to folders under `sandbox*/`. That also gives the run its own profile, so it never collides with the
   installed Ledger. Add `LEDGER_NO_NOTIFY=1` so no real Windows notifications fire.
@@ -41,6 +45,7 @@ language, verify before claiming something works, and say plainly what was not t
 - See screens without clicking: `LEDGER_SHOTS=<folder>` saves a screenshot of every page
   (`LEDGER_SHOTS_STEP=<px>` scroll step, `LEDGER_SHOTS_LIVE=<n>` extra shots after the pages,
   `LEDGER_SHOTS_QUIT=1` exits afterwards, `LEDGER_EVAL=<js>` runs a snippet on each page and prints the result).
+- Dev aids (screenshots, the screen test, the fake AI) live in `electron/dev-aids.js`, outside `main.js`.
 - `LEDGER_AI_FAKE=1` replaces the Claude API with a scripted stand-in (no key, no cost).
 - `node tools/test-mcp.mjs <ledger.db> [exe] [server.js]` drives the Claude desktop connector over stdio.
 - Compile the bridge after any change to `ea/LedgerBridge.mq5` and commit the `.ex5` too (README has the command).

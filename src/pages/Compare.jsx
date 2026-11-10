@@ -28,7 +28,7 @@ export default function Compare({ m }) {
   const aKey = has(pick[by]?.[0]) ? pick[by][0] : biggest[0]?.key;
   const bKey = has(pick[by]?.[1]) ? pick[by][1] : biggest.find(r => r.key !== aKey)?.key;
   const A = used.find(r => r.key === aKey), B = used.find(r => r.key === bKey);
-  const h2h = useMemo(() => (A && B ? headToHead(m.decisions, by, A.key, B.key, { minN }) : null), [m.decisions, by, A?.key, B?.key, minN]);
+  const h2h = useMemo(() => (A && B ? headToHead(m.decisions, by, A.key, B.key, { minN }) : null), [m.decisions, by, A?.key, B?.key, minN]); // eslint-disable-line react-hooks/exhaustive-deps -- only the two keys matter
   const choose = (i, k) => setPick(p => { const cur = [aKey, bKey]; cur[i] = k; return { ...p, [by]: cur }; });
 
   const netCfg = useMemo(() => netConfig(used, c), [used, c]);

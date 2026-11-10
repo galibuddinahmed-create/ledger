@@ -59,7 +59,8 @@ export default function AskAI({ m, setPage }) {
   const endRef = useRef(null);
   useEffect(() => { listen(); session.subs.add(rerender); return () => session.subs.delete(rerender); }, []);
   useEffect(() => { api.aiKeys().then(setKeys); }, [m.settings.aiProvider]);
-  useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [session.messages.length, session.live?.text, session.live?.tools.length]);
+  // session lives outside React and re-renders this page through rerender; these values are read at each render
+  useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [session.messages.length, session.live?.text, session.live?.tools.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const s = m.settings;
   const provider = s.aiProvider === 'openai' ? 'openai' : 'anthropic';

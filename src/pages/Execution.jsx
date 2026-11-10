@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { mean, quantile, bootMeanCI, sum } from '../../shared/stats.js';
 import { ideasByAccount, riskOf, stopsToR } from '../../shared/decisions.js';
-import { fR, fPct, fNum, fRange, cls, accountLabel, plural, isNum, EXIT_LABEL } from '../lib.js';
+import { fR, fPct, fRange, cls, accountLabel, plural, isNum, EXIT_LABEL } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, Inference, Certain } from '../components/ui.jsx';
 
 const ci = (rs, seed) => (rs.length >= 2 ? bootMeanCI(rs, { B: 2000, seed }) : [NaN, NaN]);

@@ -43,6 +43,14 @@ The app is organised around these four questions: one section each, in this orde
 
 - Stack: Electron + React, local SQLite database (better-sqlite3), packaged as a Windows installer with electron-builder
 - All data stays on the computer in one database file, with a backup/export button
+- **Automatic copies** of the database in `<data folder>/backups`: one a day (made soon after start, checked hourly;
+  the last 14 days and the first copy of each month for a year are kept) and one before a new version of Ledger
+  first opens the journal (the newest 5 kept). Each copy is checked (SQLite `quick_check`) before it counts. At start
+  the journal is checked too; if it is damaged or can't be opened, Ledger offers to put back the newest good copy,
+  moving the damaged files into `backups/Damaged <time>` (never deleted). A file another program holds for a moment
+  gets *Try again* instead
+- **Log file** `<data folder>/logs/ledger.log`: everything the app prints, in local time, rotated at 1 MB into
+  `ledger.old.log`. A screen or prompt that hits a bug shows the error in its place (with *Try again*) and logs it
 - Starts with Windows (setting, on by default) and sits in the system tray, so it is always ready to catch trades from MT5
 
 Why not fork TradeSlate: this spec's core (trade decisions across accounts, R-first stats with confidence ranges, half Kelly ÷ N sizing, the EA bridge) would mean rewriting most of its data model anyway, while also stripping out features not wanted here (AI coaching, affirmations, trade cards). Building lean is less total work and leaves a smaller codebase for Claude to maintain.

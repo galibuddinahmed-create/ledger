@@ -80,7 +80,7 @@ function oldLogRows(head, lines, server, toUtc) {
 // still being written (fewer columns than the header) is left for the next read; lines without a valid id or time are
 // skipped.
 export function parseAlertsCsv(text, server = '', { toUtc = localToUtc } = {}) {
-  const lines = String(text || '').replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim());
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim());
   if (!lines.length) return [];
   const head = splitCsv(lines[0]).map(h => h.toLowerCase());
   if (head.includes('logged_pc') && head.includes('candle_open_server') && head.includes('fate')) return oldLogRows(head, lines.slice(1), server, toUtc);
@@ -135,7 +135,7 @@ const FORGET_MS = 14 * 86400000;              // heartbeats this old are old log
 // The scanner's heartbeat file (<server>_scanner.json). null when it isn't one.
 export function parseScannerStatus(text) {
   try {
-    const j = JSON.parse(String(text || '').replace(/^﻿/, ''));
+    const j = JSON.parse(String(text || '').replace(/^\uFEFF/, ''));
     if (!j || j.v !== 1 || !j.scanner || !Number.isFinite(j.sent)) return null;
     return j;
   } catch { return null; }

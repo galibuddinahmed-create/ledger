@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('ledger', {
   backup: () => invoke('backup:create'),
   restore: () => invoke('backup:restore'),
   restoreFolder: () => invoke('backup:restoreFolder'),
+  backupStatus: () => invoke('backup:status'),
   exportCsv: () => invoke('export:csv'),
   changeDataDir: () => invoke('datadir:change'),
   openFolder: which => invoke('folder:open', which),

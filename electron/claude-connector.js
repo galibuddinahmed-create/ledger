@@ -24,7 +24,7 @@ export function configPaths() {
 
 function readJson(file) {
   if (!fs.existsSync(file)) return {};
-  const text = fs.readFileSync(file, 'utf8').replace(/^﻿/, '');
+  const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
   if (!text.trim()) return {};
   return JSON.parse(text); // throws on a malformed file: never overwrite what we can't read
 }
