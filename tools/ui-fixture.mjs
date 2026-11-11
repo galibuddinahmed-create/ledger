@@ -73,6 +73,13 @@ export function buildFixture(dataDir, { now = Date.now() } = {}) {
     pair: 'NZDUSD', symbol: 'NZDUSD', tf: 'M15', side: k % 2 ? 'BUY' : 'SELL', trigger: 'engulf', close: 0.59, high: 0.591, low: 0.589, stoch: 20 + k * 8 });
   alerts.push({ alert_id: 'FIX-NOW', server: 'Prop-Server', alert_utc: now - 120000, candle_open_utc: now - 420000, pair: 'USDCAD', symbol: 'USDCAD', tf: 'M5', side: 'BUY',
     trigger: 'engulf', close: 1.39, high: 1.391, low: 1.389, stoch: 15 });
+  // BandReversalScanner alerts (Asian session): kept apart from SmaEngulfScanner's, one answered by a trade
+  for (let k = 0; k < 6; k++) alerts.push({ alert_id: `BRS:FIX-B${k}`, scanner: 'brs', server: 'Prop-Server', alert_utc: now - (12 - k) * 86400000 + 3600000,
+    candle_open_utc: now - (12 - k) * 86400000, pair: 'AUDNZD', symbol: 'AUDNZD', tf: k % 2 ? 'M5' : 'M10', side: k % 2 ? 'BUY' : 'SELL', trigger: 'engulf',
+    close: 1.09, high: 1.091, low: 1.089, band: 1.0915, width_x: 1.5 + k / 10, stoch: k % 2 ? 12 : 88, csm: 0, fmm: 0 });
+  alerts.push({ alert_id: 'BRS:FIX-BT', scanner: 'brs', server: 'Prop-Server', alert_utc: trades[1].open_time - 60000, candle_open_utc: trades[1].open_time - 360000,
+    pair: trades[1].symbol_norm, symbol: trades[1].symbol, tf: 'M5', side: trades[1].direction === 'long' ? 'BUY' : 'SELL', trigger: 'engulf',
+    close: trades[1].entry_price, high: trades[1].entry_price, low: trades[1].entry_price, band: trades[1].entry_price, width_x: 1.7, stoch: 50, csm: 0, fmm: 0 });
   store.upsertAlerts(alerts);
   if (reasons.length) store.updateAlerts(['FIX-R0', 'FIX-R1', 'FIX-R2'], { reason_tag_id: reasons[1].id });
 

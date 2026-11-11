@@ -76,12 +76,15 @@ function Mt5Status({ mt5, terms, connected, bridge, onClick }) {
   return <div className={'conn' + (dot === 'off' ? ' neg' : '')} style={{ cursor: 'pointer' }} title={title} onClick={onClick}><span className={'dot ' + dot} />{text}</div>;
 }
 
-// Sidebar line: is SmaEngulfScanner linked (heartbeat), and if not, what to do (hover). Hidden without a scanner.
+// Sidebar lines: is each scanner linked (heartbeat), and if not, what to do (hover). One line per scanner, its worst
+// server first; hidden for a scanner never seen or turned off.
 function ScannerStatus({ scanner, onClick }) {
-  const r = scanner.rows[0];
-  if (!r) return null;
-  const dot = r.warn ? 'off' : r.state === 'live' ? 'on' : '';
-  return <div className={'conn' + (r.warn ? ' neg' : '')} style={{ cursor: 'pointer' }} title={r.fix || 'Scanner alerts arrive in Rejected trades as they are sent'} onClick={onClick}><span className={'dot ' + dot} />{r.text}</div>;
+  const worst = new Map();
+  for (const r of scanner.rows) if (!worst.has(r.scanner)) worst.set(r.scanner, r);   // rows come worst first
+  return [...worst.values()].map(r => {
+    const dot = r.warn ? 'off' : r.state === 'live' ? 'on' : '';
+    return <div key={r.scanner} className={'conn' + (r.warn ? ' neg' : '')} style={{ cursor: 'pointer' }} title={r.fix || `${r.title.split(':')[0]}${r.version ? ' ' + r.version : ''} on ${r.server}: its alerts arrive in Rejected trades as they are sent`} onClick={onClick}><span className={'dot ' + dot} />{r.text}</div>;
+  });
 }
 
 // The gold number beside Rejected trades: setups rejected with no reason yet.

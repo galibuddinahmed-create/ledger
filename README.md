@@ -158,7 +158,7 @@ The log is UTF-16; the last line should read `Result: 0 errors, 0 warnings`.
 | `electron/log.js` | The log file, `<data folder>/logs/ledger.log` (local time, rotated at 1 MB). |
 | `electron/dev-aids.js` | Development only: screenshots (`LEDGER_SHOTS`), the screen test (`LEDGER_SMOKE`), the fake AI. |
 | `electron/watcher.js` | Watches the EA bridge folder, imports and archives event files, writes `config.json` for the EA. |
-| `electron/alerts-watch.js` | The live link with SmaEngulfScanner: watches its folder (`Common\Files\SmaEngulfScanner`) for alerts (`*_alerts.csv`, and the old every-signal `<server>.csv`) and its heartbeat (`*_scanner.json`), writes Ledger's own heartbeat `ledger.txt` back, and writes `alert_watch.csv`, the alerts the bridge still has to work out. |
+| `electron/alerts-watch.js` | The live link with each scanner (SmaEngulfScanner, BandReversalScanner; one `AlertsWatcher` each): watches its folder (`Common\Files\<scanner>`) for alerts (`*_alerts.csv`, and SmaEngulfScanner's old every-signal `<server>.csv`) and its heartbeat (`*_scanner.json`), writes Ledger's own heartbeat `ledger.txt` back, and stops while the scanner is turned off. `AlertWatchList` writes `alert_watch.csv`, every scanner's alerts the bridge still has to work out. |
 | `electron/ingest.js` | Turns EA events into trades: R, slippage, MAE/MFE in R, held-to-plan, decision grouping across accounts. |
 | `electron/importer.js` | MT5 HTML/XLSX report and CSV import; duplicate-safe by (account, position id). |
 | `electron/db.js` | SQLite schema, settings, tags, diary, queries. |
@@ -171,7 +171,7 @@ The log is UTF-16; the last line should read `Result: 0 errors, 0 warnings`.
 | `electron/export.js`, `preload.cjs` | CSV export, the renderer bridge. |
 | `shared/stats.js` | Statistics: bootstrap ranges, Kelly + range, sizing, risk-adjusted ratios, normality tests, Monte Carlo. Pure and seeded. |
 | `shared/decisions.js` | One decision = one data point; scaling-in and multi-account fills; trade ideas by day for the review page. |
-| `shared/alerts.js` | Scanner alerts: parsing the log (both formats), taken vs rejected, setups, what-if at a target, the taken-vs-rejected statistics, the scanner's health and the "why not taken?" trigger. |
+| `shared/alerts.js` | Scanner alerts: the scanners (`SCANNERS`) and turning each on or off, parsing the logs, taken vs rejected, setups, what-if at a target, the taken-vs-rejected statistics, the scanner's health and the "why not taken?" trigger. |
 | `shared/ruin.js` | Risk of ruin and drawdown: simulated chances with 90% ranges across plausible edges, Lundberg's long-run bound, the table by depth. |
 | `shared/patterns.js` | Pattern scan (Bonferroni-adjusted), confidence score, fundamental alignment, HR/HRV. |
 | `shared/compare.js`, `sessions.js` | Compare page (by session, time of day, day of week; head to head). Market sessions on each city's own clock, the filter bar's hour and date-range filters. |

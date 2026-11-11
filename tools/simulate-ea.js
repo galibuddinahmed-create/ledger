@@ -1,11 +1,12 @@
 // Writes fake EA event files so the app can be tried without MT5.
 //   node tools/simulate-ea.js --history 150        past trades across three accounts
 //   node tools/simulate-ea.js --live               one trade opened now on two accounts, closed after --hold seconds
-//   --alerts                with --history: a SmaEngulfScanner alert log beside the bridge folder (alerts ahead of the FX
-//                           trades plus ones not taken) and the bridge's what-if results for them (alert_track events)
+//   --alerts                with --history: SmaEngulfScanner's and BandReversalScanner's alert logs beside the bridge
+//                           folder (alerts ahead of the FX trades plus ones not taken) and the bridge's what-if results
+//                           for them (alert_track events)
 //   --scanner-live [s]      a stand-in for SmaEngulfScanner 1.21: an alert every s seconds (default 20) appended to the
 //                           alert log, its heartbeat every 10 s, and Ledger's ledger.txt read back as the panel shows it
-//                           (runs --for seconds, default 180)
+//                           (runs --for seconds, default 180); add --band for BandReversalScanner 1.02 instead
 //   --move-tp               with --live: halfway through, move the target half as far again (an 'update' event)
 //   --comment <text>        order comment on the live trade, e.g. "h4" as the QuickLot position sizer writes it
 //   --dir <bridge folder>   default: ./sandbox/bridge (never your real MT5 folder unless you pass it)
@@ -92,19 +93,24 @@ function makeTrade(t0, accounts, { open = false } = {}) {
 // ---------- scanner alerts (--alerts) ----------
 const FX = Object.keys(PAIRS).filter(s => /^[A-Z]{6}$/.test(s) && !s.startsWith('XAU'));
 const ALERT_TFS = ['M5', 'M6', 'M10', 'M12', 'M15', 'M20', 'M30'];
-const alertRows = [];
+const alertRows = [], bandRows = [];
+const SES_HEAD = 'alert_id,alert_utc,alert_pc,candle_open_utc,pair,symbol,tf,side,trigger,close,high,low,close_pct,sma,ema,stoch,pp,csm,fmm,list_mode\r\n';
+const BRS_HEAD = 'alert_id,alert_utc,alert_pc,candle_open_utc,pair,symbol,tf,side,trigger,close,high,low,close_pct,band,width_x,stoch,csm,fmm,list_mode\r\n';
 const stamp = ms => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
 // One alert line, and the bridge's result for it: taken setups reach a target of 2+ stop distances more often.
-function addAlert(t, pair, dir, taken, track = true) {
+// band: a BandReversalScanner alert (its own log and columns; Ledger stores its id with "BRS:" in front).
+function addAlert(t, pair, dir, taken, track = true, band = false) {
   const tf = pick(ALERT_TFS), side = dir > 0 ? 'BUY' : 'SELL', [base, digits] = PAIRS[pair];
   const id = `${pair}-${tf}-${new Date(t - 300000).toISOString().slice(0, 16).replace(/[-T:]/g, '')}`;
   const px = +(base * (0.98 + rnd() * 0.04)).toFixed(digits), span = base * 0.0012;
-  alertRows.push([id, stamp(t), stamp(t + 4 * 3600000), stamp(t - 300000), pair, pair, tf, side, 'engulfing', px, +(px + span * 0.3).toFixed(digits), +(px - span).toFixed(digits),
-    Math.round(80 + rnd() * 20), px, px, (dir > 0 ? 5 + rnd() * 14 : 81 + rnd() * 18).toFixed(1), px, dir > 0 ? '+1' : '-1', dir > 0 ? '+1' : '-1', 'CSM and FMM lists'].join(','));
+  const sto = (dir > 0 ? 5 + rnd() * 14 : 81 + rnd() * 18).toFixed(1);
+  const head = [id, stamp(t), stamp(t + 4 * 3600000), stamp(t - 300000), pair, pair, tf, side, 'engulfing', px, +(px + span * 0.3).toFixed(digits), +(px - span).toFixed(digits), Math.round(80 + rnd() * 20)];
+  if (band) bandRows.push([...head, +(px + dir * -span * 0.8).toFixed(digits), (1.5 + rnd()).toFixed(2), sto, '0', '0', 'on neither list'].join(','));
+  else alertRows.push([...head, px, px, sto, px, dir > 0 ? '+1' : '-1', dir > 0 ? '+1' : '-1', 'CSM and FMM lists'].join(','));
   if (!track) return;
   const far = rnd() < (taken ? 0.5 : 0.33), mfe = +(far ? 2 + rnd() * 2 : rnd() * 0.95).toFixed(3);
   const status = t > Date.now() - 2 * 3600000 ? 'tracking' : far && rnd() < 0.4 ? 'timeout' : 'stop';
-  write(ACCOUNTS[0], 'alert_track', { id, server: 'Sim-Server', symbol: pair, side, entry: px, stop: +(px - dir * span).toFixed(digits), entry_time: t + 1000,
+  write(ACCOUNTS[0], 'alert_track', { id: band ? 'BRS:' + id : id, server: 'Sim-Server', symbol: pair, side, entry: px, stop: +(px - dir * span).toFixed(digits), entry_time: t + 1000,
     mfe, mfe_time: t + 1800000, last: status === 'stop' ? -1 : +(mfe * 0.6).toFixed(3), status, stopped_time: status === 'stop' ? t + 3600000 : 0, until: t + 3600000 }, t + 3600000);
 }
 
@@ -129,28 +135,34 @@ if (opt('history')) {
       addAlert(t - (1 + rnd() * 3) * 60000, pair, dir, true);
       if (rnd() < 0.3) addAlert(t + (1 + rnd() * 4) * 60000, pair, dir, true, false);   // the same move on a neighbouring timeframe
       for (let j = 0; j < 2; j++) addAlert(t + (1 + rnd() * 20) * 3600000, pick(FX), rnd() < 0.5 ? 1 : -1, false);
+      // BandReversalScanner: Asian-session reversals, now and then one Galib took
+      if (rnd() < 0.15) addAlert(t - (1 + rnd() * 3) * 60000, pair, dir, true, true, true);
+      if (rnd() < 0.5) { const d = new Date(t + 86400000); d.setUTCHours(0, 0, 0, 0); addAlert(d.getTime() + rnd() * 5 * 3600000, pick(FX), rnd() < 0.5 ? 1 : -1, false, true, true); }
     }
   }
   if (opt('alerts')) {
-    const dir = path.join(path.dirname(DIR), 'SmaEngulfScanner');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'Sim-Server_alerts.csv'), 'alert_id,alert_utc,alert_pc,candle_open_utc,pair,symbol,tf,side,trigger,close,high,low,close_pct,sma,ema,stoch,pp,csm,fmm,list_mode\r\n' +
-      alertRows.filter(r => new Date(r.split(',')[1] + 'Z').getTime() < Date.now()).map(r => r + '\r\n').join(''));
-    console.log(`Wrote ${alertRows.length} scanner alerts to ${dir}`);
+    const past = rows => rows.filter(r => new Date(r.split(',')[1] + 'Z').getTime() < Date.now()).map(r => r + '\r\n').join('');
+    for (const [folder, head, rows] of [['SmaEngulfScanner', SES_HEAD, alertRows], ['BandReversalScanner', BRS_HEAD, bandRows]]) {
+      const dir = path.join(path.dirname(DIR), folder);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'Sim-Server_alerts.csv'), head + past(rows));
+      console.log(`Wrote ${rows.length} ${folder} alerts to ${dir}`);
+    }
   }
   console.log(`Wrote ${seq} events to ${INBOX}`);
 }
 
 if (opt('scanner-live')) {
   const every = (Number(opt('scanner-live')) || 20) * 1000, runFor = Number(opt('for', 180)) * 1000;
-  const dir = path.join(path.dirname(DIR), 'SmaEngulfScanner');
+  const band = !!opt('band');   // --band: BandReversalScanner 1.02 instead of SmaEngulfScanner 1.21
+  const dir = path.join(path.dirname(DIR), band ? 'BandReversalScanner' : 'SmaEngulfScanner');
   const log = path.join(dir, 'Sim-Server_alerts.csv'), beat = path.join(dir, 'Sim-Server_scanner.json');
   fs.mkdirSync(dir, { recursive: true });
-  if (!fs.existsSync(log)) fs.writeFileSync(log, 'alert_id,alert_utc,alert_pc,candle_open_utc,pair,symbol,tf,side,trigger,close,high,low,close_pct,sma,ema,stoch,pp,csm,fmm,list_mode\r\n');
+  if (!fs.existsSync(log)) fs.writeFileSync(log, band ? BRS_HEAD : SES_HEAD);
   const started = Date.now();
   let last = { id: '', t: 0 }, today = 0;
   const sendBeat = () => {
-    fs.writeFileSync(beat + '.tmp', JSON.stringify({ v: 1, scanner: '1.21', server: 'Sim-Server', terminal: 'SIMTERMINAL', started, sent: Date.now(), last_scan: Date.now(),
+    fs.writeFileSync(beat + '.tmp', JSON.stringify({ v: 1, scanner: band ? '1.02' : '1.21', server: 'Sim-Server', terminal: 'SIMTERMINAL', started, sent: Date.now(), last_scan: Date.now(),
       alerts_today: today, last_alert_id: last.id, last_alert_utc: last.t, alert_log: true }));
     fs.renameSync(beat + '.tmp', beat);
     let led = {};
@@ -160,10 +172,10 @@ if (opt('scanner-live')) {
     console.log(`${new Date().toISOString().slice(11, 23)}  panel: ${state}${fresh ? ` (Ledger ${led.ledger}, newest ${led['Sim-Server.last_alert'] || '-'})` : ''}`);
   };
   const sendAlert = () => {
-    alertRows.length = 0;
+    alertRows.length = 0; bandRows.length = 0;
     const t = Math.floor(Date.now() / 1000) * 1000;
-    addAlert(t, pick(FX), rnd() < 0.5 ? 1 : -1, false, false);
-    const row = alertRows[0].split(',');
+    addAlert(t, pick(FX), rnd() < 0.5 ? 1 : -1, false, false, band);
+    const row = (band ? bandRows : alertRows)[0].split(',');
     row[3] = stamp(t - 5 * 60000); row[0] = `${row[4]}-${row[6]}-${stamp(t - 5 * 60000).replace(/[- :]/g, '').slice(0, 12)}`;
     fs.appendFileSync(log, row.join(',') + '\r\n');
     last = { id: row[0], t }; today++;

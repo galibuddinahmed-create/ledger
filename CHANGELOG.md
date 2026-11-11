@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.17.0 — 2026-11-11
+- **BandReversalScanner alerts** arrive in Rejected trades beside SmaEngulfScanner's, within about a second of being
+  sent (Ledger watches `Common\Files\BandReversalScanner` as it does SmaEngulfScanner's folder).
+  - **Kept apart:** each alert knows its scanner. The two scanners' alerts never form one setup, and the same pair,
+    timeframe and candle from both are two alerts. A trade still answers an alert from either.
+  - **Rejected trades:** with both scanners in the journal, a switch shows *Both scanners*, *SmaEngulfScanner* or
+    *BandReversalScanner*; the figures follow it. A *Scanner* column ("SMA engulf" / "Band reversal") shows which
+    scanner each setup came from, and so does the day view in Trade review & diary when a day has both.
+  - **Details:** a BandReversalScanner alert shows the band it closed beyond and how wide the bands were; the "why not
+    taken?" prompt and its notification name the scanner.
+- **Each scanner on or off** (Settings → Scanner alerts). Off: Ledger stops reading its alerts, asking why and warning
+  about it, and leaves its alerts from while it is off out of every figure, the AI tools and the bridge's what-ifs.
+  Alerts from before stay. Both are on by default.
+- **Its own link:** with BandReversalScanner 1.02 (mt5-indicators), the two check on each other as SmaEngulfScanner
+  does: a sidebar line *Band reversal · live · n today*, and *Ledger OK* on the scanner's info line. The sidebar shows a
+  line per scanner (SmaEngulfScanner's now reads *SMA engulf · live · n today*).
+- Ask AI and the Claude connector: `get_rejected_trades` reports both scanners combined with each one's figures
+  (`by_scanner`), or one alone (`scanner`).
+- **Journal upgrade (schema 8):** alerts get a `scanner` column (every alert so far is SmaEngulfScanner's) and
+  BandReversalScanner's `band` / `width_x`. A copy of the journal is kept first, as with every new version.
+
 ## 1.16.0 — 2026-11-10
 - **Automatic backups.** Ledger keeps a copy of the journal every day in the data folder's `backups` folder (the last
   14 days and one a month for a year), and one before a new version first opens it. Each copy is checked before it

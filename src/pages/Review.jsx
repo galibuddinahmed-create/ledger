@@ -106,7 +106,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
             )}
             {(m.alerts || []).length > 0 && (<>
               <div className="subhead" style={{ marginTop: 22 }}>Scanner alerts{daySetups.length ? ` · ${daySetups.filter(s => s.status === 'taken').length} of ${daySetups.length} taken` : ''}</div>
-              <SetupTable setups={daySetups} m={m} ctx={alertCtx} openReview={openReview} day />
+              <SetupTable setups={daySetups} m={m} ctx={alertCtx} openReview={openReview} day showScanner={new Set(daySetups.map(x => x.scanner)).size > 1} />
             </>)}
             <div className="subhead" style={{ marginTop: 22 }}>Diary</div>
             <DiaryBox key={day} m={m} date={day} toast={toast} />

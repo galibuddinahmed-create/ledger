@@ -65,16 +65,20 @@ section at the bottom of a trade; unsaved notes are saved when you move to anoth
 
 ## Scanner alerts you didn't take
 
-With SmaEngulfScanner's *Alert log* on, every alert it sends lands in **Rejected trades** within about a second. An alert
+With a scanner's *Alert log* on (SmaEngulfScanner, BandReversalScanner), every alert it sends lands in **Rejected
+trades** within about a second, labelled with the scanner it came from ("SMA engulf" or "Band reversal"). An alert
 counts as taken when you open a trade on that pair and direction close to it; the rest are rejected. When an alert's
 30 minutes pass with no trade, Ledger asks why: pick a reason, add a note or paste a screenshot (Ctrl+V), or click
 **Later** (the gold number beside Rejected trades counts the ones still without a reason). Edit the reasons in
 Settings → Reject reasons; "Missed (not at the screen)" is kept apart. The MT5 bridge (2.2 or later) works out what
 each alert would have made with your stop just past the alert candle, so the page can answer whether your rejections
-save or cost R. Each day in Trade review & diary shows that day's alerts too.
+save or cost R. Each day in Trade review & diary shows that day's alerts too. With both scanners in the journal, the
+switch at the top of Rejected trades shows one scanner or both: they are two methods, so judge each one's rejections
+on its own. **Settings → Scanner alerts** turns each scanner on or off; while one is off, Ledger ignores its alerts.
 
-The scanner (1.21 or later) and Ledger check on each other every 10 seconds. The scanner's info line in MT5 says
-*Ledger OK*; Ledger's sidebar says *Scanner 1.21 · live*. If either turns red, hover over it for what to do. Usually
+Each scanner (SmaEngulfScanner 1.21 or later, BandReversalScanner 1.02 or later) and Ledger check on each other every
+10 seconds. The scanner's info line in MT5 says *Ledger OK*; Ledger's sidebar says *SMA engulf · live* or *Band
+reversal · live*. If either turns red, hover over it for what to do. Usually
 it's **close and reopen MT5**: MT5 only loads a new version of the scanner or the bridge when it starts.
 
 ## 4. Past trades
@@ -109,7 +113,7 @@ back, and a new trade on it brings it back by itself.
 | 3 How is my execution? | Exit efficiency, heat, given-back trades, manual exits vs holding, slippage and costs, rule breaks |
 | 4 Is my curve normal? | Recent results vs expected range, drawdown and streak tests, Monte Carlo |
 | Trade review & diary | Calendar, each day's trades, scanner alerts and diary; one trade at a time with its screenshot beside the details |
-| Rejected trades | Every SmaEngulfScanner alert as taken or rejected (live), your reasons and screenshots, and whether your rejections save or cost R |
+| Rejected trades | Every SmaEngulfScanner and BandReversalScanner alert as taken or rejected (live), your reasons and screenshots, and whether your rejections save or cost R, per scanner or both |
 | Accounts | Dollar P/L and balance per account (archived ones under *Show archived accounts*) |
 | Returns & compounding | Growth per week, month and year at a risk per trade, a one-year projection, your actual returns |
 | Risk of ruin & drawdown | In plain words: how likely you are to hit your ruin line, how deep drops get, and what changes if you risk more or less |

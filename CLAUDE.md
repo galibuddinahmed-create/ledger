@@ -29,6 +29,10 @@ language, verify before claiming something works, and say plainly what was not t
 - Statistics live in `shared/` as pure, seeded functions used by the UI, the AI tools and the tests alike.
   Add a test in `tests/` for every new calculation.
 - Many slices tested at once → adjusted (Bonferroni) ranges, as in `shared/patterns.js`.
+- Scanner alerts come from more than one scanner (`SCANNERS` in `shared/alerts.js`: SmaEngulfScanner, and since
+  1.17 BandReversalScanner, both in the mt5-indicators repo). Keep them apart: every alert has `scanner`, setups
+  never mix scanners, and anything that reads alerts goes through `countedAlerts(alerts, settings)` so a scanner's
+  alerts from while it was turned off stay out. A new scanner is a row in `SCANNERS` (folder, id prefix, link version).
 
 ## Testing safely
 
@@ -42,6 +46,8 @@ language, verify before claiming something works, and say plainly what was not t
   installed Ledger. Add `LEDGER_NO_NOTIFY=1` so no real Windows notifications fire.
 - Fill a sandbox: `node tools/simulate-ea.js --history 260 --dir sandbox3/bridge`, then start the app on it.
   `--live --hold 30` simulates a trade opening on two accounts and closing 30 s later (entry/exit prompts).
+  `--alerts` (with `--history`) adds both scanners' alert logs; `--scanner-live 20` stands in for SmaEngulfScanner
+  (add `--band` for BandReversalScanner), an alert every 20 s with its heartbeat.
 - See screens without clicking: `LEDGER_SHOTS=<folder>` saves a screenshot of every page
   (`LEDGER_SHOTS_STEP=<px>` scroll step, `LEDGER_SHOTS_LIVE=<n>` extra shots after the pages,
   `LEDGER_SHOTS_QUIT=1` exits afterwards, `LEDGER_EVAL=<js>` runs a snippet on each page and prints the result).

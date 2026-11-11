@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, accountLabel, fDateTime, fDate, fPct, fMoney, eaStatus, isArchived, plural } from '../lib.js';
 import { Card, PageHead, NumField } from '../components/ui.jsx';
 import AiSettings from './AiSettings.jsx';
-import { compareVersions } from '../../shared/alerts.js';
+import { compareVersions, SCANNERS, scannerOn, setScannerOn } from '../../shared/alerts.js';
 
 export default function Settings({ m, reload, toast, now }) {
   const s = m.settings;
@@ -31,7 +31,14 @@ export default function Settings({ m, reload, toast, now }) {
             <NumField value={+(s.heldLimitHours / 24).toFixed(2)} min={0.5} max={90} step={1} width={90} suffix="days" onCommit={v => save({ heldLimitHours: Math.round(v * 24) })} /></Row>
         </Card>
 
-        <Card title="Scanner alerts" sub="SmaEngulfScanner's alert log, on Rejected trades">
+        <Card title="Scanner alerts" sub="each scanner's alert log, on Rejected trades">
+          {SCANNERS.map(sc => {
+            const on = scannerOn(sc.id, s);
+            return (
+              <Row key={sc.id} t={sc.name} h={<>Finds {sc.what}; shown as “{sc.short}”. Off: Ledger stops reading its alerts, asking why and warning about it, and its alerts from while it’s off stay out of every figure. Earlier ones stay in.{!on && <ScannerOffSince id={sc.id} s={s} />}</>}>
+                <label className="toggle"><input type="checkbox" checked={on} onChange={e => save({ scannerOff: setScannerOn(s, sc.id, e.target.checked) })} />{on ? 'On' : 'Off'}</label></Row>
+            );
+          })}
           <Row t="Counts as taken from" h="A trade on the alert's pair and direction opened this long before the alert still answers it (you may enter just before a higher timeframe's candle closes).">
             <NumField value={s.alertsBeforeMin} min={0} max={60} step={1} width={90} suffix="min before" onCommit={v => save({ alertsBeforeMin: v })} /></Row>
           <Row t="...to" h="After this, an alert with no trade counts as rejected.">
@@ -40,7 +47,7 @@ export default function Settings({ m, reload, toast, now }) {
             <NumField value={s.alertsStopBuffer} min={0} max={500} step={1} width={90} suffix="points" onCommit={v => save({ alertsStopBuffer: Math.round(v) })} /></Row>
           <Row t="Ask why when an alert isn't taken" h="When an alert's window above passes with no trade, a prompt asks for a reason and a screenshot (a Windows notification if Ledger is in the background).">
             <label className="toggle"><input type="checkbox" checked={s.alertsAsk !== false} onChange={e => save({ alertsAsk: e.target.checked })} />{s.alertsAsk !== false ? 'On' : 'Off'}</label></Row>
-          <Row t="Warn when the scanner stops" h="A Windows notification (at most once an hour) when SmaEngulfScanner stops reporting while MT5 is open, or MT5 is still running an older copy of it.">
+          <Row t="Warn when a scanner stops" h="A Windows notification (at most once an hour) when a scanner that is on stops reporting while MT5 is open, or MT5 is still running an older copy of it.">
             <label className="toggle"><input type="checkbox" checked={s.alertsWarn !== false} onChange={e => save({ alertsWarn: e.target.checked })} />{s.alertsWarn !== false ? 'On' : 'Off'}</label></Row>
           <ScannerLink />
         </Card>
@@ -94,16 +101,23 @@ function useScanner() {
 }
 
 function ScannerLink() {
-  const { rows } = useScanner();
+  const { rows, on = {} } = useScanner();
+  const unseen = SCANNERS.filter(sc => on[sc.id] !== false && !rows.some(r => r.scanner === sc.id));
   return (
     <div className="note" style={{ marginTop: 8 }}>
-      {rows.length === 0 ? 'No SmaEngulfScanner seen on this PC yet. With its alert log on, alerts arrive here as they are sent.'
-        : rows.map(r => (
-          <div key={r.server}><span className="conn" style={{ display: 'inline-flex' }}><span className={'dot ' + (r.warn ? 'off' : r.state === 'live' ? 'on' : '')} />{r.server}: {r.text}</span>
-            {r.fix && <div className={r.warn ? 'neg' : ''}>{r.fix}</div>}</div>
-        ))}
+      {rows.map(r => (
+        <div key={r.scanner + r.server}><span className="conn" style={{ display: 'inline-flex' }}><span className={'dot ' + (r.warn ? 'off' : r.state === 'live' ? 'on' : '')} />{r.server}: {r.text}</span>
+          {r.fix && <div className={r.warn ? 'neg' : ''}>{r.fix}</div>}</div>
+      ))}
+      {unseen.length > 0 && <div>{unseen.map(sc => sc.name).join(' and ')}: not seen on this PC yet. With {unseen.length > 1 ? 'their' : 'its'} alert log on, alerts arrive here as they are sent.</div>}
     </div>
   );
+}
+
+// When a scanner was turned off, under its switch.
+function ScannerOffSince({ id, s }) {
+  const since = (s.scannerOff?.[id] || []).at(-1)?.[0];
+  return since ? <span style={{ color: 'var(--gold)' }}> Off since {fDateTime(since)}.</span> : null;
 }
 
 // The newest automatic copy, for the Automatic backups row.

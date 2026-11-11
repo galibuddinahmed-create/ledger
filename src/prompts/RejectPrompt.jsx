@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, fTime, isNum } from '../lib.js';
 import { Chips, ShotDrop } from '../components/ui.jsx';
 import { WhatIf } from '../components/Alerts.jsx';
+import { scannerOf } from '../../shared/alerts.js';
 
 // "Why didn't you take it?": shown when a scanner alert's 30 minutes pass with no trade. A reason, a note and a
 // screenshot, saved on the setup (all its alerts); Later leaves it in the sidebar count on Rejected trades.
@@ -39,7 +40,7 @@ export default function RejectPrompt({ s, ctx, after, queued, onClose, toast }) 
         <h4>{s.pair} <span className={'dir ' + s.dir}>{s.side === 'BUY' ? 'buy' : 'sell'}</span> not taken: why?
           {queued > 0 && <span className="flag ghost" style={{ marginLeft: 'auto' }}>+{queued} more waiting</span>}</h4>
         <div className="sub2">
-          Scanner alert{s.alerts.length > 1 ? 's' : ''} {s.tfs.join(' · ')} at {fTime(s.start)}{s.alerts.length > 1 ? `–${fTime(s.last)}` : ''}
+          {scannerOf(s.scanner).name} alert{s.alerts.length > 1 ? 's' : ''} {s.tfs.join(' · ')} at {fTime(s.start)}{s.alerts.length > 1 ? `–${fTime(s.last)}` : ''}
           {isNum(a.stoch) ? ` · sto ${a.stoch.toFixed(0)}` : ''}{a.trigger ? ` · ${a.trigger}` : ''}
           {' · '}no trade within {after} min · what-if so far <WhatIf s={s} ctx={ctx} />
         </div>

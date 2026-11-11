@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { alertStats } from '../../shared/alerts.js';
+import { alertStats, SCANNERS } from '../../shared/alerts.js';
 import { api, fR, isNum, plural } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, NumField, Inference, Certain } from '../components/ui.jsx';
 import { useAlertSetups, useAlertContext, SetupTable, setupState } from '../components/Alerts.jsx';
@@ -7,11 +7,16 @@ import { useAlertSetups, useAlertContext, SetupTable, setupState } from '../comp
 const rg = a => (a && isNum(a[0]) && isNum(a[1]) ? `${fR(a[0])} to ${fR(a[1])}` : 'needs 2+');
 const SHOW = [['all', 'All'], ['rejected', 'Rejected'], ['missed', 'Missed'], ['taken', 'Taken'], ['waiting', 'Waiting'], ['noreason', 'No reason yet']];
 
-// Rejected trades: every SmaEngulfScanner alert as taken or rejected, why, and what the rejected ones would have made.
+// Rejected trades: every scanner alert (SmaEngulfScanner, BandReversalScanner) as taken or rejected, why, and what the
+// rejected ones would have made. With both scanners in the journal, a switch shows one of them or both.
 export default function Rejected({ m, now, openReview }) {
-  const setups = useAlertSetups(m, now);
+  const all = useAlertSetups(m, now);
   const ctx = useAlertContext(m);
   const minN = m.settings.minSample;
+  const present = SCANNERS.filter(sc => all.some(s => s.scanner === sc.id));
+  const [which, setWhich] = useState('all');
+  const one = present.length > 1 ? present.find(sc => sc.id === which) : null;
+  const setups = useMemo(() => (one ? all.filter(s => s.scanner === one.id) : all), [all, one]);
   const st = useMemo(() => alertStats(setups, { T: ctx.T, kOf: ctx.kOf, minN, tags: ctx.reasons }), [setups, ctx, minN]);
   const [show, setShow] = useState('all');
   const [count, setCount] = useState(60);
@@ -22,8 +27,8 @@ export default function Rejected({ m, now, openReview }) {
     <>
       <PageHead title="Rejected trades" />
       <Card><Empty>
-        No scanner alerts yet. Ledger reads SmaEngulfScanner's alert log (MT5's shared folder, <code>Common\Files\SmaEngulfScanner\&lt;server&gt;_alerts.csv</code>) every 10 seconds.
-        The scanner writes it when its <i>Alert log</i> input is on, one line per alert it sends.
+        No scanner alerts yet. Ledger reads the alert logs of SmaEngulfScanner and BandReversalScanner (MT5's shared folder, <code>Common\Files\&lt;scanner&gt;\&lt;server&gt;_alerts.csv</code>) as soon as a line is added.
+        Each scanner writes its log when its <i>Alert log</i> input is on, one line per alert it sends. Settings → Scanner alerts turns each scanner on or off.
       </Empty></Card>
     </>
   );
@@ -35,10 +40,19 @@ export default function Rejected({ m, now, openReview }) {
   return (
     <>
       <PageHead title="Rejected trades">
-        Every SmaEngulfScanner alert, taken or not. An alert counts as taken when a trade on the same pair and direction opens close to it; everything else is rejected, and you can say why.
+        Every alert from {present.length > 1 ? 'SmaEngulfScanner and BandReversalScanner' : (present[0] || SCANNERS[0]).name}, taken or not. An alert counts as taken when a trade on the same pair and direction opens close to it; everything else is rejected, and you can say why.
         Alerts of one move on neighbouring timeframes form one setup and count once.
       </PageHead>
       <div className="stack">
+        {present.length > 1 && (
+          <div className="controls">
+            <div className="seg">
+              {[['all', 'Both scanners'], ...present.map(sc => [sc.id, sc.name])].map(([k, l]) =>
+                <button key={k} className={(one ? one.id : 'all') === k ? 'on' : ''} onClick={() => { setWhich(k); setCount(60); }}>{l}</button>)}
+            </div>
+            <span className="note">{one ? `Finds ${one.what}.` : 'Two methods: pick one to judge its rejections on their own.'}</span>
+          </div>
+        )}
         <Tiles>
           <Tile l="Setups" v={st.setups} d={`from ${plural(st.alerts, 'alert')}`} />
           <Tile l="Taken" v={<span className="pos">{st.taken}</span>} d={st.decided ? `${st.takeRate.toFixed(0)}% · 95% ${st.takeRange[0].toFixed(0)}–${st.takeRange[1].toFixed(0)}%` : ''} />
@@ -91,7 +105,7 @@ export default function Rejected({ m, now, openReview }) {
           <div className="controls" style={{ marginBottom: 10 }}>
             <div className="seg">{SHOW.map(([k, l]) => <button key={k} className={show === k ? 'on' : ''} onClick={() => { setShow(k); setCount(60); }}>{l}</button>)}</div>
           </div>
-          <SetupTable setups={rows.slice(0, count)} m={m} ctx={ctx} openReview={openReview} />
+          <SetupTable setups={rows.slice(0, count)} m={m} ctx={ctx} openReview={openReview} showScanner={!one && present.length > 1} />
           {rows.length > count && <div style={{ textAlign: 'center', marginTop: 10 }}><button className="btn ghost small" onClick={() => setCount(c => c + 60)}>Show more</button></div>}
         </Card>
       </div>

@@ -4,6 +4,7 @@ import { passesClock } from '../shared/sessions.js';
 export { DATE_PRESETS, datePreset, presetOf } from '../shared/sessions.js';
 import { sizing } from '../shared/stats.js';
 import { countedTrades, isArchived } from '../shared/journal-read.js';
+import { countedAlerts } from '../shared/alerts.js';
 export { isArchived };
 
 export const api = window.ledger;
@@ -81,6 +82,8 @@ export function buildModel(data, filter) {
   // archived accounts' trades drop out here when Settings leaves them out of the statistics; allTrades keeps them
   // (an archived account's own history on Accounts, alerts answered by its trades)
   const trades = countedTrades(data.trades, accounts, settings);
+  // scanner alerts without those of a scanner while it was turned off (Settings → Scanner alerts)
+  const alerts = countedAlerts(data.alerts, settings);
   const tagById = new Map(tags.map(t => [t.id, t]));
   const acctById = new Map(accounts.map(a => [a.id, a]));
   const closedAll = trades.filter(t => t.status === 'closed');
@@ -97,7 +100,7 @@ export function buildModel(data, filter) {
   const prevRs = decisionOutcomes(closedAll.filter(t => (t.close_time || t.open_time) < monthAgo)).map(d => d.r);
   const prevRec = cachedSizing(prevRs, { N: settings.N, testSize: settings.testSize });
   return {
-    ...data, trades, allTrades: data.trades, filter, tagById, acctById, filtered,
+    ...data, trades, allTrades: data.trades, alerts, allAlerts: data.alerts || [], filter, tagById, acctById, filtered,
     liveAccounts: accounts.filter(a => !isArchived(a)), archivedAccounts: accounts.filter(isArchived), closed, withR, decisions, rs, rec, prevRec, allRs,
     open: trades.filter(t => t.status === 'open'),
     noR: closed.filter(t => t.r_multiple == null),

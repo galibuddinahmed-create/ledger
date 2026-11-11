@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { matchAlerts, setupsOf, whatIfStops, stopsToCommR, commissionRatios, typicalTarget, isMissedReason, takenR } from '../../shared/alerts.js';
+import { matchAlerts, setupsOf, whatIfStops, stopsToCommR, commissionRatios, typicalTarget, isMissedReason, takenR, scannerOf } from '../../shared/alerts.js';
 import { api, fR, fDate, fTime, cls, isNum, shotUrl } from '../lib.js';
 import { ShotDrop, Lightbox } from './ui.jsx';
 
@@ -49,18 +49,24 @@ export function WhatIf({ s, ctx }) {
   return <span title={best}><span className={cls(v)}>{fR(v)}</span> <span className="muted small-note">{isNum(tr.mfe) ? tr.mfe.toFixed(1) + '×' : ''}</span></span>;
 }
 
-// One row per setup; a click opens its details: alerts, override, note.
-export function SetupTable({ setups, m, ctx, openReview, day = false }) {
+// Which scanner a setup came from, as a short label (full name on hover).
+export const ScannerTag = ({ s }) => { const sc = scannerOf(s.scanner); return <span className={'scn ' + sc.id} title={`${sc.name}: ${sc.what}`}>{sc.short}</span>; };
+
+// One row per setup; a click opens its details: alerts, override, note. showScanner adds a column naming the scanner
+// (when more than one is in view).
+export function SetupTable({ setups, m, ctx, openReview, day = false, showScanner = false }) {
   const [open, setOpen] = useState(null);
   if (!setups.length) return <div className="note">No scanner alerts{day ? ' on this day' : ''}.</div>;
+  const cols = (day ? 7 : 9) + (showScanner ? 1 : 0);
   return (
     <div className="scroll">
       <table className={'rows-click setups' + (day ? ' compact' : '')}>
-        <thead><tr><th>{day ? 'Time' : 'Alert'}</th><th>Pair</th>{!day && <th>Side</th>}<th>Timeframes</th>{!day && <th className="num">Sto</th>}<th>Status</th><th>Reason</th><th className="num" title={`At a target of ${ctx.T}× the stop`}>What-if</th><th>Trade</th></tr></thead>
+        <thead><tr><th>{day ? 'Time' : 'Alert'}</th>{showScanner && <th>Scanner</th>}<th>Pair</th>{!day && <th>Side</th>}<th>Timeframes</th>{!day && <th className="num">Sto</th>}<th>Status</th><th>Reason</th><th className="num" title={`At a target of ${ctx.T}× the stop`}>What-if</th><th>Trade</th></tr></thead>
         <tbody>{setups.map(s => (
           <React.Fragment key={s.key}>
             <tr className={open === s.key ? 'sel' : ''} onClick={() => setOpen(open === s.key ? null : s.key)}>
               <td>{day ? fTime(s.start) : `${fDate(s.start)} ${fTime(s.start)}`}</td>
+              {showScanner && <td><ScannerTag s={s} /></td>}
               {day ? <td>{s.pair} <span className={'dir ' + s.dir}>{s.side === 'BUY' ? 'buy' : 'sell'}</span></td> : <>
                 <td>{s.pair}</td>
                 <td><span className={'dir ' + s.dir}>{s.side === 'BUY' ? 'buy' : 'sell'}</span></td></>}
@@ -71,7 +77,7 @@ export function SetupTable({ setups, m, ctx, openReview, day = false }) {
               <td className="num"><WhatIf s={s} ctx={ctx} /></td>
               <td>{s.ideas.length ? <button className="link" onClick={e => { e.stopPropagation(); openReview(s.ideas[0].first.id); }}>{takenR(s) != null ? fR(takenR(s)) : 'open'} ›</button> : ''}</td>
             </tr>
-            {open === s.key && <tr className="setup-more"><td colSpan={day ? 7 : 9}><SetupDetails s={s} ctx={ctx} /></td></tr>}
+            {open === s.key && <tr className="setup-more"><td colSpan={cols}><SetupDetails s={s} ctx={ctx} /></td></tr>}
           </React.Fragment>
         ))}</tbody>
       </table>
@@ -85,10 +91,12 @@ function SetupDetails({ s, ctx }) {
   return (
     <div className="setup-details">
       <div>
-        <div className="subhead">Alerts in this setup</div>
+        <div className="subhead">{scannerOf(s.scanner).name} alerts in this setup</div>
         {s.alerts.map(a => (
           <div key={a.alert_id} className="note">
-            {fTime(a.alert_utc)} {a.tf} {a.trigger}: close {a.close} (at {a.close_pct?.toFixed(0)}% of its range), SMA {a.sma}, sto {a.stoch}, pivot {a.pp}, CSM {a.csm > 0 ? '+' : ''}{a.csm} FMM {a.fmm > 0 ? '+' : ''}{a.fmm}
+            {fTime(a.alert_utc)} {a.tf} {a.trigger}: close {a.close} (at {a.close_pct?.toFixed(0)}% of its range), {s.scanner === 'brs'
+              ? <>after a close beyond the {a.side === 'SELL' ? 'upper' : 'lower'} band ({a.band}) with the bands {isNum(a.width_x) ? a.width_x.toFixed(1) : '?'}× their usual width, sto {a.stoch}</>
+              : <>SMA {a.sma}, sto {a.stoch}, pivot {a.pp}</>}, CSM {a.csm > 0 ? '+' : ''}{a.csm ?? '?'} FMM {a.fmm > 0 ? '+' : ''}{a.fmm ?? '?'}
           </div>
         ))}
         {tr && <div className="note" style={{ marginTop: 6 }}>What-if from the bridge: entry {tr.entry}, stop {tr.stop}; best move {isNum(tr.mfe) ? tr.mfe.toFixed(2) : '—'}× the stop{tr.status === 'stop' ? ', then stopped' : tr.status === 'timeout' ? ', tracking ended at the time limit' : tr.status === 'tracking' ? ', still tracking' : ''}.</div>}

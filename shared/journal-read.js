@@ -54,6 +54,7 @@ export const ALERTS_SQL = `SELECT a.*, t.entry AS t_entry, t.stop AS t_stop, t.e
   FROM alerts a LEFT JOIN alert_tracks t ON t.alert_id=a.alert_id ORDER BY a.alert_utc`;
 export function alertFromRow(r) {
   const { t_entry, t_stop, t_entry_time, t_mfe, t_mfe_time, t_last, t_status, t_stopped_time, t_until, ...a } = r;
+  a.scanner = a.scanner || 'ses';   // journals before 1.17 have only SmaEngulfScanner's alerts
   a.track = t_status ? { entry: t_entry, stop: t_stop, entry_time: t_entry_time, mfe: t_mfe, mfe_time: t_mfe_time, last: t_last,
     status: t_status, stopped_time: t_stopped_time, until: t_until } : null;
   return a;

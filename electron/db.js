@@ -5,7 +5,7 @@ import path from 'node:path';
 import { DEFAULT_SETTINGS } from '../shared/defaults.js';
 import { loadTrades, ALERTS_SQL, ALERT_SHOTS_SQL, alertFromRow, withAlertShots } from '../shared/journal-read.js';
 
-const SCHEMA_VERSION = 7; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account · 7: …as a $ amount or a %
+const SCHEMA_VERSION = 8; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account · 7: …as a $ amount or a % · 8: alerts.scanner / band / width_x (BandReversalScanner)
 
 export { DEFAULT_SETTINGS };
 
@@ -131,9 +131,10 @@ CREATE TABLE IF NOT EXISTS event_log(
 );
 CREATE TABLE IF NOT EXISTS alerts(
   alert_id TEXT PRIMARY KEY,
+  scanner TEXT NOT NULL DEFAULT 'ses',
   server TEXT, alert_utc INTEGER NOT NULL, candle_open_utc INTEGER,
   pair TEXT NOT NULL, symbol TEXT, tf TEXT, side TEXT NOT NULL, trigger TEXT,
-  close REAL, high REAL, low REAL, close_pct REAL, sma REAL, ema REAL, stoch REAL, pp REAL, csm REAL, fmm REAL, list_mode TEXT,
+  close REAL, high REAL, low REAL, close_pct REAL, sma REAL, ema REAL, stoch REAL, pp REAL, band REAL, width_x REAL, csm REAL, fmm REAL, list_mode TEXT,
   override TEXT, reason_tag_id INTEGER, note TEXT,
   created_at INTEGER, updated_at INTEGER
 );
@@ -244,6 +245,11 @@ export class Store {
     if (!cols.has('confidence')) this.db.exec('ALTER TABLE trades ADD COLUMN confidence INTEGER');
     if (!cols.has('commission_est')) this.db.exec('ALTER TABLE trades ADD COLUMN commission_est REAL');
     if (!cols.has('risk_total')) this.db.exec('ALTER TABLE trades ADD COLUMN risk_total REAL');
+    // 8: which scanner an alert came from (every alert before 1.17 is SmaEngulfScanner's), and BandReversalScanner's figures
+    const alertCols = new Set(this.db.prepare('PRAGMA table_info(alerts)').all().map(c => c.name));
+    if (!alertCols.has('scanner')) this.db.exec("ALTER TABLE alerts ADD COLUMN scanner TEXT NOT NULL DEFAULT 'ses'");
+    if (!alertCols.has('band')) this.db.exec('ALTER TABLE alerts ADD COLUMN band REAL');
+    if (!alertCols.has('width_x')) this.db.exec('ALTER TABLE alerts ADD COLUMN width_x REAL');
     // 7: a plan can be a fixed amount; schema 6 had risk_pct NOT NULL, so the (small) table is rebuilt with its rows
     const riskCols = new Set(this.db.prepare('PRAGMA table_info(account_risk)').all().map(c => c.name));
     if (!riskCols.has('risk_money')) this.tx(() => this.db.exec(`ALTER TABLE account_risk RENAME TO account_risk_6;
@@ -428,7 +434,7 @@ export class Store {
     return this.get('SELECT * FROM diary WHERE date=?', [date]);
   }
 
-  // ---------- scanner alerts (SmaEngulfScanner's alert log) ----------
+  // ---------- scanner alerts (SmaEngulfScanner's and BandReversalScanner's alert logs) ----------
   // Lines from the CSV, keyed by alert_id: re-reading the file updates them but never Galib's override / reason / note.
   upsertAlerts(rows) {
     const now = Date.now();
@@ -436,14 +442,14 @@ export class Store {
     this.tx(() => {
       for (const a of rows) {
         const had = this.get('SELECT 1 x FROM alerts WHERE alert_id=?', [a.alert_id]);
-        this.run(`INSERT INTO alerts(alert_id,server,alert_utc,candle_open_utc,pair,symbol,tf,side,trigger,close,high,low,close_pct,sma,ema,stoch,pp,csm,fmm,list_mode,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-          ON CONFLICT(alert_id) DO UPDATE SET server=excluded.server, alert_utc=excluded.alert_utc, candle_open_utc=excluded.candle_open_utc,
+        this.run(`INSERT INTO alerts(alert_id,scanner,server,alert_utc,candle_open_utc,pair,symbol,tf,side,trigger,close,high,low,close_pct,sma,ema,stoch,pp,band,width_x,csm,fmm,list_mode,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(alert_id) DO UPDATE SET scanner=excluded.scanner, server=excluded.server, alert_utc=excluded.alert_utc, candle_open_utc=excluded.candle_open_utc,
             pair=excluded.pair, symbol=excluded.symbol, tf=excluded.tf, side=excluded.side, trigger=excluded.trigger, close=excluded.close,
             high=excluded.high, low=excluded.low, close_pct=excluded.close_pct, sma=excluded.sma, ema=excluded.ema, stoch=excluded.stoch,
-            pp=excluded.pp, csm=excluded.csm, fmm=excluded.fmm, list_mode=excluded.list_mode`,
-          [a.alert_id, a.server, a.alert_utc, a.candle_open_utc, a.pair, a.symbol, a.tf, a.side, a.trigger, a.close, a.high, a.low, a.close_pct,
-            a.sma, a.ema, a.stoch, a.pp, a.csm, a.fmm, a.list_mode, now, now]);
+            pp=excluded.pp, band=excluded.band, width_x=excluded.width_x, csm=excluded.csm, fmm=excluded.fmm, list_mode=excluded.list_mode`,
+          [a.alert_id, a.scanner || 'ses', a.server, a.alert_utc, a.candle_open_utc, a.pair, a.symbol, a.tf, a.side, a.trigger, a.close, a.high, a.low, a.close_pct,
+            a.sma ?? null, a.ema ?? null, a.stoch, a.pp ?? null, a.band ?? null, a.width_x ?? null, a.csm, a.fmm, a.list_mode, now, now]);
         if (!had) added++;
       }
     });
@@ -477,7 +483,7 @@ export class Store {
   }
   // Alerts the bridge still has to work out: no final result yet.
   alertsToTrack() {
-    return this.all(`SELECT a.alert_id, a.server, a.symbol, a.side, a.alert_utc, a.low, a.high FROM alerts a
+    return this.all(`SELECT a.alert_id, a.scanner, a.server, a.symbol, a.side, a.alert_utc, a.low, a.high FROM alerts a
       LEFT JOIN alert_tracks t ON t.alert_id=a.alert_id WHERE t.status IS NULL OR t.status='tracking' ORDER BY a.alert_utc`);
   }
 

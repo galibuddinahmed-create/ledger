@@ -54,7 +54,8 @@ test('scanner health: live, restart, old copy, not linked, stopped, starting, cl
   assert.equal(scannerHealth({ now, mt5 }).length, 0, 'never seen: nothing to show');
   let h = one({ statuses: [hb(5000)], installed: '1.21' });
   assert.equal(h.state, 'live');
-  assert.equal(scannerHealthText(h).text, 'Scanner 1.21 · live · 3 alerts today');
+  assert.equal(scannerHealthText(h).text, 'SMA engulf · live · 3 today');
+  assert.equal(scannerHealthText({ ...h, state: 'stopped' }).title, 'SmaEngulfScanner: stopped in Fusion Markets', 'the notification names the scanner');
   assert.equal(h.terminal, 'Fusion Markets');
   assert.equal(one({ statuses: [hb(5000)], installed: '1.22' }).state, 'restart');
   assert.equal(one({ statuses: [{ ...hb(5000), alert_log: false }], installed: '1.21' }).state, 'nolog', 'alerts would never reach Ledger');

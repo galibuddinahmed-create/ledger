@@ -405,6 +405,9 @@ details.more > summary::marker { color: var(--gold); }
 .astat.rejected { color: var(--neg); }
 .astat.missed { color: var(--muted); }
 .astat.waiting { color: var(--gold); border-style: dashed; }
+/* which scanner a setup came from */
+.scn { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 4px; white-space: nowrap; background: var(--surface2); border: 1px solid var(--line); color: var(--muted); }
+.scn.brs { color: var(--gold); }
 select.input.reason { width: 150px; padding: 3px 6px; font-size: 11.5px; font-family: var(--sans); }
 .setups td { padding-top: 5px; padding-bottom: 5px; }
 .setups .small-note { font-size: 10.5px; }

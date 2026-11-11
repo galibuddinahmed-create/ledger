@@ -13,7 +13,7 @@ import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowt
 import { analysePatterns, analyseOptional, CONF_BAND_LABEL } from './patterns.js';
 import { riskOfRuin, defaultHorizon } from './ruin.js';
 export { AI_RULES, TOOL_DEFS, SCREENSHOT_TOOL, toolDefs } from './tool-defs.js';
-import { matchAlerts, setupsOf, alertStats, typicalTarget, commissionRatios, whatIfStops, stopsToCommR, takenR, isMissedReason } from './alerts.js';
+import { matchAlerts, setupsOf, alertStats, typicalTarget, commissionRatios, whatIfStops, stopsToCommR, takenR, isMissedReason, countedAlerts, SCANNERS, scannerOf, scannerOn } from './alerts.js';
 
 const r3 = v => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : v === Infinity ? 'infinite' : null);
 const iso = ms => (ms ? new Date(ms).toISOString().replace('.000Z', 'Z') : null);
@@ -73,8 +73,10 @@ function summaryOf(rs, minN) {
 
 // ---------- tool definitions ----------
 export function runTool(journal, name, input = {}, opts = {}) {
-  // archived accounts' trades leave every statistic when Settings says so (as in the app); journal.trades keeps them
-  const j = { ...journal, trades: countedTrades(journal.trades, journal.accounts, journal.settings) }, S = j.settings, minN = S.minSample;
+  // archived accounts' trades leave every statistic when Settings says so (as in the app); journal.trades keeps them.
+  // A scanner's alerts from while it was turned off are left out too.
+  const j = { ...journal, trades: countedTrades(journal.trades, journal.accounts, journal.settings), alerts: countedAlerts(journal.alerts, journal.settings) },
+    S = j.settings, minN = S.minSample;
   const filters = input?.filters || {};
   const notesOn = !!opts.shareNotes;
 
@@ -288,8 +290,10 @@ export function runTool(journal, name, input = {}, opts = {}) {
       };
     }
     case 'get_rejected_trades': {
-      const alerts = j.alerts || [];
-      if (!alerts.length) return { alerts: 0, note: 'No scanner alerts in the journal yet: Ledger reads SmaEngulfScanner\'s alert log (Common\\Files\\SmaEngulfScanner\\<server>_alerts.csv) when the scanner\'s alert log is on.' };
+      const want = SCANNERS.find(sc => sc.name === input.scanner || sc.id === input.scanner);
+      const alerts = j.alerts.filter(a => !want || a.scanner === want.id);
+      const scanners = SCANNERS.map(sc => ({ scanner: sc.name, finds: sc.what, on_in_ledger: scannerOn(sc.id, S), alerts: j.alerts.filter(a => a.scanner === sc.id).length }));
+      if (!alerts.length) return { alerts: 0, scanners, note: `No ${want ? want.name : 'scanner'} alerts in the journal yet: Ledger reads each scanner's alert log (Common\\Files\\<scanner>\\<server>_alerts.csv) when the scanner's alert log is on and the scanner is on in Ledger (Settings → Scanner alerts).` };
       // every trade answers an alert, an archived account's too
       const setups = setupsOf(matchAlerts(alerts, journal.trades, { before: S.alertsBeforeMin, after: S.alertsAfterMin }));
       const closed = j.trades.filter(t => t.status === 'closed');
@@ -300,7 +304,8 @@ export function runTool(journal, name, input = {}, opts = {}) {
       const grp = x => ({ setups: x.n, mean_r: r3(x.mean), ci95_r: ci(...x.range), insufficient: x.insufficient });
       const recent = Math.min(100, Math.max(1, Number(input.recent) || 20));
       return {
-        counted_by: 'setup: alerts of the same pair and side, each within 30 minutes of the previous one', min_sample: minN,
+        scanner: want ? want.name : 'all scanners combined', scanners,
+        counted_by: 'setup: alerts of one scanner, pair and side, each within 30 minutes of the previous one', min_sample: minN,
         alerts: st.alerts, setups: st.setups, waiting: st.waiting, taken: st.taken, rejected_deliberately: st.deliberate, missed: st.missed,
         take_rate_pct: r3(st.takeRate), take_rate_ci95_pct: ci(...st.takeRange), rejected_without_reason: st.unreasoned,
         what_if_rule: { target_stops: T, typical_target_stops: typical, stop_buffer_points: S.alertsStopBuffer, entry: 'first price after the alert', commission: 'included, from the trades\' own ratio per symbol' },
@@ -308,9 +313,16 @@ export function runTool(journal, name, input = {}, opts = {}) {
           difference_taken_minus_rejected_r: r3(st.diff), difference_ci95_r: ci(...st.diffRange),
           verdict: { insufficient: `not enough data: each group needs ${minN} setups with a result`, saving: 'rejections save R: taken setups did better by the same rule (95% range above zero)', costing: 'rejections cost R: rejected setups did better by the same rule (95% range below zero)', unclear: 'no clear difference yet (95% range includes zero)' }[st.verdict] },
         taken_actual_r: grp(st.takenActual),
+        // each scanner on its own: two different methods, so their what-ifs shouldn't only be read pooled
+        by_scanner: want ? undefined : SCANNERS.map(sc => [sc, setups.filter(s => s.scanner === sc.id)]).filter(([, list]) => list.length).map(([sc, list]) => {
+          const x = alertStats(list, { T, kOf, minN, tags: reasons });
+          return { scanner: sc.name, setups: x.setups, taken: x.taken, rejected_deliberately: x.deliberate, missed: x.missed,
+            take_rate_pct: r3(x.takeRate), take_rate_ci95_pct: ci(...x.takeRange), by_rule_taken: grp(x.takenWhatIf), by_rule_rejected: grp(x.deliberateWhatIf),
+            difference_taken_minus_rejected_r: r3(x.diff), difference_ci95_r: ci(...x.diffRange) };
+        }),
         by_reason: st.byReason.map(x => ({ reason: x.name, counted_as_missed: x.missed, setups: x.count, by_rule: grp(x) })),
         recent_setups: setups.slice(-recent).reverse().map(s => ({
-          first_alert: s.key, time_utc: iso(s.start), pair: s.pair, side: s.side, timeframes: s.tfs,
+          first_alert: s.key, scanner: scannerOf(s.scanner).name, time_utc: iso(s.start), pair: s.pair, side: s.side, timeframes: s.tfs,
           status: s.status === 'rejected' && isMissedReason(reasonOf(s.reason_tag_id)) ? 'missed' : s.status, set_by_hand: s.overridden,
           reason: reasonOf(s.reason_tag_id)?.name ?? null, note: notesOn ? s.note || null : undefined, screenshots: s.screenshots.length,
           what_if_r: r3(stopsToCommR(whatIfStops(s.track, T), kOf(s.pair))), best_move_before_stop_stops: s.track ? r3(s.track.mfe) : null,

@@ -9,7 +9,7 @@ import { runAutoBackup, autoBackupStatus, backupsDir, restoreNewestCopy } from '
 import { openLog, captureConsole } from './log.js';
 import { captureAllPages, smokeTest, fakeAi } from './dev-aids.js';
 import { BridgeWatcher, defaultBridgeDir } from './watcher.js';
-import { AlertsWatcher, alertsDirFor } from './alerts-watch.js';
+import { AlertsWatcher, AlertWatchList, scannerDirFor } from './alerts-watch.js';
 import { readImportFile, importPositions } from './importer.js';
 import { findTerminals, installBridge } from './ea-install.js';
 import { runningTerminals, terminalStatus, GRACE_MS } from './mt5-watch.js';
@@ -20,7 +20,7 @@ import { AiService, ANTHROPIC_MODELS, reviewPrompt } from './ai.js';
 import { setKey, getKey, keyStatus } from './secrets.js';
 import { setConnector, connectorStatus, configPaths, keepConnector } from './claude-connector.js';
 import { loadJournal, loadTradeExtras } from '../shared/journal-read.js';
-import { matchAlerts, setupsOf, newlyRejected, scannerHealth, scannerHealthText, SCANNER_WARN } from '../shared/alerts.js';
+import { matchAlerts, setupsOf, newlyRejected, scannerHealth, scannerHealthText, SCANNER_WARN, SCANNERS, scannerOn, countedAlerts, scannerOf } from '../shared/alerts.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isDev = !!process.env.LEDGER_DEV;
@@ -45,7 +45,7 @@ console.log(`[app] Ledger ${app.getVersion()} starting${app.isPackaged ? '' : ' 
 process.on('uncaughtException', e => console.error('[app] unexpected error', e));
 process.on('unhandledRejection', e => console.error('[app] unexpected error (promise)', e));
 
-let store, ingestor, watcher, alertsWatcher, win, tray, ai, quitting = false;
+let store, ingestor, watcher, alertsWatchers = [], win, tray, ai, quitting = false;
 const resourcePath = (...p) => (app.isPackaged ? path.join(process.resourcesPath, ...p) : path.join(__dirname, '..', ...p));
 const iconPath = () => (app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '..', 'build', 'icon.png'));
 
@@ -215,20 +215,26 @@ function checkAwake() {
   awake = next;
 }
 
-// ---------- the scanner link ----------
-// Checked with the terminals every minute and whenever the scanner's folder changes. A scanner that stopped, or a
-// copy MT5 hasn't reloaded since an update, gets a notification (at most once an hour) and a red sidebar line.
-let scanner = { rows: [], bridge: null };
+// ---------- the scanner links ----------
+// Checked with the terminals every minute and whenever a scanner's folder changes. A scanner that stopped, or a copy
+// MT5 hasn't reloaded since an update, gets a notification (at most once an hour) and a red sidebar line. A scanner
+// turned off in Settings is left out.
+let scanner = { rows: [], bridge: null, on: {} };
 function checkScanner() {
-  if (!store || !alertsWatcher || quitting) return;
-  const rows = scannerHealth({ ...alertsWatcher.status(), mt5, graceMs: GRACE_MS }).map(h => ({ ...h, ...scannerHealthText(h), warn: SCANNER_WARN.has(h.state) }));
-  scanner = { rows, bridge: bundledBridgeVersion() };
-  if (store.getSettings().alertsWarn !== false) for (const r of rows.filter(x => x.warn)) {
-    const key = `scanner:${r.server}:${r.state}`;
+  if (!store || !alertsWatchers.length || quitting) return;
+  const settings = store.getSettings();
+  const on = Object.fromEntries(SCANNERS.map(sc => [sc.id, scannerOn(sc.id, settings)]));
+  const rows = alertsWatchers.filter(w => on[w.scanner.id])
+    .flatMap(w => scannerHealth({ ...w.status(), mt5, graceMs: GRACE_MS }))
+    .map(h => ({ ...h, ...scannerHealthText(h), warn: SCANNER_WARN.has(h.state) }))
+    .sort((a, b) => b.warn - a.warn);
+  scanner = { rows, bridge: bundledBridgeVersion(), on };
+  if (settings.alertsWarn !== false) for (const r of rows.filter(x => x.warn)) {
+    const key = `scanner:${r.scanner}:${r.server}:${r.state}`;
     if (Date.now() - (warnedAt.get(key) || 0) < 3600000) continue;
     warnedAt.set(key, Date.now());
     if (process.env.LEDGER_NO_NOTIFY || !Notification.isSupported()) continue;
-    const n = new Notification({ title: `SmaEngulfScanner: ${r.text.replace(/^Scanner:?\s*/, '')}`, body: r.fix, icon: iconPath() });
+    const n = new Notification({ title: r.title, body: r.fix, icon: iconPath() });
     n.on('click', () => { showWindow(); send('navigate', 'rejected'); });
     n.show();
   }
@@ -253,7 +259,7 @@ function checkRejected() {
   if (!store || quitting) return;
   const s = store.getSettings();
   let setups;
-  try { setups = setupsOf(matchAlerts(store.listAlerts(), store.listTrades(), { before: s.alertsBeforeMin, after: s.alertsAfterMin })); }
+  try { setups = setupsOf(matchAlerts(countedAlerts(store.listAlerts(), s), store.listTrades(), { before: s.alertsBeforeMin, after: s.alertsAfterMin })); }
   catch { return; }   // the journal is closing (restore, data-folder move)
   const { next, due } = newlyRejected(rejectStates, setups);
   rejectStates = next;
@@ -261,7 +267,7 @@ function checkRejected() {
   for (const x of due) {
     const payload = { key: x.key };
     send('prompt:reject', payload);
-    if (shouldNotify()) queueNotification({ title: `${x.pair} ${x.side} (${x.tfs.join(', ')}) not taken: why?`, body: 'Click to pick a reason and add a screenshot.', channel: 'prompt:reject', payload });
+    if (shouldNotify()) queueNotification({ title: `${x.pair} ${x.side} (${x.tfs.join(', ')}) not taken: why?`, body: `${scannerOf(x.scanner).name} alert. Click to pick a reason and add a screenshot.`, channel: 'prompt:reject', payload });
   }
 }
 
@@ -315,7 +321,11 @@ function registerIpc() {
   h('prompt:saveEntry', p => { ingestor.saveEntryContext(p); notifyChange(); return true; });
   h('prompt:saveExit', p => { ingestor.saveExitContext(p); notifyChange(); return true; });
 
-  h('settings:set', patch => { const s = store.setSettings(patch); ingestor.invalidate(); applyLoginItem(s); pushEaConfig(); notifyChange(); checkAwake(); return s; });
+  h('settings:set', patch => {
+    const s = store.setSettings(patch); ingestor.invalidate(); applyLoginItem(s); pushEaConfig(); notifyChange(); checkAwake();
+    if ('scannerOff' in patch) { for (const w of alertsWatchers) w.poll(); checkScanner(); }   // a scanner turned on or off
+    return s;
+  });
   h('tags:save', t => { const r = store.saveTag(t); notifyChange(); return r; });
   h('tags:reorder', ids => { store.reorderTags(ids); notifyChange(); return true; });
   h('account:update', a => { store.updateAccount(a); notifyChange(); return true; });
@@ -374,7 +384,7 @@ function registerIpc() {
     fs.mkdirSync(path.dirname(safety), { recursive: true });
     await createBackupZip(store, safety, { appVersion: app.getVersion() });
     watcher.stop();
-    alertsWatcher?.stop();
+    for (const w of alertsWatchers) w.stop();
     store.close();
     let failed = null;
     try { swapInJournal(store.dataDir, dbFile, screenshotsDir); } catch (e) { failed = e; }
@@ -531,9 +541,12 @@ app.whenReady().then(() => {
   applyLoginItem(store.getSettings());
   watcher.start();
   pushEaConfig();
-  alertsWatcher = new AlertsWatcher({ dir: alertsDirFor(watcher.dir), bridgeDir: watcher.dir, store, version: app.getVersion(),
-    onChange: notifyChange, onStatus: () => checkScanner(), log: m => console.log('[alerts]', new Date().toISOString().slice(11, 23), m) });
-  alertsWatcher.start();
+  // one watcher per scanner, each on its own folder; they share the bridge's list of alerts to work out
+  const alertLog = m => console.log('[alerts]', new Date().toISOString().slice(11, 23), m);
+  const watchList = new AlertWatchList(watcher.dir, store, alertLog);
+  alertsWatchers = SCANNERS.map(sc => new AlertsWatcher({ scanner: sc, dir: scannerDirFor(watcher.dir, sc), bridgeDir: watcher.dir, store,
+    version: app.getVersion(), watchList, isOn: () => scannerOn(sc.id, store.getSettings()), onChange: notifyChange, onStatus: () => checkScanner(), log: alertLog }));
+  for (const w of alertsWatchers) w.start();
   ai = new AiService({
     getJournal: () => loadJournal(store.db), extras: id => loadTradeExtras(store.db, id),
     dataDir: () => store.dataDir, getKey,
@@ -558,5 +571,5 @@ app.whenReady().then(() => {
   setTimeout(() => { autoBackup(); setInterval(autoBackup, 3600000); }, 10000);
 });
 
-app.on('before-quit', () => { quitting = true; keepAwake.set(false); watcher?.stop(); alertsWatcher?.stop(); store?.close(); });
+app.on('before-quit', () => { quitting = true; keepAwake.set(false); watcher?.stop(); for (const w of alertsWatchers) w.stop(); store?.close(); });
 app.on('window-all-closed', () => { /* stay in the tray */ });
