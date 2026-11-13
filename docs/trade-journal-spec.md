@@ -87,6 +87,7 @@ Why not fork TradeSlate: this spec's core (trade decisions across accounts, R-fi
 - Notes / rationale
 - Rule checklist state (followed plan? which rules broken)
 - Optional: fundamental alignment tag, HR (bpm), HRV (ms)
+- **FX volatility at entry** (automatic, 1.18): FXVolIndex's daily figures for the day the trade opened: 5-day and 20-day FX volatility (% a year), their ratio with the *This week* words, and the 20-day figure's rank in the last 250 days with the *This year* words. FXVolIndex 1.06+ (mt5-indicators) writes them, one row per server day, to `Common\Files\FXVolIndex\<server>_daily.csv`; Ledger keeps every day it has read (`fx_vol_days`) and attaches the latest row before the trade's server day (server midnight = 17:00 New York) when the journal is read, preferring the trade's own server, else the one with the most history, and none when that row is over a week old. Past and imported trades get theirs too. Shown in Trade review (a line and two tags), Compare (*Volatility* tab), the filter bar (*Volatility*) and the AI tools
 
 ---
 
@@ -314,7 +315,7 @@ Two ways to use AI on the journal's data. Both are read-only: AI never changes t
 
 ### Compare sessions & times (own page)
 
-Results side by side by market session, time of day (2-hour blocks or hourly, this computer's clock) or day of week, counted by trade decision and following the page filters.
+Results side by side by market session, time of day (2-hour blocks or hourly, this computer's clock), day of week or FX volatility at entry (*Volatility* tab: this week busier or quieter than the month, and the year's words in rank order; decisions without a figure are left out and counted), counted by trade decision and following the page filters.
 - **Sessions** follow each market's own clock, so they stay right through daylight saving: London 08:00–17:00 London time, New York 08:00–17:00 New York time, Asia from Tokyo 09:00. A moment belongs to one session: the London–NY overlap first, then London, New York, Asia, and the late hours after New York closes. The page shows today's hours on the user's clock. The pattern scan's session view and the filter bar use the same definition
 - **Table**, one row per group: decisions and share, win rate (Wilson 95% range), expectancy (bootstrap 95% range), profit factor, net R, average win and loss, max drawdown, and "against the rest": better or worse only when the Bonferroni-adjusted difference from all other decisions excludes zero, as in 3.1. Groups under the minimum sample are greyed and say "not enough data"
 - **Charts:** net R per group (green/red), expectancy with its 95% range per group

@@ -231,6 +231,7 @@ details.daydiary > summary::marker { color: var(--gold); }
 .kv .k { color: var(--muted); }
 .badges { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 14px; }
 .badge { font-family: var(--mono); font-size: 11px; padding: 4px 9px; border-radius: 5px; background: var(--surface2); color: var(--muted); border: 1px solid var(--line); }
+.badge.vol { color: var(--blue); }   /* FX volatility at entry (FXVolIndex) */
 .cal-head { flex-wrap: wrap; text-align: center; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-family: var(--mono); font-size: 12.5px; }
 .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .cal .dow { font-family: var(--mono); font-size: 10px; color: var(--muted); text-align: center; padding-bottom: 2px; }

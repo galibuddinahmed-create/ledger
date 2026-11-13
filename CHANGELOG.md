@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.18.0 — 2026-11-13
+- **FX volatility at entry on every trade** (FXVolIndex 1.06, mt5-indicators): the indicator's weekly and monthly figures
+  as they stood when the trade opened.
+  - **What each trade gets:** the 5-day and 20-day FX volatility (% a year), their ratio with the *This week* words
+    (e.g. "Busier than the month · rising"), and the 20-day figure's rank in the year with the *This year* words
+    (e.g. "Calmer than most of the year").
+  - **Where it comes from:** FXVolIndex works these out once a day from completed days and writes its history to
+    `Common\Files\FXVolIndex\<server>_daily.csv`. Ledger reads it as it changes and gives each trade the day it
+    opened in (server days start at 17:00 New York). Past and imported trades get theirs too, about 2 years back.
+  - **Trade review:** a line beside the spread, and the two words as tags on the trade.
+  - **Compare:** a *Volatility* tab: results in busier vs quieter weeks, and by the year's words, with the usual
+    95% ranges. Trades without a figure are left out and counted.
+  - **Filter bar:** *Volatility* (This week, This year) filters every page.
+  - **Ask AI and the Claude connector:** the figures in `get_trade` and `list_trades`, `volatility_week` /
+    `volatility_year` filters, and `get_comparison` by `volWeek` / `volYear`.
+  - Settings → MT5 connection shows how many days of history Ledger has and how many trades have their figures.
+- **Journal upgrade (schema 9):** a table for FXVolIndex's days (`fx_vol_days`). Trades themselves don't change; their
+  figures are attached when the journal is read. A copy of the journal is kept first, as with every new version.
+
 ## 1.17.0 — 2026-11-11
 - **BandReversalScanner alerts** arrive in Rejected trades beside SmaEngulfScanner's, within about a second of being
   sent (Ledger watches `Common\Files\BandReversalScanner` as it does SmaEngulfScanner's folder).

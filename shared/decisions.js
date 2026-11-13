@@ -182,6 +182,7 @@ export function buildDecisions(trades) {
       market: markets[0], accounts, tag_ids: [...tagIds], fills: d.fills,
       exit_type: f.exit_type, fundamental: f.fundamental, confidence: d.fills.find(x => x.confidence != null)?.confidence ?? null,
       hr: d.fills.find(x => x.hr != null)?.hr ?? null, hrv: d.fills.find(x => x.hrv != null)?.hrv ?? null,
+      vol: d.fills.find(x => x.vol)?.vol ?? null,   // FXVolIndex at entry (shared/fxvol.js)
       context: d.fills.some(x => x.context === 'complete') ? 'complete' : d.fills.every(x => x.context === 'none') ? 'none' : 'pending',
       rules_followed: d.fills.some(x => x.rules_followed === 0) ? 0 : d.fills.every(x => x.rules_followed === 1) ? 1 : null,
     };

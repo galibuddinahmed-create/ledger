@@ -54,6 +54,11 @@ LedgerBridge → Start.
 - **When it closes:** flag any broken rules and add exit notes (optional).
 - Skipped a prompt? Click **Later**. The trade is flagged in **Trade review & diary** (the gold number in the
   sidebar) so you can finish it whenever you like.
+- **FX volatility, automatically:** with FXVolIndex (1.06 or later) on a chart in one MT5 terminal, every trade
+  gets the indicator's weekly and monthly figures for the day it opened: the 5-day and 20-day volatility, *This
+  week* (e.g. "Busier than the month · rising") and *This year* (e.g. "Calmer than most of the year"). They show in
+  Trade review, and old trades get them too. Compare them on **Compare sessions & times → Volatility**, or filter
+  any page with **Volatility** in the filter bar.
 
 ## Reviewing a day
 
@@ -117,7 +122,7 @@ back, and a new trade on it brings it back by itself.
 | Accounts | Dollar P/L and balance per account (archived ones under *Show archived accounts*) |
 | Returns & compounding | Growth per week, month and year at a risk per trade, a one-year projection, your actual returns |
 | Risk of ruin & drawdown | In plain words: how likely you are to hit your ruin line, how deep drops get, and what changes if you risk more or less |
-| Compare sessions & times | Your results side by side by session, time of day or day of week, and any two head to head |
+| Compare sessions & times | Your results side by side by session, time of day, day of week or FX volatility, and any two head to head |
 | Trading costs | What commission, swap, fees and the spread cost on each account, and how much of your gross profit they take |
 | Pattern scan | Expectancy by time of day, day of week and confirmation combinations (verification only) |
 | Confidence & fundamentals | Do high-confidence or fundamentally aligned trades earn more? Heart rate and HRV vs results |
@@ -147,7 +152,8 @@ Both options are read-only: the AI can look things up but never changes trades o
   combination. It is not a hunt for new edges. With many slices tested at once, a few will look different by
   chance, so Ledger uses stricter adjusted ranges. A slice is only marked "better/worse than the rest" when it
   passes that stricter test. Expect "insufficient data" on most slices until you have a few hundred context-rich trades.
-- **Compare sessions & times** puts your results side by side by session, time of day or day of week. A group is
+- **Compare sessions & times** puts your results side by side by session, time of day, day of week or FX volatility
+  when the trade opened. A group is
   only called better or worse than the rest when the difference holds up after allowing for every group being
   compared at once; groups with fewer than 30 trades are greyed. *Head to head* compares any two, with both equity
   curves. Combine it with the filter bar, e.g. *Last 100* to compare only your recent trades by session.

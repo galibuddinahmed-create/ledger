@@ -10,6 +10,8 @@ import { openLog, captureConsole } from './log.js';
 import { captureAllPages, smokeTest, fakeAi } from './dev-aids.js';
 import { BridgeWatcher, defaultBridgeDir } from './watcher.js';
 import { AlertsWatcher, AlertWatchList, scannerDirFor } from './alerts-watch.js';
+import { VolWatcher, volDirFor } from './vol-watch.js';
+import { volSummary } from '../shared/fxvol.js';
 import { readImportFile, importPositions } from './importer.js';
 import { findTerminals, installBridge } from './ea-install.js';
 import { runningTerminals, terminalStatus, GRACE_MS } from './mt5-watch.js';
@@ -45,7 +47,7 @@ console.log(`[app] Ledger ${app.getVersion()} starting${app.isPackaged ? '' : ' 
 process.on('uncaughtException', e => console.error('[app] unexpected error', e));
 process.on('unhandledRejection', e => console.error('[app] unexpected error (promise)', e));
 
-let store, ingestor, watcher, alertsWatchers = [], win, tray, ai, quitting = false;
+let store, ingestor, watcher, alertsWatchers = [], volWatcher, win, tray, ai, quitting = false;
 const resourcePath = (...p) => (app.isPackaged ? path.join(process.resourcesPath, ...p) : path.join(__dirname, '..', ...p));
 const iconPath = () => (app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '..', 'build', 'icon.png'));
 
@@ -385,6 +387,7 @@ function registerIpc() {
     await createBackupZip(store, safety, { appVersion: app.getVersion() });
     watcher.stop();
     for (const w of alertsWatchers) w.stop();
+    volWatcher?.stop();
     store.close();
     let failed = null;
     try { swapInJournal(store.dataDir, dbFile, screenshotsDir); } catch (e) { failed = e; }
@@ -446,6 +449,8 @@ function registerIpc() {
     return shell.openPath(dir);
   });
   h('backup:status', () => autoBackupStatus(store.dataDir));
+  // FXVolIndex's daily history: per server, how many days and the newest (Settings → MT5 connection)
+  h('vol:status', () => ({ dir: volWatcher?.dir || null, servers: volSummary(store.listVolDays()) }));
 
   h('ea:terminals', () => findTerminals());
   h('mt5:status', () => mt5);
@@ -547,6 +552,9 @@ app.whenReady().then(() => {
   alertsWatchers = SCANNERS.map(sc => new AlertsWatcher({ scanner: sc, dir: scannerDirFor(watcher.dir, sc), bridgeDir: watcher.dir, store,
     version: app.getVersion(), watchList, isOn: () => scannerOn(sc.id, store.getSettings()), onChange: notifyChange, onStatus: () => checkScanner(), log: alertLog }));
   for (const w of alertsWatchers) w.start();
+  // FXVolIndex's daily figures, for volatility at entry on every trade
+  volWatcher = new VolWatcher({ dir: volDirFor(watcher.dir), store, onChange: notifyChange, log: m => console.log('[fxvol]', m) });
+  volWatcher.start();
   ai = new AiService({
     getJournal: () => loadJournal(store.db), extras: id => loadTradeExtras(store.db, id),
     dataDir: () => store.dataDir, getKey,
@@ -571,5 +579,5 @@ app.whenReady().then(() => {
   setTimeout(() => { autoBackup(); setInterval(autoBackup, 3600000); }, 10000);
 });
 
-app.on('before-quit', () => { quitting = true; keepAwake.set(false); watcher?.stop(); for (const w of alertsWatchers) w.stop(); store?.close(); });
+app.on('before-quit', () => { quitting = true; keepAwake.set(false); watcher?.stop(); for (const w of alertsWatchers) w.stop(); volWatcher?.stop(); store?.close(); });
 app.on('window-all-closed', () => { /* stay in the tray */ });

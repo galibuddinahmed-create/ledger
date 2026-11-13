@@ -4,6 +4,7 @@ import { Card, PageHead, Chips, ShotDrop, Lightbox } from '../components/ui.jsx'
 import { JOURNAL_TIMEFRAMES } from '../../shared/symbols.js';
 import { reviewIdeas, ideasByDay, dayKey, targetR } from '../../shared/decisions.js';
 import { useAlertSetups, useAlertContext, SetupTable } from '../components/Alerts.jsx';
+import { volFigures, ordinal } from '../../shared/fxvol.js';
 
 const PAGE = 50;
 const nice = s => new Date(s + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
@@ -258,6 +259,8 @@ function Detail({ m, idea, t, edit, pick, toast }) {
     ['Costs', `${fMoney((t.commission || 0) + (t.swap || 0) + (t.fee || 0), t.account_currency)} (comm. ${fMoney(t.commission, t.account_currency)}, swap ${fMoney(t.swap, t.account_currency)})`],
     ['Slippage', isNum(t.slippage_pips) ? `${t.slippage_pips.toFixed(2)} pips · ${fR(t.slippage_r, 3)}` : '—'],
     ['Spread at entry', isNum(t.spread_points) ? `${t.spread_points} points` : '—'],
+    ['FX volatility', t.vol ? <span title={`FXVolIndex's daily figures for ${short(t.vol.as_of)} (${t.vol.server}), as its panel showed them when this trade opened`}>{volFigures(t.vol)}<span className="muted"> · {t.vol.week}{t.vol.year ? ` · ${t.vol.year}${isNum(t.vol.year_pct) ? ` (${ordinal(t.vol.year_pct)} percentile)` : ''}` : ''} · as of {short(t.vol.as_of)}</span></span>
+      : <span className="muted" title="FXVolIndex 1.06 or later, on a chart in one MT5 terminal, writes its daily figures for Ledger">no FXVolIndex figure for this day</span>],
   ];
   const kv = rows => <div className="kv">{rows.map(([k, v]) => <React.Fragment key={k}><div className="k">{k}</div><div style={{ overflowWrap: 'anywhere' }}>{v}</div></React.Fragment>)}</div>;
 
@@ -294,6 +297,7 @@ function Detail({ m, idea, t, edit, pick, toast }) {
         <div className="badges">
           {[t.market, t.timeframe, t.setup, fDate(t.open_time), t.source === 'import' ? 'imported' : 'EA', t.confidence != null ? `confidence ${t.confidence}/10` : null, t.fundamental ? 'fundamentals: ' + t.fundamental : null].filter(Boolean).map(b => <span key={b} className="badge">{b}</span>)}
           {t.tag_ids.map(id => <span key={id} className="badge" style={{ color: 'var(--gold)' }}>{m.tagName(id)}</span>)}
+          {t.vol && [t.vol.week.split(' · ')[0], t.vol.year].filter(Boolean).map(b => <span key={b} className="badge vol" title="FX volatility at entry (FXVolIndex)">{b}</span>)}
         </div>
         {edit ? <Editor key={t.id} t={t} m={m} toast={toast} /> : (
           <>

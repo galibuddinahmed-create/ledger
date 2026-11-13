@@ -171,6 +171,8 @@ The log is UTF-16; the last line should read `Result: 0 errors, 0 warnings`.
 | `electron/export.js`, `preload.cjs` | CSV export, the renderer bridge. |
 | `shared/stats.js` | Statistics: bootstrap ranges, Kelly + range, sizing, risk-adjusted ratios, normality tests, Monte Carlo. Pure and seeded. |
 | `shared/decisions.js` | One decision = one data point; scaling-in and multi-account fills; trade ideas by day for the review page. |
+| `shared/fxvol.js` | FX volatility at entry: FXVolIndex's daily history file, a trade's server day (17:00 New York), the row it gets, the groups for Compare, the filter and the AI tools. |
+| `electron/vol-watch.js` | Watches `Common\Files\FXVolIndex` for FXVolIndex's `<server>_daily.csv` and keeps its days in `fx_vol_days`. |
 | `shared/alerts.js` | Scanner alerts: the scanners (`SCANNERS`) and turning each on or off, parsing the logs, taken vs rejected, setups, what-if at a target, the taken-vs-rejected statistics, the scanner's health and the "why not taken?" trigger. |
 | `shared/ruin.js` | Risk of ruin and drawdown: simulated chances with 90% ranges across plausible edges, Lundberg's long-run bound, the table by depth. |
 | `shared/patterns.js` | Pattern scan (Bonferroni-adjusted), confidence score, fundamental alignment, HR/HRV. |

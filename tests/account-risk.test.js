@@ -103,6 +103,6 @@ test('a 1.12.0 journal keeps its % plans when a plan can be a fixed amount', () 
   store.setAccountRisk({ account_id: 3, from_time: 2000, risk_money: 125 });
   store.setAccountRisk({ account_id: 3, from_time: 1000, risk_money: 100, risk_pct: 0.5 });   // switching a day to $ clears its %
   assert.deepEqual(store.listAccountRisk().map(r => [r.from_time, r.risk_pct, r.risk_money]), [[1000, null, 100], [2000, null, 125]]);
-  assert.equal(store.get("SELECT value FROM meta WHERE key='schema'").value, '8');
+  assert.equal(store.get("SELECT value FROM meta WHERE key='schema'").value, '9');
   store.close();
 });
