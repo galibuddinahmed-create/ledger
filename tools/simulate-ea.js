@@ -7,8 +7,6 @@
 //   --scanner-live [s]      a stand-in for SmaEngulfScanner 1.21: an alert every s seconds (default 20) appended to the
 //                           alert log, its heartbeat every 10 s, and Ledger's ledger.txt read back as the panel shows it
 //                           (runs --for seconds, default 180); add --band for BandReversalScanner 1.02 instead
-//   --vol                   FXVolIndex's daily history file (FXVolIndexSim-Server_daily.csv beside the bridge folder),
-//                           made-up figures for the last 400 days, so trades get their volatility at entry
 //   --move-tp               with --live: halfway through, move the target half as far again (an 'update' event)
 //   --comment <text>        order comment on the live trade, e.g. "h4" as the QuickLot position sizer writes it
 //   --dir <bridge folder>   default: ./sandbox/bridge (never your real MT5 folder unless you pass it)
@@ -114,17 +112,6 @@ function addAlert(t, pair, dir, taken, track = true, band = false) {
   const status = t > Date.now() - 2 * 3600000 ? 'tracking' : far && rnd() < 0.4 ? 'timeout' : 'stop';
   write(ACCOUNTS[0], 'alert_track', { id: band ? 'BRS:' + id : id, server: 'Sim-Server', symbol: pair, side, entry: px, stop: +(px - dir * span).toFixed(digits), entry_time: t + 1000,
     mfe, mfe_time: t + 1800000, last: status === 'stop' ? -1 : +(mfe * 0.6).toFixed(3), status, stopped_time: status === 'stop' ? t + 3600000 : 0, until: t + 3600000 }, t + 3600000);
-}
-
-if (opt('vol')) {
-  const { madeUpVolDays } = await import('./made-up-vol.mjs');
-  const dir = path.join(path.dirname(DIR), 'FXVolIndex');
-  fs.mkdirSync(dir, { recursive: true });
-  const rows = madeUpVolDays('Sim-Server', Date.now() - 400 * 86400000, Date.now() - 86400000);
-  const CRLF = String.fromCharCode(13, 10);
-  fs.writeFileSync(path.join(dir, 'Sim-Server_daily.csv'), 'date,vol_5d,vol_20d,ratio,week,year_pct,year,pairs' + CRLF +
-    rows.map(r => [r.day, r.vol_5d.toFixed(2), r.vol_20d.toFixed(2), r.ratio.toFixed(3), r.week, r.year_pct.toFixed(1), r.year, r.pairs].join(',') + CRLF).join(''), 'latin1');
-  console.log(`Wrote ${rows.length} FXVolIndex days to ${dir}`);
 }
 
 if (opt('history')) {

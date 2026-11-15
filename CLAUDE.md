@@ -33,9 +33,6 @@ language, verify before claiming something works, and say plainly what was not t
   1.17 BandReversalScanner, both in the mt5-indicators repo). Keep them apart: every alert has `scanner`, setups
   never mix scanners, and anything that reads alerts goes through `countedAlerts(alerts, settings)` so a scanner's
   alerts from while it was turned off stay out. A new scanner is a row in `SCANNERS` (folder, id prefix, link version).
-- FX volatility at entry (`t.vol`) is attached when trades are read (`loadTrades` → `applyVolatility`), from
-  `fx_vol_days`, not stored on the trade. FXVolIndex's file is read by column name and its words are shown as
-  written: copy no FXVolIndex rule into Ledger. `--vol` in `tools/simulate-ea.js` writes a made-up file.
 
 ## Testing safely
 

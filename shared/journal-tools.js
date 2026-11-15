@@ -7,7 +7,6 @@ import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk, riskOf,
 import { SESSION_IDS, SESSION_LABEL, SESSION_HELP, sessionId, passesClock } from './sessions.js';
 import { COMPARE_MODES, compareBy, headToHead } from './compare.js';
 import { exposureLegs } from './symbols.js';
-import { passesVol } from './fxvol.js';
 import { costSummary, sharedPairs, sameIdeas, byStopSize, bySymbol } from './costs.js';
 import { countedTrades, isArchived } from './journal-read.js';
 import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowth, accountPeriodReturns } from './growth.js';
@@ -23,10 +22,6 @@ const ci = (lo, hi) => (Number.isFinite(lo) && Number.isFinite(hi) ? [r3(lo), r3
 // ---------- filters ----------
 const lc = s => String(s ?? '').trim().toLowerCase();
 
-// FX volatility at entry (FXVolIndex's daily figures, shared/fxvol.js) as the AI sees it
-const volOut = v => (v ? { five_day_pct_a_year: v.vol_5d, twenty_day_pct_a_year: v.vol_20d, ratio_5d_to_20d: r3(v.ratio), this_week: v.week,
-  year_rank_pct: v.year_pct, this_year: v.year || null, as_of_day: v.as_of, from_server: v.server } : null);
-
 function applyFilters(j, f = {}) {
   f = f || {};
   const tagIds = (kind, names) => (names || []).map(n => j.tags.find(t => t.kind === kind && lc(t.name) === lc(n))?.id ?? -1);
@@ -34,8 +29,6 @@ function applyFilters(j, f = {}) {
   const setupIds = tagIds('setup', f.setups), confIds = tagIds('confirmation', f.confirmations);
   const from = f.from ? Date.parse(f.from + 'T00:00:00') : null, to = f.to ? Date.parse(f.to + 'T23:59:59') : null;
   const clock = { sessions: (f.sessions || []).map(sessionId), hourFrom: f.hour_from ?? '', hourTo: f.hour_to ?? '' };
-  const vol = { volWeek: { busier: 'busier', quieter: 'quieter' }[lc(f.volatility_week).split(' ')[0]] || '',
-    volYears: (f.volatility_year || []).map(y => j.trades.find(t => lc(t.vol?.year) === lc(y))?.vol.year ?? y) };
   const out = j.trades.filter(t =>
     (!acctIds.length || acctIds.includes(t.account_id)) &&
     (!f.markets?.length || f.markets.some(m => lc(m) === lc(t.market))) &&
@@ -44,7 +37,7 @@ function applyFilters(j, f = {}) {
     (!confIds.length || confIds.every(id => t.tag_ids.includes(id))) &&
     (!f.timeframes?.length || f.timeframes.some(x => lc(x) === lc(t.timeframe))) &&
     (from == null || t.open_time >= from) && (to == null || t.open_time <= to) &&
-    passesClock(t.open_time, clock) && passesVol(t.vol, vol));
+    passesClock(t.open_time, clock));
   return keepLastDecisions(out, f.last_n_decisions);
 }
 
@@ -133,8 +126,6 @@ export function runTool(journal, name, input = {}, opts = {}) {
         setup: t.setup, timeframe: t.timeframe, confirmations: t.tag_ids.map(id => tagName(j, id)), confidence_1_to_10: t.confidence ?? null,
         rules_followed: t.rules_followed == null ? null : !!t.rules_followed, rules_broken: t.rule_break_ids.map(id => tagName(j, id)),
         context: t.context, screenshots: t.screenshots.length,
-        // compact here (get_trade has the full figures): 5-day and 20-day % a year, the week against the month, the year's words
-        ...(t.vol ? { fx_vol_at_entry: { pct_5d: t.vol.vol_5d, pct_20d: t.vol.vol_20d, week: t.vol.busier ? 'busier' : 'quieter', year: t.vol.year || null } } : {}),
         ...(notesOn && t.notes ? { notes: t.notes.slice(0, 240) } : {}),
       }));
       return { filters: describeFilter(filters), total_matching: ft.length, returned: rows.length, notes_shared: notesOn, trades: rows };
@@ -155,7 +146,6 @@ export function runTool(journal, name, input = {}, opts = {}) {
         commission_estimated: t.status !== 'closed' && t.commission_est != null, risk_pct: r3(t.risk_pct), planned_risk_pct: r3(t.planned_risk_pct), planned_risk_money: t.planned_risk_money ?? null, planned_risk_from: t.planned_risk_source !== 'account' ? 'recommendation at entry' : t.planned_risk_money != null ? 'account plan: fixed amount per trade (commission included), shown as a % of the balance at entry' : 'account plan',
         gross_pnl: t.gross_pnl, commission: t.commission, swap: t.swap, net_pnl: r3(t.net_pnl), currency: t.account_currency, r: r3(t.r_multiple),
         spread_points: t.spread_points, slippage_pips: r3(t.slippage_pips), slippage_r: r3(t.slippage_r),
-        fx_volatility_at_entry: volOut(t.vol) ?? 'no FXVolIndex figure for that day',
         mae_in_stops: r3(t.mae_r), mfe_in_stops: r3(t.mfe_r), held_to_plan: t.exit_type === 'manual' ? { status: t.held_status, r: r3(t.held_r) } : 'not a manual exit',
         setup: t.setup, timeframe: t.timeframe, confirmations: t.tag_ids.map(id => tagName(j, id)),
         rules_followed: t.rules_followed == null ? 'not reviewed' : !!t.rules_followed, rules_broken: t.rule_break_ids.map(id => tagName(j, id)),
@@ -504,10 +494,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
       const keyOf = name => c.rows.find(r => norm(r.label) === norm(name) || norm(r.key) === norm(name) || (by === 'session' && r.key === sessionId(name)))?.key;
       const out = {
         filters: describeFilter(filters), counted_by: 'trade decision', min_sample: minN, by: c.label, decisions: c.total,
-        ...(by.startsWith('vol') ? { left_out_without_volatility_figure: c.missing, volatility: by === 'volWeek'
-          ? 'FXVolIndex This week when the trade opened: 5-day FX volatility against 20-day (busier when the ratio is 1 or more), worked out once a day from completed days'
-          : 'FXVolIndex This year when the trade opened: where the 20-day FX volatility ranked among the 250 days before' } : {}),
-        clock: by.startsWith('vol') ? undefined : by === 'session' ? 'each session on its own city\'s clock: ' + SESSION_IDS.map(id => `${SESSION_LABEL[id]} = ${SESSION_HELP[id]}`).join('; ') : 'the journal computer\'s clock',
+        clock: by === 'session' ? 'each session on its own city\'s clock: ' + SESSION_IDS.map(id => `${SESSION_LABEL[id]} = ${SESSION_HELP[id]}`).join('; ') : 'the journal computer\'s clock',
         groups_tested: c.tested, expected_to_look_different_by_chance: r3(c.expectedChance), differ_after_adjustment: c.flagged,
         groups: c.rows.map(r => ({
           group: r.label, n: r.n, share_pct: r3(r.share), insufficient: !r.enough,

@@ -114,21 +114,6 @@ function ScannerLink() {
   );
 }
 
-// FXVolIndex's daily history (1.18): what Ledger has, and how many trades got their volatility at entry.
-function VolHistory({ m }) {
-  const [v, setV] = useState(null);
-  useEffect(() => { api.volStatus().then(setV); }, []);
-  if (!v) return null;
-  const tagged = m.allTrades.filter(t => t.vol).length;
-  return (
-    <div className="note" style={{ marginTop: 8 }}>
-      <b>FX volatility at entry:</b>{' '}
-      {v.servers.length === 0 ? <span style={{ color: 'var(--gold)' }}>no FXVolIndex history yet. FXVolIndex 1.06 or later on a chart in one MT5 terminal writes its daily figures; every trade, old ones included, then gets its weekly and monthly volatility.</span>
-        : <>{v.servers.map(x => `${x.server}: ${plural(x.days, 'day')}, ${fDate(Date.parse(x.first + 'T12:00:00'))} to ${fDate(Date.parse(x.last + 'T12:00:00'))}`).join(' · ')}. {tagged} of {m.allTrades.length} trades have their figures.</>}
-    </div>
-  );
-}
-
 // When a scanner was turned off, under its switch.
 function ScannerOffSince({ id, s }) {
   const since = (s.scannerOff?.[id] || []).at(-1)?.[0];
@@ -429,7 +414,6 @@ function MT5({ m, info, now, toast }) {
         </div>
       </div>
       {info && <div className="note" style={{ marginTop: 12 }}>Bridge folder: {info.bridgeDir}</div>}
-      <VolHistory key={m.trades.length} m={m} />
       {showLog && (
         <div className="scroll" style={{ marginTop: 12, maxHeight: 260, overflowY: 'auto' }}>
           <table><thead><tr><th>Time</th><th>Event</th><th>File</th><th>Result</th></tr></thead>

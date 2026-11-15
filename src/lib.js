@@ -5,7 +5,6 @@ export { DATE_PRESETS, datePreset, presetOf } from '../shared/sessions.js';
 import { sizing } from '../shared/stats.js';
 import { countedTrades, isArchived } from '../shared/journal-read.js';
 import { countedAlerts } from '../shared/alerts.js';
-import { passesVol } from '../shared/fxvol.js';
 export { isArchived };
 
 export const api = window.ledger;
@@ -47,8 +46,7 @@ export function accountLabel(a) {
 // ---------- filters ----------
 // sessions / hourFrom / hourTo: when in the day a trade opened (sessions on their markets' clocks, hours on this
 // computer's). lastN: only the most recent N decisions that pass the other filters (0 = all).
-export const EMPTY_FILTER = { accounts: [], markets: [], symbols: [], setups: [], tags: [], timeframes: [], sessions: [], hourFrom: '', hourTo: '', from: '', to: '', lastN: 0,
-  volWeek: '', volYears: [] };   // FX volatility at entry: 'busier' / 'quieter', and FXVolIndex's year words
+export const EMPTY_FILTER = { accounts: [], markets: [], symbols: [], setups: [], tags: [], timeframes: [], sessions: [], hourFrom: '', hourTo: '', from: '', to: '', lastN: 0 };
 
 export function filterActive(f) {
   return Object.entries(f).some(([k, v]) => (Array.isArray(v) ? v.length : !!v));
@@ -65,7 +63,7 @@ export function applyFilter(trades, f) {
     (!f.tags.length || f.tags.every(id => t.tag_ids.includes(id))) &&
     (!f.timeframes.length || f.timeframes.includes(t.timeframe)) &&
     (from == null || t.open_time >= from) && (to == null || t.open_time <= to) &&
-    passesClock(t.open_time, f) && passesVol(t.vol, f)), f.lastN);
+    passesClock(t.open_time, f)), f.lastN);
 }
 
 // sizing() runs a 2,000-resample bootstrap; cache it by its inputs so re-renders stay instant.

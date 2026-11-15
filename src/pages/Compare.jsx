@@ -4,11 +4,10 @@ import { sessionTimes, SESSION_HELP } from '../../shared/sessions.js';
 import { fR, fPct, fNum, fRange, cls, plural, isNum } from '../lib.js';
 import { Card, PageHead, Empty, Slices, ChartView, useColors, Certain, Inference, axis, legend } from '../components/ui.jsx';
 
-const TABS = [['session', 'Sessions'], ['time', 'Time of day'], ['day', 'Day of week'], ['vol', 'Volatility']];
-const VOLS = [['volWeek', 'This week vs the month'], ['volYear', 'This year']];
+const TABS = [['session', 'Sessions'], ['time', 'Time of day'], ['day', 'Day of week']];
 const STEPS = [['hour2', '2-hour blocks'], ['hour', 'Hourly']];
 const REST = { better: ['better than the rest', 'pos'], worse: ['worse than the rest', 'neg'], same: ['same as the rest', 'muted'] };
-const WHAT = { session: 'session', hour2: 'time block', hour: 'hour', day: 'day', volWeek: 'week', volYear: 'stretch' };
+const WHAT = { session: 'session', hour2: 'time block', hour: 'hour', day: 'day' };
 
 const fPF = v => (v === Infinity ? '∞' : fNum(v));
 const range = (lo, hi, f) => (isNum(lo) && isNum(hi) ? `${f(lo)}…${f(hi)}` : '');
@@ -18,9 +17,8 @@ export default function Compare({ m }) {
   const minN = m.settings.minSample;
   const [tab, setTab] = useState('session');
   const [step, setStep] = useState('hour2');
-  const [volBy, setVolBy] = useState('volWeek');
   const [pick, setPick] = useState({});   // head-to-head groups chosen per grouping
-  const by = tab === 'time' ? step : tab === 'vol' ? volBy : tab;
+  const by = tab === 'time' ? step : tab;
   const cmp = useMemo(() => compareBy(m.decisions, by, { minN }), [m.decisions, by, minN]);
   const used = useMemo(() => cmp.rows.filter(r => r.n > 0), [cmp]);
 
@@ -37,12 +35,11 @@ export default function Compare({ m }) {
   const curveCfg = useMemo(() => (A && B ? curvesConfig(A, B, c) : null), [A, B, c]);
 
   if (m.decisions.length < 2) return (<><PageHead title="Compare sessions & times" /><Card><Empty>Compare needs closed trades with R.</Empty></Card></>);
-  const noVol = tab === 'vol' && cmp.total === 0;
 
   return (
     <>
       <PageHead title="Compare sessions & times">
-        Your results side by side by market session, time of day, day of week or FX volatility when the trade opened, counted by trade decision. Everything follows the filter above,
+        Your results side by side by market session, time of day or day of week, counted by trade decision. Everything follows the filter above,
         so you can, for example, compare only your last 100 trades by session.
       </PageHead>
       <div className="stack">
@@ -50,15 +47,13 @@ export default function Compare({ m }) {
           <div className="controls" style={{ marginBottom: 10, alignItems: 'center' }}>
             <div className="seg">{TABS.map(([v, l]) => <button key={v} className={tab === v ? 'on' : ''} onClick={() => setTab(v)}>{l}</button>)}</div>
             {tab === 'time' && <div className="seg sm">{STEPS.map(([v, l]) => <button key={v} className={step === v ? 'on' : ''} onClick={() => setStep(v)}>{l}</button>)}</div>}
-            {tab === 'vol' && <div className="seg sm">{VOLS.map(([v, l]) => <button key={v} className={volBy === v ? 'on' : ''} onClick={() => setVolBy(v)}>{l}</button>)}</div>}
-            <span className="note">{plural(cmp.total, 'decision')}{cmp.missing ? ` · ${cmp.missing} without an FXVolIndex figure left out` : ''} · greyed below {minN}</span>
+            <span className="note">{plural(cmp.total, 'decision')} · greyed below {minN}</span>
           </div>
           <div className="note" style={{ marginBottom: 10 }}><ClockNote by={by} /></div>
-          {noVol && <div className="note" style={{ marginBottom: 10, color: 'var(--gold)' }}>No trade in the current filter has an FXVolIndex figure yet. FXVolIndex 1.06 or later, on a chart in one MT5 terminal, writes its daily figures for Ledger; every trade, old ones included, gets them as soon as it does.</div>}
           <div className="scroll">
             <table className="cmp">
               <thead><tr>
-                <th>{tab === 'session' ? 'Session' : tab === 'day' ? 'Day' : tab === 'vol' ? 'FX volatility' : 'Time'}</th><th className="num">Decisions</th><th className="num">Win rate</th>
+                <th>{tab === 'session' ? 'Session' : tab === 'day' ? 'Day' : 'Time'}</th><th className="num">Decisions</th><th className="num">Win rate</th>
                 <th className="num">Expectancy · 95% range</th><th className="num">Profit factor</th><th className="num">Net R</th>
                 <th className="num">Avg win / loss</th><th className="num">Max DD</th><th>Against the rest</th>
               </tr></thead>
@@ -134,8 +129,6 @@ export default function Compare({ m }) {
 }
 
 function ClockNote({ by }) {
-  if (by === 'volWeek') return <>FXVolIndex's <i>This week</i> when each trade opened: the last 5 days' FX volatility against the last 20 days' (busier when the ratio is 1 or more). The figures are worked out once a day, from completed days.</>;
-  if (by === 'volYear') return <>FXVolIndex's <i>This year</i> when each trade opened: where the 20-day FX volatility ranked among the year before (calmest to liveliest).</>;
   if (by !== 'session') return <>{by === 'day' ? 'Days' : 'Hours'} on this computer's clock, by when each trade opened.</>;
   const t = sessionTimes();
   return <>Today on your clock: {t.map((x, i) => <React.Fragment key={x.id}>{i ? ' · ' : ''}<span title={SESSION_HELP[x.id]}>{x.label} {x.from}–{x.to}</span></React.Fragment>)}.

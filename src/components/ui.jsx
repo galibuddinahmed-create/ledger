@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import Chart from 'chart.js/auto';
 import { fR, isNum, api, fileToShot, shotUrl } from '../lib.js';
 import { SESSION_HELP, sessionTimes, clockFilterText } from '../../shared/sessions.js';
-import { WEEK_GROUPS, volFilterText } from '../../shared/fxvol.js';
 
 // ---------- theme colours for charts ----------
 export function useColors() {
@@ -170,33 +169,6 @@ export function ClockFilter({ value, onChange, now }) {
             </select>
           </div>
           {on && <button className="link" onClick={() => onChange({ sessions: [], hourFrom: '', hourTo: '' })}>clear</button>}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ---------- FX volatility when the trade opened (FXVolIndex's This week and This year) ----------
-export function VolFilter({ value, onChange, years }) {
-  const [open, setOpen, ref] = usePopup();
-  const sel = value.volYears || [];
-  const on = !!value.volWeek || sel.length > 0;
-  const text = volFilterText(value);
-  return (
-    <div className="fsel" ref={ref}>
-      <button className={on ? 'set' : ''} title={on ? text : 'FX volatility when the trade opened (FXVolIndex)'} onClick={() => setOpen(!open)}>{on ? (text.length > 28 ? 'Volatility · ' + ((value.volWeek ? 1 : 0) + sel.length) : text) : 'Volatility'} ▾</button>
-      {open && (
-        <div className="fsel-pop">
-          <div className="pop-head">This week <span>5 days vs 20</span></div>
-          {[['', 'Any'], ...WEEK_GROUPS].map(([v, l]) => (
-            <label key={v}><input type="radio" checked={(value.volWeek || '') === v} onChange={() => onChange({ volWeek: v })} />{l}</label>
-          ))}
-          <div className="pop-head">This year <span>20-day rank</span></div>
-          {years.length === 0 && <div className="note" style={{ padding: 8 }}>No FXVolIndex figures yet</div>}
-          {years.map(y => (
-            <label key={y}><input type="checkbox" checked={sel.includes(y)} onChange={() => onChange({ volYears: sel.includes(y) ? sel.filter(x => x !== y) : [...sel, y] })} />{y}</label>
-          ))}
-          {on && <button className="link" onClick={() => onChange({ volWeek: '', volYears: [] })}>clear</button>}
         </div>
       )}
     </div>

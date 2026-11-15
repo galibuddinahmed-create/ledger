@@ -16,7 +16,7 @@ const MARKET_HOURS = { london: ['Europe/London', 8, 17], newyork: ['America/New_
 
 // Offset of a time zone from UTC in minutes. Offsets only change on the hour, so they are cached per UTC hour.
 const fmts = new Map(), offsets = new Map();
-export function offsetMin(ms, tz) {
+function offsetMin(ms, tz) {
   const key = tz + Math.floor(ms / 3600000);
   let v = offsets.get(key);
   if (v == null) {

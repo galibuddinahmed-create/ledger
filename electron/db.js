@@ -3,9 +3,9 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_SETTINGS } from '../shared/defaults.js';
-import { loadTrades, loadVolDays, ALERTS_SQL, ALERT_SHOTS_SQL, alertFromRow, withAlertShots } from '../shared/journal-read.js';
+import { loadTrades, ALERTS_SQL, ALERT_SHOTS_SQL, alertFromRow, withAlertShots } from '../shared/journal-read.js';
 
-const SCHEMA_VERSION = 9; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account · 7: …as a $ amount or a % · 8: alerts.scanner / band / width_x (BandReversalScanner) · 9: fx_vol_days (FXVolIndex's daily figures)
+const SCHEMA_VERSION = 9; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account · 7: …as a $ amount or a % · 8: alerts.scanner / band / width_x (BandReversalScanner) · 9: fx_vol_days (1.18.0), dropped again in 1.18.1
 
 export { DEFAULT_SETTINGS };
 
@@ -151,14 +151,6 @@ CREATE TABLE IF NOT EXISTS alert_screenshots(
   created_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_alert_shots ON alert_screenshots(alert_id);
--- FXVolIndex's daily figures (1.18), one row per trade server and server date, from CommonFilesFXVolIndex<server>_daily.csv.
--- Rows stay after they leave the file, so the history only grows. Trades get theirs when read (shared/fxvol.js).
-CREATE TABLE IF NOT EXISTS fx_vol_days(
-  server TEXT NOT NULL, day TEXT NOT NULL,
-  vol_5d REAL, vol_20d REAL, ratio REAL, week TEXT, year_pct REAL, year TEXT, pairs INTEGER,
-  updated_at INTEGER,
-  PRIMARY KEY(server, day)
-);
 -- planned risk per trade for one account, in force from from_time (local midnight of the chosen day) until the next entry:
 -- either a % of the balance at entry (risk_pct) or a fixed amount in the account's currency (risk_money), commission included
 CREATE TABLE IF NOT EXISTS account_risk(
@@ -265,6 +257,8 @@ export class Store {
         risk_pct REAL, risk_money REAL, created_at INTEGER, UNIQUE(account_id, from_time));
       INSERT INTO account_risk(id, account_id, from_time, risk_pct, created_at) SELECT id, account_id, from_time, risk_pct, created_at FROM account_risk_6;
       DROP TABLE account_risk_6;`));
+    // 9: 1.18.0's FX volatility at entry was rolled back in 1.18.1; its table of FXVolIndex's daily figures goes too
+    this.db.exec('DROP TABLE IF EXISTS fx_vol_days');
     // 4: reasons for rejected scanner alerts, added once to journals that existed before
     if (v > 0 && v < 4) this.seedRejectReasons();
     if (v < SCHEMA_VERSION) this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema',?)").run(String(SCHEMA_VERSION));
@@ -489,25 +483,6 @@ export class Store {
       [p.id, p.entry, p.stop, p.entry_time, p.mfe, p.mfe_time, p.last, p.status, p.stopped_time || null, p.until, Date.now()]);
     return true;
   }
-  // ---------- FXVolIndex's daily figures (1.18) ----------
-  // Rows from <server>_daily.csv; returns how many were new or changed (an unchanged re-read changes nothing).
-  upsertVolDays(rows) {
-    let changed = 0;
-    this.tx(() => {
-      for (const r of rows) {
-        const cur = this.get('SELECT vol_5d, vol_20d, ratio, week, year_pct, year, pairs FROM fx_vol_days WHERE server=? AND day=?', [r.server, r.day]);
-        const vals = [r.vol_5d, r.vol_20d, r.ratio ?? null, r.week || '', r.year_pct ?? null, r.year || '', r.pairs ?? null];
-        if (cur && [cur.vol_5d, cur.vol_20d, cur.ratio, cur.week, cur.year_pct, cur.year, cur.pairs].every((v, i) => v === vals[i])) continue;
-        this.run(`INSERT INTO fx_vol_days(server,day,vol_5d,vol_20d,ratio,week,year_pct,year,pairs,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)
-          ON CONFLICT(server, day) DO UPDATE SET vol_5d=excluded.vol_5d, vol_20d=excluded.vol_20d, ratio=excluded.ratio, week=excluded.week,
-            year_pct=excluded.year_pct, year=excluded.year, pairs=excluded.pairs, updated_at=excluded.updated_at`, [r.server, r.day, ...vals, Date.now()]);
-        changed++;
-      }
-    });
-    return changed;
-  }
-  listVolDays() { return loadVolDays(this.db); }
-
   // Alerts the bridge still has to work out: no final result yet.
   alertsToTrack() {
     return this.all(`SELECT a.alert_id, a.scanner, a.server, a.symbol, a.side, a.alert_utc, a.low, a.high FROM alerts a

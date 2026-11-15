@@ -2,7 +2,6 @@
 // Used by the app (Store) and by the MCP connector, which opens the database read-only.
 import { DEFAULT_SETTINGS } from './defaults.js';
 import { applyAccountRisk } from './decisions.js';
-import { applyVolatility } from './fxvol.js';
 
 function groupBy(rows, f) {
   const m = new Map();
@@ -12,7 +11,7 @@ function groupBy(rows, f) {
 
 export function loadTrades(db) {
   const trades = db.prepare(`SELECT t.*, a.name AS account_name, a.login AS account_login, a.broker AS account_broker,
-      a.currency AS account_currency, a.active AS account_active, a.server AS account_server, s.name AS setup
+      a.currency AS account_currency, a.active AS account_active, s.name AS setup
     FROM trades t JOIN accounts a ON a.id=t.account_id LEFT JOIN tags s ON s.id=t.setup_tag_id
     ORDER BY t.open_time, t.id`).all();
   const tagM = groupBy(db.prepare('SELECT trade_id, tag_id FROM trade_tags').all(), r => r.tag_id);
@@ -24,14 +23,7 @@ export function loadTrades(db) {
     t.screenshots = shotM.get(t.id) || [];
     t.chart_timeframes = t.chart_timeframes ? JSON.parse(t.chart_timeframes) : [];
   }
-  // FXVolIndex's weekly and monthly figures as they stood when each trade opened (t.vol, or null without a history)
-  applyVolatility(trades, loadVolDays(db));
   return applyAccountRisk(trades, loadAccountRisk(db));
-}
-
-// FXVolIndex's daily figures (fx_vol_days, 1.18); none in a journal from before then.
-export function loadVolDays(db) {
-  try { return db.prepare('SELECT * FROM fx_vol_days ORDER BY server, day').all(); } catch { return []; }
 }
 
 // Archived accounts (accounts.active = 0, archived in Settings → Accounts) leave the account lists. Their trades stay in
@@ -91,7 +83,6 @@ export function loadJournal(db) {
     settings: loadSettings(db),
     diary: (() => { try { return db.prepare('SELECT * FROM diary ORDER BY date').all(); } catch { return []; } })(),
     alerts: loadAlerts(db),
-    volDays: loadVolDays(db),
   };
 }
 

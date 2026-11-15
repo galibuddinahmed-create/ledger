@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { api, buildModel, EMPTY_FILTER, filterActive, eaStatus, accountLabel, DATE_PRESETS, datePreset, presetOf } from './lib.js';
-import { MultiSelect, PickOne, ClockFilter, VolFilter, Toast, ErrorBoundary } from './components/ui.jsx';
-import { yearOrder } from '../shared/fxvol.js';
+import { MultiSelect, PickOne, ClockFilter, Toast, ErrorBoundary } from './components/ui.jsx';
 import { JOURNAL_TIMEFRAMES } from '../shared/symbols.js';
 import Overview from './pages/Overview.jsx';
 import Edge from './pages/Edge.jsx';
@@ -165,7 +164,6 @@ export default function App() {
     setups: model.tags.filter(t => t.kind === 'setup').map(t => ({ value: t.id, label: t.name + (t.archived ? ' (archived)' : '') })),
     tags: model.tags.filter(t => t.kind === 'confirmation').map(t => ({ value: t.id, label: t.name + (t.archived ? ' (archived)' : '') })),
     timeframes: [...new Set([...JOURNAL_TIMEFRAMES, ...model.trades.map(t => t.timeframe).filter(Boolean)])].map(tf => ({ value: tf, label: tf })),
-    volYears: yearOrder(model.trades.map(t => t.vol).filter(Boolean)),   // FXVolIndex's year words, calmest first
   };
   const set = k => v => setFilter(f => ({ ...f, [k]: v }));
   const patch = p => setFilter(f => ({ ...f, ...p }));
@@ -216,7 +214,6 @@ export default function App() {
               <span className="fbreak" />
               <span className="lbl">When</span>
               <ClockFilter value={filter} onChange={patch} now={now} />
-              <VolFilter value={filter} onChange={patch} years={opts.volYears} />
               <PickOne label="Dates" options={DATE_PRESETS} value={presetOf(filter.from, filter.to, now)} onChange={id => patch(datePreset(id, now))} title="Quick date ranges" />
               <input type="date" value={filter.from} onChange={e => set('from')(e.target.value)} title="From" />
               <span className="muted">–</span>

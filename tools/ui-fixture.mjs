@@ -3,7 +3,6 @@
 // index, several timeframes, entry and exit context, open trades waiting for their entry prompt, scanner alerts
 // (taken, rejected with a reason, and not yet answered), diary entries and a planned risk.
 // Usage on its own: node tools/ui-fixture.mjs <data folder>
-import { madeUpVolDays } from './made-up-vol.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from '../electron/db.js';
@@ -82,8 +81,6 @@ export function buildFixture(dataDir, { now = Date.now() } = {}) {
     pair: trades[1].symbol_norm, symbol: trades[1].symbol, tf: 'M5', side: trades[1].direction === 'long' ? 'BUY' : 'SELL', trigger: 'engulf',
     close: trades[1].entry_price, high: trades[1].entry_price, low: trades[1].entry_price, band: trades[1].entry_price, width_x: 1.7, stoch: 50, csm: 0, fmm: 0 });
   store.upsertAlerts(alerts);
-  // FXVolIndex's daily figures, so every trade has its volatility at entry
-  store.upsertVolDays(madeUpVolDays('Prop-Server', now - 400 * 86400000, now));
   if (reasons.length) store.updateAlerts(['FIX-R0', 'FIX-R1', 'FIX-R2'], { reason_tag_id: reasons[1].id });
 
   // diary, planned risk, names, the archived account
