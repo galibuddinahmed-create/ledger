@@ -3,6 +3,7 @@ import { summarize } from '../../shared/stats.js';
 import { fR, fPct, fNum, fMoney, fRange, cls, accountLabel, plural, fDateTime, eaStatus, isArchived } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis } from '../components/ui.jsx';
 import { equityConfig } from '../components/charts.js';
+import FlipCards from '../components/Flip.jsx';
 
 // Per-account view: the only place dollar figures appear, since accounts differ in size and currency.
 export default function Accounts({ m, now, reload }) {
@@ -69,6 +70,7 @@ export default function Accounts({ m, now, reload }) {
         {a && (
           <>
             {isArchived(a) && <div className="note">{accountLabel(a)} is archived. Its trades {leftOut ? 'are left out of' : 'still count in'} the statistics (Settings → Accounts).</div>}
+            <FlipCards m={m} a={a} now={now} c={c} />
             <Tiles big>
               <Tile l="Net P/L" v={fMoney(net, a.currency)} c={cls(net)} d={`${plural(ts.length, 'closed trade')}`} />
               <Tile l="Costs paid" v={fMoney(costs, a.currency)} c="neg" d="commission, swap, fees" />

@@ -97,6 +97,13 @@ each account's **planned risk per trade** in **Settings → Accounts**, as a % o
 risk against that account's plan instead of the recommendation. A later change applies from its own day on. R is still
 measured from each trade's stop.
 
+**Flipping an account** (growing a small one into a large one): choose **Flip plan** there instead of % or $. Add
+bands, each from a balance with its own risk per trade, a $ amount or a % (for example: from $0 risk $100, from $2,000
+risk 4%, from $10,000 risk 2%), then the start balance and the target, and click **Set flip plan**. Each trade is then
+checked against the band its balance was in when it opened; after a drawdown below a level, the band under it applies
+again. **Accounts** shows the flip's progress, the band you're in, the next switch, and the odds of reaching the target
+worked out from your own results.
+
 When you stop using an account (a challenge that ended, an account you closed), click **Archive** beside it in
 **Settings → Accounts**. It leaves the account lists and the Account filter; its trades stay in the journal and still
 count in your statistics, since leaving out the accounts that went badly would flatter your results. To leave them out

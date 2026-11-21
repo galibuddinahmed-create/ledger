@@ -2,6 +2,8 @@
 // Fills on one account (scaling in) combine as total P/L over total risk, so each fill counts by the risk it
 // carried. Accounts are then averaged (risk is a % of each account, so accounts should agree closely).
 
+import { isFlip, bandAt } from './flip.js';
+
 const accountKey = t => t.account_id ?? `t${t.id}`;
 
 // Risk behind one R: the loss at the stop including commission (risk_total); older rows may only have risk_money.
@@ -22,14 +24,18 @@ export function planAt(history, accountId, time) {
 // Puts each account's plan on its trades. planned_risk_pct becomes the plan in force at open; a fixed amount
 // (planned_risk_money, commission included like risk_total) is turned into a % of that trade's balance at entry, so every
 // check compares like with like. planned_risk_source says where it came from ('account' or 'recommended'), and
-// planned_risk_rec keeps the recommendation stored at open.
+// planned_risk_rec keeps the recommendation stored at open. A flip plan (shared/flip.js) gives the band the balance at
+// entry falls in (planned_risk_band { index, of, from }); without a balance at entry it gives none, so it isn't checked.
 export function applyAccountRisk(trades, history) {
   for (const t of trades) {
     if (t.planned_risk_rec === undefined) t.planned_risk_rec = t.planned_risk_pct;
     const p = history.length && t.open_time != null ? planAt(history, t.account_id, t.open_time) : null;
-    t.planned_risk_money = p?.risk_money ?? null;
-    t.planned_risk_pct = !p ? t.planned_risk_rec : p.risk_money != null ? (t.balance_at_entry > 0 ? p.risk_money / t.balance_at_entry * 100 : null) : p.risk_pct;
+    const band = isFlip(p) ? bandAt(p, t.balance_at_entry > 0 ? t.balance_at_entry : NaN) : null;
+    const r = isFlip(p) ? (band ? { risk_money: band.risk_money, risk_pct: band.risk_pct } : { risk_money: null, risk_pct: null }) : p;
+    t.planned_risk_money = r?.risk_money ?? null;
+    t.planned_risk_pct = !p ? t.planned_risk_rec : r.risk_money != null ? (t.balance_at_entry > 0 ? r.risk_money / t.balance_at_entry * 100 : null) : r.risk_pct;
     t.planned_risk_source = p ? 'account' : 'recommended';
+    t.planned_risk_band = band ? { index: band.index, of: band.of, from: band.from } : null;
   }
   return trades;
 }
@@ -102,7 +108,7 @@ export function ideasByAccount(trades) {
     const money = g.fills.filter(f => riskOf(f) > 0);
     return { ...g, risk_pct: risks.length ? risks.reduce((a, f) => a + f.risk_pct, 0) : null,
       risk_total: money.length ? money.reduce((a, f) => a + riskOf(f), 0) : null,
-      planned_risk_pct: first.planned_risk_pct, planned_risk_money: first.planned_risk_money ?? null, planned_risk_source: first.planned_risk_source };
+      planned_risk_pct: first.planned_risk_pct, planned_risk_money: first.planned_risk_money ?? null, planned_risk_source: first.planned_risk_source, planned_risk_band: first.planned_risk_band ?? null };
   });
 }
 

@@ -425,6 +425,12 @@ tr.setup-more > td { background: var(--surface2); padding: 10px 12px 14px; white
 .plan-chip { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 4px 1px 7px; border: 1px solid var(--line2); border-radius: 5px; font-family: var(--mono); font-size: 11px; }
 .plan-chip button { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 10px; padding: 0 2px; }
 .plan-chip button:hover { color: var(--neg); }
+/* flip plans (1.19) */
+.flip-bands { margin-top: 4px; }
+.flip-edit { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface2); }
+.flip-edit table td { padding: 3px 6px 3px 0; border: none; }
+.flip-bar { height: 10px; border-radius: 5px; background: var(--surface2); border: 1px solid var(--line); overflow: hidden; margin: 6px 0 4px; }
+.flip-bar > div { height: 100%; background: var(--gold); }
 
 /* a screen that hit a bug (ErrorBoundary in components/ui.jsx) */
 .crash { border-color: var(--neg); display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; }

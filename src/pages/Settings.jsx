@@ -3,6 +3,7 @@ import { api, accountLabel, fDateTime, fDate, fPct, fMoney, eaStatus, isArchived
 import { Card, PageHead, NumField } from '../components/ui.jsx';
 import AiSettings from './AiSettings.jsx';
 import { compareVersions, SCANNERS, scannerOn, setScannerOn } from '../../shared/alerts.js';
+import { isFlip, bandAt, bandRisk, flipProblem, MAX_PCT } from '../../shared/flip.js';
 
 export default function Settings({ m, reload, toast, now }) {
   const s = m.settings;
@@ -311,40 +312,98 @@ function RiskPlan({ a, plans, rec, reload }) {
   const [from, setFrom] = useState(() => ymdOf(Date.now()));
   const now = Date.now();
   const ccy = a.currency || 'USD', sign = ccy === 'USD' ? '$' : ccy;   // as fMoney writes it
-  const fPlan = p => (p.risk_money != null ? fMoney(p.risk_money, ccy).replace('+', '') : fPct(p.risk_pct, 2));
+  const money = v => fMoney(v, ccy).replace('+', '').replace(/\.00$/, '');
+  const fPlan = p => (isFlip(p) ? `Flip: ${plural(p.bands.length, 'band')} → ${money(p.target)}` : p.risk_money != null ? money(p.risk_money) : fPct(p.risk_pct, 2));
   const current = [...plans].reverse().find(p => p.from_time <= now);
   const v = Number(val);
-  const ok = v > 0 && (unit === 'money' || v <= 20) && !!from;
+  const ok = unit !== 'flip' && v > 0 && (unit === 'money' || v <= 20) && !!from;
+  const fromTime = () => new Date(from + 'T00:00:00').getTime();
   const add = async () => {
     if (!ok) return;
-    await api.setAccountRisk({ account_id: a.id, from_time: new Date(from + 'T00:00:00').getTime(), ...(unit === 'money' ? { risk_money: v } : { risk_pct: v }) });
+    await api.setAccountRisk({ account_id: a.id, from_time: fromTime(), ...(unit === 'money' ? { risk_money: v } : { risk_pct: v }) });
     setVal(''); reload();
   };
   const remove = async p => {
     if (!confirm(`Remove ${fPlan(p)} from ${fDate(p.from_time)}? Trades from that day go back to the value before it.`)) return;
     await api.removeAccountRisk(p.id); reload();
   };
+  const band = isFlip(current) && a.balance > 0 ? bandAt(current, a.balance) : null;
   return (
     <div className="risk-plan">
       <div className="h">
         Planned risk per trade: {current ? <b>{fPlan(current)}</b> : <>the recommended {fPct(rec.perTrade, 2)}</>}
         {current?.risk_money != null && a.balance > 0 && <> (about {fPct(current.risk_money / a.balance * 100, 2)} of today's balance)</>}
+        {band && <> · at today's balance band {band.index + 1} of {band.of}: {bandRisk(current.bands[band.index])}{band.risk_pct != null ? ` = ${money(band.money)}` : ` = ${fPct(band.pct, 2)}`} a trade</>}
         {plans.map(p => (
           <span key={p.id} className="plan-chip" title={p.from_time > now ? 'starts later' : 'trades opened from this day on'}>
             {fPlan(p)} from {fDate(p.from_time)}<button onClick={() => remove(p)} title="Remove">✕</button>
           </span>
         ))}
       </div>
-      <div className="risk-set">
-        <div className="seg sm" title="A % of the balance at entry, or a fixed amount per trade (commission included, like R)">
-          {[['pct', '%'], ['money', sign]].map(([u, l]) => <button key={u} className={unit === u ? 'on' : ''} onClick={() => setUnit(u)}>{l}</button>)}
+      {isFlip(current) && (
+        <div className="flip-bands note">
+          {current.bands.map((b, i) => <span key={i}>{i ? ' · ' : ''}{i ? `from ${money(b.from)}` : `under ${money(current.bands[1]?.from ?? Infinity)}`.replace('under ∞', 'any balance')}: {bandRisk(b)}</span>)}
+          {' '}→ target {money(current.target)}, started at {money(current.start_balance)}. The band follows the balance both ways: below a level, the band under it applies again.
         </div>
-        <input className="input" type="number" step={unit === 'pct' ? '0.01' : '1'} min="0.01" max={unit === 'pct' ? '20' : undefined}
-          placeholder={unit === 'pct' ? '0.5' : '125'} value={val} style={{ width: 90 }}
-          onChange={e => setVal(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') add(); }} />
-        <span className="muted">{unit === 'pct' ? '%' : `${ccy} per trade`} from</span>
+      )}
+      <div className="risk-set">
+        <div className="seg sm" title="A % of the balance at entry, a fixed amount per trade (commission included, like R), or a flip plan: balance bands with their own risk">
+          {[['pct', '%'], ['money', sign], ['flip', 'Flip plan']].map(([u, l]) => <button key={u} className={unit === u ? 'on' : ''} onClick={() => setUnit(u)}>{l}</button>)}
+        </div>
+        {unit !== 'flip' && <>
+          <input className="input" type="number" step={unit === 'pct' ? '0.01' : '1'} min="0.01" max={unit === 'pct' ? '20' : undefined}
+            placeholder={unit === 'pct' ? '0.5' : '125'} value={val} style={{ width: 90 }}
+            onChange={e => setVal(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') add(); }} />
+          <span className="muted">{unit === 'pct' ? '%' : `${ccy} per trade`} from</span>
+        </>}
+        {unit === 'flip' && <span className="muted">from</span>}
         <input className="input" type="date" value={from} style={{ width: 150 }} onChange={e => setFrom(e.target.value)} />
-        <button className="btn ghost small" disabled={!ok} onClick={add}>Set</button>
+        {unit !== 'flip' && <button className="btn ghost small" disabled={!ok} onClick={add}>Set</button>}
+      </div>
+      {unit === 'flip' && <FlipEditor a={a} sign={sign} money={money} from={from} fromTime={fromTime} reload={reload} done={() => setUnit('pct')} />}
+    </div>
+  );
+}
+
+// A flip plan: balance bands, each with its own risk (a fixed amount or a %), a target, and the balance it starts from.
+function FlipEditor({ a, sign, money, from, fromTime, reload, done }) {
+  const [rows, setRows] = useState([{ from: '0', amount: '', unit: 'money' }, { from: '', amount: '', unit: 'pct' }]);
+  const [start, setStart] = useState(a.balance > 0 ? String(Math.round(a.balance)) : '');
+  const [target, setTarget] = useState('');
+  const set = (i, patch) => setRows(rs => rs.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+  const bands = rows.filter(r => r.amount !== '' || (r.from !== '' && r.from !== '0')).map((r, i) => ({ from: i ? Number(r.from) : 0, [r.unit === 'money' ? 'risk_money' : 'risk_pct']: Number(r.amount) }));
+  const problem = !from ? 'Set the day it starts' : flipProblem({ bands, target: Number(target), start_balance: Number(start) });
+  const save = async () => {
+    if (problem) return;
+    await api.setAccountRisk({ account_id: a.id, from_time: fromTime(), bands, target: Number(target), start_balance: Number(start) });
+    reload(); done();
+  };
+  return (
+    <div className="flip-edit">
+      <table><tbody>
+        {rows.map((r, i) => (
+          <tr key={i}>
+            <td className="muted">From</td>
+            <td>{i ? <input className="input" type="number" min="1" step="1" value={r.from} placeholder="2000" style={{ width: 100 }} onChange={e => set(i, { from: e.target.value })} /> : <span className="muted">{sign}0</span>}</td>
+            <td className="muted">risk</td>
+            <td><input className="input" type="number" min="0.01" step={r.unit === 'pct' ? '0.01' : '1'} max={r.unit === 'pct' ? MAX_PCT : undefined}
+              value={r.amount} placeholder={r.unit === 'pct' ? '2' : '100'} style={{ width: 90 }} onChange={e => set(i, { amount: e.target.value })} /></td>
+            <td><div className="seg sm">{[['money', sign], ['pct', '%']].map(([u, l]) => <button key={u} className={r.unit === u ? 'on' : ''} onClick={() => set(i, { unit: u })}>{l}</button>)}</div></td>
+            <td>{i > 0 && <button className="link" onClick={() => setRows(rs => rs.filter((_, k) => k !== i))} title="Remove this band">remove</button>}</td>
+          </tr>
+        ))}
+      </tbody></table>
+      <div className="risk-set">
+        <button className="btn ghost small" onClick={() => setRows(rs => [...rs, { from: '', amount: '', unit: 'pct' }])}>Add a band</button>
+        <span className="muted">start balance</span>
+        <input className="input" type="number" min="1" value={start} style={{ width: 110 }} onChange={e => setStart(e.target.value)} />
+        <span className="muted">target</span>
+        <input className="input" type="number" min="1" value={target} placeholder={start ? String(Number(start) * 10) : ''} style={{ width: 110 }} onChange={e => setTarget(e.target.value)} />
+        <button className="btn small" disabled={!!problem} onClick={save}>Set flip plan</button>
+      </div>
+      <div className="note" style={{ marginTop: 4 }}>
+        {problem ? <span style={{ color: 'var(--gold)' }}>{problem}.</span> : <>From {fDate(fromTime())}: {bands.map(b => `from ${money(b.from)}: ${bandRisk(b)}`).join(' · ')}, until {money(Number(target))}.</>}
+        {' '}Each band's risk is per trade, commission included like R. The band follows the balance at entry both ways; Accounts shows the flip's progress and its odds.
       </div>
     </div>
   );

@@ -50,7 +50,7 @@ export default function EntryPrompt({ m, decisionId, queued, onClose, toast }) {
     const cash = own && idea.planned_risk_money != null, ccy = m.acctById.get(f.account_id)?.currency;
     const amt = v => fMoney(v, ccy).replace('+', '');
     const over = cash ? idea.risk_total != null && idea.risk_total > idea.planned_risk_money * 1.1 : idea.risk_pct != null && plan != null && idea.risk_pct > plan * 1.1;
-    if (over) warnings.push(<><b>{name}:</b> this trade risks {cash ? amt(idea.risk_total) : fPct(idea.risk_pct, 2)}{idea.fills.length > 1 ? ` across ${idea.fills.length} fills` : ''}, above {own ? 'your plan for this account of' : 'the recommended'} {cash ? amt(idea.planned_risk_money) : fPct(plan, 2)} per trade.</>);
+    if (over) warnings.push(<><b>{name}:</b> this trade risks {cash ? amt(idea.risk_total) : fPct(idea.risk_pct, 2)}{idea.fills.length > 1 ? ` across ${idea.fills.length} fills` : ''}, above {own ? 'your plan for this account of' : 'the recommended'} {cash ? amt(idea.planned_risk_money) : fPct(plan, 2)} per trade{idea.planned_risk_band ? ` (flip band ${idea.planned_risk_band.index + 1} of ${idea.planned_risk_band.of})` : ''}.</>);
     if (idea.fills.some(x => x.sl_initial == null)) warnings.push(<><b>{name}:</b> no stop loss yet, so risk and R can't be measured. Set a stop in MT5.</>);
   }
 

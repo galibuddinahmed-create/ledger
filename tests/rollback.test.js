@@ -26,7 +26,7 @@ test('a journal from 1.18.0: its table of FXVolIndex figures is deleted, its tra
   assert.equal(again.get("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='fx_vol_days'").n, 0, 'the table is gone');
   assert.equal(again.listTrades().length, 1, 'the trades stay');
   assert.equal('vol' in again.listTrades()[0], false, 'no volatility on a trade any more');
-  assert.equal(again.get("SELECT value FROM meta WHERE key='schema'").value, '9');
+  assert.equal(again.get("SELECT value FROM meta WHERE key='schema'").value, '10');
   assert.equal(again.quickCheck(), 'ok');
   again.close();
 });

@@ -38,8 +38,12 @@ export function countedTrades(trades, accounts, settings) {
 }
 
 // Each account's dated planned risk per trade. Empty for journals before schema 6.
+// The dated plans; a flip plan's bands come back parsed (null for a plain % or $ plan).
 export function loadAccountRisk(db) {
-  try { return db.prepare('SELECT * FROM account_risk ORDER BY account_id, from_time').all(); } catch { return []; }
+  let rows;
+  try { rows = db.prepare('SELECT * FROM account_risk ORDER BY account_id, from_time').all(); } catch { return []; }
+  for (const r of rows) { try { r.bands = r.bands ? JSON.parse(r.bands) : null; } catch { r.bands = null; } }
+  return rows;
 }
 
 export function loadSettings(db) {

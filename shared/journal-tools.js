@@ -7,6 +7,7 @@ import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk, riskOf,
 import { SESSION_IDS, SESSION_LABEL, SESSION_HELP, sessionId, passesClock } from './sessions.js';
 import { COMPARE_MODES, compareBy, headToHead } from './compare.js';
 import { exposureLegs } from './symbols.js';
+import { flipPlanNow, flipProgress, flipOdds, bandRisk } from './flip.js';
 import { costSummary, sharedPairs, sameIdeas, byStopSize, bySymbol } from './costs.js';
 import { countedTrades, isArchived } from './journal-read.js';
 import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowth, accountPeriodReturns } from './growth.js';
@@ -143,7 +144,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
         requested_price: t.requested_price, entry_price: t.entry_price, exit_price: t.exit_price, exit_type: t.exit_type, partial_closes: !!t.partials,
         initial_stop: t.sl_initial, initial_target: t.tp_initial, stop_target_changes: ex.sltp,
         balance_at_entry: t.balance_at_entry, risk_to_stop: r3(t.risk_money), risk_incl_commission: r3(riskOf(t)),
-        commission_estimated: t.status !== 'closed' && t.commission_est != null, risk_pct: r3(t.risk_pct), planned_risk_pct: r3(t.planned_risk_pct), planned_risk_money: t.planned_risk_money ?? null, planned_risk_from: t.planned_risk_source !== 'account' ? 'recommendation at entry' : t.planned_risk_money != null ? 'account plan: fixed amount per trade (commission included), shown as a % of the balance at entry' : 'account plan',
+        commission_estimated: t.status !== 'closed' && t.commission_est != null, risk_pct: r3(t.risk_pct), planned_risk_pct: r3(t.planned_risk_pct), planned_risk_money: t.planned_risk_money ?? null, planned_risk_from: t.planned_risk_source !== 'account' ? 'recommendation at entry' : t.planned_risk_band ? `account flip plan: band ${t.planned_risk_band.index + 1} of ${t.planned_risk_band.of} (from a balance of ${t.planned_risk_band.from}), picked by the balance at entry` : t.planned_risk_money != null ? 'account plan: fixed amount per trade (commission included), shown as a % of the balance at entry' : 'account plan',
         gross_pnl: t.gross_pnl, commission: t.commission, swap: t.swap, net_pnl: r3(t.net_pnl), currency: t.account_currency, r: r3(t.r_multiple),
         spread_points: t.spread_points, slippage_pips: r3(t.slippage_pips), slippage_r: r3(t.slippage_r),
         mae_in_stops: r3(t.mae_r), mfe_in_stops: r3(t.mfe_r), held_to_plan: t.exit_type === 'manual' ? { status: t.held_status, r: r3(t.held_r) } : 'not a manual exit',
@@ -329,6 +330,44 @@ export function runTool(journal, name, input = {}, opts = {}) {
           tracking: s.track ? s.track.status : 'no result from the MT5 bridge yet', taken_r: r3(takenR(s)),
         })),
         note: 'Counts and actual results are certain. By-the-rule results are inference: what each setup would have made with no judgment, so taken and rejected are compared like for like.',
+      };
+    }
+
+    case 'get_account_flip': {
+      const want = lc(input.account);
+      const flips = j.accounts.map(a => ({ a, plan: flipPlanNow(j.accountRisk, a.id) })).filter(x => x.plan
+        && (!want || lc(x.a.name) === want || lc(x.a.login) === want || lc(`${x.a.broker || ''} ${x.a.login}`).includes(want)));
+      if (!flips.length) return { flips: 0, note: want ? `No flip plan in force for "${input.account}".` : 'No account has a flip plan in force (Settings → Accounts → Flip plan).' };
+      const allRs = decisionOutcomes(j.trades.filter(t => t.status === 'closed')).map(d => d.r);
+      const pace = tradeFrequency(decisionOutcomes(j.trades.filter(t => t.status === 'closed')));
+      const perWeek = Number(input.decisions_per_week) > 0 ? Number(input.decisions_per_week) : pace.perWeek;
+      const weeks = Math.min(260, Math.max(4, Number(input.horizon_weeks) || 52));
+      const band = (plan, b) => (b ? { band: b.index + 1, of: b.of, from_balance: b.from, risk: bandRisk(plan.bands[b.index]), risk_money_at_balance: r3(b.money), risk_pct_at_balance: r3(b.pct) } : null);
+      return {
+        rules: 'Each band has its own risk per trade (a fixed amount or a % of the balance, commission included like R). The band follows the balance both ways: below a level, the band under it applies again. Planned risk for each trade comes from its balance at entry.',
+        flips: flips.map(({ a, plan }) => {
+          const p = flipProgress({ plan, balance: a.balance, trades: journal.trades.filter(t => t.account_id === a.id) });
+          const o = flipOdds(allRs, { balance: p.now, plan, perWeek, horizonWeeks: weeks, minN });
+          return {
+            account: acctName(j, a.id), currency: a.currency, started: iso(plan.from_time), start_balance: plan.start_balance, target: plan.target,
+            bands: plan.bands.map(b => ({ from_balance: b.from, risk: bandRisk(b) })),
+            progress: { balance_now: r3(p.now), multiple_of_start: r3(p.multiple), target_multiple: r3(p.targetMultiple), share_of_the_way_pct: r3(p.progress * 100), reached: p.reached,
+              band_now: band(plan, p.band), next_switch: p.next ? { at_balance: p.next.level, to_go: r3(p.next.toGo), then: bandRisk(plan.bands[p.next.band.index]) } : null,
+              back_down_below: p.below ? { balance: p.below.level, then: bandRisk(plan.bands[p.below.band.index]) } : null,
+              since_start: { closed_trades: p.trades, decisions: p.decisions, net_pnl: r3(p.netPnl), net_r: r3(p.netR), win_rate_pct: r3(p.winRate) },
+              note: 'Certain. Net P/L since the start excludes deposits and withdrawals; balance_now is the account balance from the bridge.' },
+            odds: !o ? 'not enough data: needs at least 5 closed decisions with R and a known pace' : {
+              decisions_used: o.n, insufficient: o.insufficient, min_sample: minN, decisions_per_week: r3(perWeek), horizon_weeks: weeks, runs: o.runs,
+              reach_target_pct: r3(o.reach.pct), reach_target_ci90_pct: ci(...o.reach.range),
+              weeks_to_target: o.weeksToTarget ? { median: r3(o.weeksToTarget.p50), middle_half: [r3(o.weeksToTarget.p25), r3(o.weeksToTarget.p75)] } : null,
+              trades_to_target_median: o.tradesToTarget ? r3(o.tradesToTarget.p50) : null,
+              runs_out_pct: r3(o.ranOut.pct), runs_out_ci90_pct: ci(...o.ranOut.range),
+              balance_at_horizon: { p10: r3(o.atHorizon.p10), median: r3(o.atHorizon.p50), p90: r3(o.atHorizon.p90) },
+              bands_reached_pct: o.bandsReached.map(x => ({ band: x.index + 1, risk: x.risk, pct_of_runs: r3(x.pct) })),
+              note: 'Inference: every run first draws a plausible edge (the decisions resampled), then takes trades one at a time at the pace, each risking its band\'s amount at the balance then. A run stops at the target, at the horizon, or when the balance cannot cover one full stop at its band\'s risk (runs out). Ranges are 90% across plausible edges. Several trades open at once would make the swings bigger.',
+            },
+          };
+        }),
       };
     }
 

@@ -135,7 +135,7 @@ test('a journal from 1.16 gets the scanner column; its alerts are SmaEngulfScann
   db.close();
   const again = new Store(dir);
   assert.deepEqual(again.listAlerts().map(a => [a.alert_id, a.scanner]), [['EURCHF-M30-202610260330', 'ses']]);
-  assert.equal(again.get("SELECT value FROM meta WHERE key='schema'").value, '9');
+  assert.equal(again.get("SELECT value FROM meta WHERE key='schema'").value, '10');
   again.close();
 });
 

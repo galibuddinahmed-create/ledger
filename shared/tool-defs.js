@@ -78,6 +78,11 @@ export const TOOL_DEFS = [
       scanner: { type: 'string', enum: ['SmaEngulfScanner', 'BandReversalScanner'], description: 'One scanner only. Default: both combined' },
       target_stops: { type: 'number', description: 'Target as a multiple of the stop distance. Default: the setting, else the typical target of the trades' },
       recent: { type: 'integer', description: 'How many recent setups to list, default 20, max 100' } }, additionalProperties: false } },
+  { name: 'get_account_flip', description: 'Account flipping: accounts with a flip plan in force (balance bands, each with its own risk per trade as a fixed amount or a %, and a target). Per account: the bands, progress from the start balance to the target, the band in force now and the next switch, results since the start, and the odds of the plan replayed with the journal\'s own decisions (chance of reaching the target within the horizon, weeks to it, chance of running out) with 90% ranges. The odds are inference.',
+    input_schema: { type: 'object', properties: {
+      account: { type: 'string', description: 'One account (name or login). Default: every account with a flip plan' },
+      decisions_per_week: { type: 'number', description: 'Pace for the odds. Default: the journal\'s own pace' },
+      horizon_weeks: { type: 'integer', description: 'How far ahead the odds look, 4 to 260 weeks. Default 52' } }, additionalProperties: false } },
   { name: 'get_diary', description: 'Daily session review notes (diary) with a 1-5 rating of how well the plan was traded, plus the closed decisions and net R for that day. Only available when note sharing is on.',
     input_schema: { type: 'object', properties: { from: { type: 'string', description: 'YYYY-MM-DD' }, to: { type: 'string', description: 'YYYY-MM-DD inclusive' } }, additionalProperties: false } },
 ];

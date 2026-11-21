@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.19.0 — 2026-11-21
+- **Account flipping** (Settings → Accounts → **Flip plan**): grow a small account into a large one on balance bands,
+  each with its own risk per trade, a fixed amount or a % of the balance (e.g. under $2,000 risk $100; from $2,000
+  risk 4%; from $10,000 risk 2%), a start balance and a target. A flip plan starts from a chosen day like any plan,
+  and a later plan ends it.
+  - **Planned risk per band:** each trade's planned risk is the band its balance at entry falls in, both ways: after a
+    drawdown below a level, the band under it applies again. The entry prompt warning, open trades, Trade review and
+    Execution's *risk on plan* check against it and name the band.
+  - **Accounts → Account flip:** progress from the start balance to the target, the band in force now and its risk in
+    $ and %, the next switch and the level where the band below returns, results since the start, and the balance
+    path with the band levels and the target.
+  - **Odds of the flip:** the plan replayed with your own decisions (each run on a plausible edge, trades one at a time
+    at your pace): the chance of reaching the target within 3 months to 2 years with its 90% range, the weeks it takes,
+    the chance of running out (a fixed amount can empty an account, a % can't), the balance at the end and which bands
+    the runs reach.
+- Ask AI and the Claude connector: `get_account_flip`, and `get_trade` names a trade's flip band.
+- **Journal upgrade (schema 10):** the account plan gets `bands`, `target` and `start_balance`. Existing plans are kept;
+  a copy of the journal is kept first, as with every new version.
+
 ## 1.18.1 — 2026-11-14
 - **FX volatility at entry is removed again** (Galib's choice): 1.18.0's FXVolIndex figures on each trade, the line and
   tags in Trade review, the *Volatility* tab on Compare, the *Volatility* filter, the AI tools' volatility fields and

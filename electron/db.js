@@ -3,9 +3,10 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_SETTINGS } from '../shared/defaults.js';
-import { loadTrades, ALERTS_SQL, ALERT_SHOTS_SQL, alertFromRow, withAlertShots } from '../shared/journal-read.js';
+import { loadTrades, loadAccountRisk, ALERTS_SQL, ALERT_SHOTS_SQL, alertFromRow, withAlertShots } from '../shared/journal-read.js';
+import { normaliseBands } from '../shared/flip.js';
 
-const SCHEMA_VERSION = 9; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account · 7: …as a $ amount or a % · 8: alerts.scanner / band / width_x (BandReversalScanner) · 9: fx_vol_days (1.18.0), dropped again in 1.18.1
+const SCHEMA_VERSION = 10; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account · 7: …as a $ amount or a % · 8: alerts.scanner / band / width_x (BandReversalScanner) · 9: fx_vol_days (1.18.0), dropped again in 1.18.1 · 10: flip plans (account_risk.bands / target / start_balance)
 
 export { DEFAULT_SETTINGS };
 
@@ -257,6 +258,11 @@ export class Store {
         risk_pct REAL, risk_money REAL, created_at INTEGER, UNIQUE(account_id, from_time));
       INSERT INTO account_risk(id, account_id, from_time, risk_pct, created_at) SELECT id, account_id, from_time, risk_pct, created_at FROM account_risk_6;
       DROP TABLE account_risk_6;`));
+    // 10: a dated plan can be a flip plan: balance bands (JSON), a target and the balance it started from
+    const flipCols = new Set(this.db.prepare('PRAGMA table_info(account_risk)').all().map(c => c.name));
+    if (!flipCols.has('bands')) this.db.exec('ALTER TABLE account_risk ADD COLUMN bands TEXT');
+    if (!flipCols.has('target')) this.db.exec('ALTER TABLE account_risk ADD COLUMN target REAL');
+    if (!flipCols.has('start_balance')) this.db.exec('ALTER TABLE account_risk ADD COLUMN start_balance REAL');
     // 9: 1.18.0's FX volatility at entry was rolled back in 1.18.1; its table of FXVolIndex's daily figures goes too
     this.db.exec('DROP TABLE IF EXISTS fx_vol_days');
     // 4: reasons for rejected scanner alerts, added once to journals that existed before
@@ -315,12 +321,16 @@ export class Store {
       (SELECT MAX(last_seen) FROM terminals tm WHERE tm.account_id=a.id) AS ea_last_seen FROM accounts a ORDER BY a.id`);
   }
   // Planned risk per trade, per account, dated: a trade uses the entry in force when it opened (see journal-read.js).
-  listAccountRisk() { return this.all('SELECT * FROM account_risk ORDER BY account_id, from_time'); }
-  // Either risk_pct (% of the balance at entry) or risk_money (a fixed amount); the other is cleared.
-  setAccountRisk({ account_id, from_time, risk_pct = null, risk_money = null }) {
-    if (risk_money != null) risk_pct = null;
-    this.run(`INSERT INTO account_risk(account_id, from_time, risk_pct, risk_money, created_at) VALUES(?,?,?,?,?)
-      ON CONFLICT(account_id, from_time) DO UPDATE SET risk_pct=excluded.risk_pct, risk_money=excluded.risk_money`, [account_id, from_time, risk_pct, risk_money, Date.now()]);
+  listAccountRisk() { return loadAccountRisk(this.db); }
+  // One of: risk_pct (% of the balance at entry), risk_money (a fixed amount), or a flip plan (bands, with target and
+  // start_balance, shared/flip.js); setting one clears the others.
+  setAccountRisk({ account_id, from_time, risk_pct = null, risk_money = null, bands = null, target = null, start_balance = null }) {
+    const flip = Array.isArray(bands) && bands.length ? normaliseBands(bands) : null;
+    if (flip?.length) { risk_pct = null; risk_money = null; } else { target = null; start_balance = null; if (risk_money != null) risk_pct = null; }
+    this.run(`INSERT INTO account_risk(account_id, from_time, risk_pct, risk_money, bands, target, start_balance, created_at) VALUES(?,?,?,?,?,?,?,?)
+      ON CONFLICT(account_id, from_time) DO UPDATE SET risk_pct=excluded.risk_pct, risk_money=excluded.risk_money, bands=excluded.bands,
+        target=excluded.target, start_balance=excluded.start_balance`,
+      [account_id, from_time, risk_pct, risk_money, flip?.length ? JSON.stringify(flip) : null, target, start_balance, Date.now()]);
   }
   removeAccountRisk(id) { this.run('DELETE FROM account_risk WHERE id=?', [id]); }
   updateAccount({ id, name, active, kind }) {

@@ -170,6 +170,8 @@ The log is UTF-16; the last line should read `Result: 0 errors, 0 warnings`.
 | `electron/keep-awake.js` | Keeps Windows from sleeping while a trade is open and MT5 is running (setting `keepAwake`). |
 | `electron/export.js`, `preload.cjs` | CSV export, the renderer bridge. |
 | `shared/stats.js` | Statistics: bootstrap ranges, Kelly + range, sizing, risk-adjusted ratios, normality tests, Monte Carlo. Pure and seeded. |
+| `shared/flip.js` | Account flipping: balance bands and the band a balance falls in, the tracker's progress, and the odds of a flip plan (a replay with the journal's decisions). |
+| `src/components/Flip.jsx` | The Accounts page's *Account flip* and *Odds of the flip* cards. |
 | `shared/decisions.js` | One decision = one data point; scaling-in and multi-account fills; trade ideas by day for the review page. |
 | `shared/alerts.js` | Scanner alerts: the scanners (`SCANNERS`) and turning each on or off, parsing the logs, taken vs rejected, setups, what-if at a target, the taken-vs-rejected statistics, the scanner's health and the "why not taken?" trigger. |
 | `shared/ruin.js` | Risk of ruin and drawdown: simulated chances with 90% ranges across plausible edges, Lundberg's long-run bound, the table by depth. |

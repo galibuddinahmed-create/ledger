@@ -90,6 +90,9 @@ export function buildFixture(dataDir, { now = Date.now() } = {}) {
   store.updateAccount({ id: byLogin('10000002'), name: 'Retail' });
   store.updateAccount({ id: byLogin('10000003'), name: 'Old demo', active: false });
   store.setAccountRisk({ account_id: byLogin('10000001'), from_time: T0, risk_money: 125 });
+  // a flip plan on the same account from a month ago: balance bands with their own risk, and a target
+  store.setAccountRisk({ account_id: byLogin('10000001'), from_time: now - 30 * 86400000, start_balance: 100000, target: 300000,
+    bands: [{ from: 0, risk_money: 500 }, { from: 120000, risk_pct: 1 }, { from: 200000, risk_pct: 0.5 }] });
   const summary = { trades: store.listTrades().length, open: store.openTradeCount(), alerts: alerts.length, accounts: acc.length };
   store.close();
   return summary;
