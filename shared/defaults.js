@@ -6,6 +6,7 @@ export const DEFAULT_SETTINGS = {
   testSize: 0.25,           // % risk per trade while the edge is unconfirmed
   recentK: 30,              // recent window for the equity-curve check
   ruinPct: 10,              // risk of ruin: the fall below today's balance that counts as ruin
+  sizingFrom: '',           // the recommendation uses closed decisions from this local date (YYYY-MM-DD); '' = all
   // scanner alerts (Rejected trades)
   alertsBeforeMin: 2,       // a trade opened up to this many minutes before an alert answers it
   alertsAfterMin: 30,       // ...or up to this many minutes after it

@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import { flipPlanNow, flipProgress, flipOdds, bandRisk } from '../../shared/flip.js';
-import { decisionOutcomes } from '../../shared/decisions.js';
 import { tradeFrequency } from '../../shared/growth.js';
 import { fR, fPct, fMoney, fDate, plural, isNum, cls } from '../lib.js';
 import { Tile, Tiles, Card, NumField, ChartView, Certain, Inference, axis, legend } from './ui.jsx';
@@ -63,7 +62,8 @@ function Tracker({ plan, prog, a, c }) {
 
 function Odds({ m, plan, prog, a, c }) {
   const money = moneyOf(a.currency);
-  const freq = useMemo(() => tradeFrequency(decisionOutcomes(m.trades.filter(t => t.status === 'closed'))), [m.trades]);
+  // the pace and the decisions sizing uses (since the sizing date on Using it efficiently?, else all)
+  const freq = useMemo(() => tradeFrequency(m.sizedDecs), [m.sizedDecs]);
   const [pace, setPace] = useState(null);
   const [weeks, setWeeks] = useState(52);
   const perWeek = pace > 0 ? pace : freq.perWeek;

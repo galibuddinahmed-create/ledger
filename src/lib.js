@@ -1,5 +1,5 @@
 // UI helpers: formatting, filtering, and the shared data model the pages read from.
-import { buildDecisions, decisionOutcomes, keepLastDecisions } from '../shared/decisions.js';
+import { buildDecisions, decisionOutcomes, keepLastDecisions, sizingTrades, sizingFromMs } from '../shared/decisions.js';
 import { passesClock } from '../shared/sessions.js';
 export { DATE_PRESETS, datePreset, presetOf } from '../shared/sessions.js';
 import { sizing } from '../shared/stats.js';
@@ -92,16 +92,19 @@ export function buildModel(data, filter) {
   const withR = closed.filter(t => t.r_multiple != null);
   const decisions = buildDecisions(withR);
   const rs = decisions.map(d => d.r);
-  // sizing always uses every closed decision: the recommendation is a property of the method, not of a filter
-  const allRs = decisionOutcomes(closedAll).map(d => d.r);
+  // sizing uses every closed decision since the sizing date (Sizing page; all when none), whatever the filter: the
+  // recommendation is a property of the method, not of a filter
+  const sized = sizingTrades(closedAll, settings), sizedDecs = decisionOutcomes(sized);
+  const allRs = sizedDecs.map(d => d.r);
   const rec = cachedSizing(allRs, { N: settings.N, testSize: settings.testSize });
   // last month's recommendation, for "change since last month"
   const monthAgo = Date.now() - 30 * 86400000;
-  const prevRs = decisionOutcomes(closedAll.filter(t => (t.close_time || t.open_time) < monthAgo)).map(d => d.r);
+  const prevRs = decisionOutcomes(sized.filter(t => (t.close_time || t.open_time) < monthAgo)).map(d => d.r);
   const prevRec = cachedSizing(prevRs, { N: settings.N, testSize: settings.testSize });
   return {
     ...data, trades, allTrades: data.trades, alerts, allAlerts: data.alerts || [], filter, tagById, acctById, filtered,
-    liveAccounts: accounts.filter(a => !isArchived(a)), archivedAccounts: accounts.filter(isArchived), closed, withR, decisions, rs, rec, prevRec, allRs,
+    liveAccounts: accounts.filter(a => !isArchived(a)), archivedAccounts: accounts.filter(isArchived), closed, withR, decisions, rs, rec, prevRec, allRs, sizedDecs,
+    sizedFrom: sizingFromMs(settings), allDecisionCount: sizingFromMs(settings) == null ? sizedDecs.length : decisionOutcomes(closedAll).length,
     open: trades.filter(t => t.status === 'open'),
     noR: closed.filter(t => t.r_multiple == null),
     pending: trades.filter(t => t.context === 'pending'),

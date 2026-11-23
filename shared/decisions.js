@@ -13,6 +13,15 @@ export const riskOf = t => (t.risk_total > 0 ? t.risk_total : t.risk_money);
 // best point reached can be compared with what the trade closed at.
 export const stopsToR = (t, v) => (v == null ? null : v * (t.risk_money > 0 && t.risk_total > 0 ? t.risk_money / t.risk_total : 1));
 
+// Sizing (the recommended risk per trade, Kelly) uses the closed decisions from settings.sizingFrom, a local date
+// (YYYY-MM-DD; empty = all), so trades from before the method settled can be left out. The same window applies
+// wherever the recommendation is worked out: the app, the planned risk stamped on new trades, the AI tools.
+export const sizingFromMs = settings => (/^\d{4}-\d{2}-\d{2}$/.test(settings?.sizingFrom || '') ? new Date(settings.sizingFrom + 'T00:00:00').getTime() : null);
+export function sizingTrades(closed, settings) {
+  const from = sizingFromMs(settings);
+  return from == null ? closed : closed.filter(t => t.open_time >= from);
+}
+
 // An account's plan when a trade opened: the latest entry of its dated plan on or before that time, or null when it had
 // none yet (the recommendation applies). history: rows { account_id, from_time, risk_pct | risk_money }.
 export function planAt(history, accountId, time) {

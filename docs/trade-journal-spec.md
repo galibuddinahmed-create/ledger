@@ -177,6 +177,7 @@ Each section of the app answers one question, gives a plain-language verdict, an
 - Total risk budget = half of cautious Kelly. Risk per trade = budget ÷ N (N = max concurrent trades, a setting)
 - If the edge is not confirmed (cautious Kelly ≤ 0), Kelly can't size anything: the journal shows a fixed small **test size** (setting, default 0.25%) until it is
 - Recommended risk per trade is recalculated as new trades come in, with the change since last month shown
+- **Decisions used** (1.20): every closed decision, or only those opened from a date the user picks on this page (*Use decisions from*, setting `sizingFrom`; *All trades* clears it), so a learning period or an older version of the method can be left out. Not the filter bar: sizing is a property of the method. The same window feeds the recommendation everywhere: the sidebar, the entry prompt warning, the planned risk stored on new trades, the default risk on Returns and Risk of ruin, the account flip's odds and pace, and the AI tools (`get_sizing` reports the date). Fewer decisions since the date than the minimum sample are flagged
 
 ### Growth vs. drawdown
 

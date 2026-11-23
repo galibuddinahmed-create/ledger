@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.20.0 — 2026-11-23
+- **Size from a date** (Using it efficiently? → *Use decisions from*): the recommended risk per trade (Kelly, the
+  budget, last month's change) is worked out from your closed decisions since the date you pick, so a learning period
+  or an older version of your method no longer weighs on it. *All trades* goes back to every decision.
+  - **One recommendation everywhere:** the sidebar's risk per trade, the entry prompt's warning, the planned risk
+    stored on new trades, Returns and Risk of ruin's default risk, the account flip's odds and pace, and Ask AI and
+    the Claude connector (`get_sizing` says which date it used).
+  - The trades themselves stay in the journal and on every other page; the filter bar still doesn't change sizing.
+  - Fewer decisions since the date than the minimum sample are flagged: too few to confirm an edge, so expect the
+    test size.
+
 ## 1.19.0 — 2026-11-21
 - **Account flipping** (Settings → Accounts → **Flip plan**): grow a small account into a large one on balance bands,
   each with its own risk per trade, a fixed amount or a % of the balance (e.g. under $2,000 risk $100; from $2,000

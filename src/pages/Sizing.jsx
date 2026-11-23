@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { growthPerTrade, medianDD, mean } from '../../shared/stats.js';
 import { exposureLegs } from '../../shared/symbols.js';
 import { decisionRisk, concurrency } from '../../shared/decisions.js';
-import { fR, fPct, cls, accountLabel, plural, isNum, api } from '../lib.js';
+import { fR, fPct, fDate, cls, accountLabel, plural, isNum, api } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain } from '../components/ui.jsx';
 
 export default function Sizing({ m, reload, setPage }) {
@@ -102,13 +102,28 @@ export default function Sizing({ m, reload, setPage }) {
     <>
       <PageHead title="Am I using my edge efficiently?">
         Sizing from the cautious end of the Kelly range: half of cautious Kelly is the total risk budget per account, divided by N, the most trades you hold at once.
-        Recommendations use every closed decision, whatever the filter.
+        Recommendations use your closed decisions from the date below (all of them when none is set), whatever the filter on other pages.
       </PageHead>
       <div className="stack">
         <Card title="Sizing rule" sub="half of cautious Kelly ÷ N, per account">
-          <div className="controls" style={{ marginBottom: 14 }}>
+          <div className="controls" style={{ marginBottom: 6 }}>
             <NumField label="Max concurrent trades per account (N)" value={N} min={1} step={1} width={90} onCommit={v => api.setSettings({ N: Math.round(v) }).then(reload)} />
             <NumField label="Test size while edge unconfirmed (%)" value={m.settings.testSize} min={0.01} step={0.05} width={90} onCommit={v => api.setSettings({ testSize: v }).then(reload)} />
+            <div className="field">
+              <label>Use decisions from</label>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input className="input" type="date" value={m.settings.sizingFrom || ''} max={new Date().toISOString().slice(0, 10)} style={{ width: 150 }}
+                  onChange={e => api.setSettings({ sizingFrom: e.target.value }).then(reload)} />
+                {m.settings.sizingFrom && <button className="link" onClick={() => api.setSettings({ sizingFrom: '' }).then(reload)}>all trades</button>}
+              </div>
+            </div>
+          </div>
+          <div className="note" style={{ marginBottom: 14 }}>
+            {m.sizedFrom != null
+              ? <>{plural(rs.length, 'closed decision')} from {fDate(m.sizedFrom)} (of {m.allDecisionCount}); earlier ones are left out of the recommendation.</>
+              : <>All {plural(rs.length, 'closed decision')}. To leave out a learning period or an older version of your method, pick the date it starts from.</>}
+            {' '}This recommendation is the one used everywhere: the sidebar's risk per trade, the entry prompt's warning, the planned risk stored on new trades, Returns, Risk of ruin, the account flip's odds and Ask AI.
+            {m.sizedFrom != null && rs.length < m.settings.minSample && <span style={{ color: 'var(--gold)' }}> Only {rs.length} since then, under the minimum of {m.settings.minSample}: too few to confirm an edge, so expect the test size.</span>}
           </div>
           <Tiles big>
             <Tile l="Full Kelly (point)" v={fPct(rec.kPoint, 1)} d={`90% range ${fPct(rec.kLo, 1)}–${fPct(rec.kHi, 1)}`} />

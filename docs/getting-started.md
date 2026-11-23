@@ -116,7 +116,7 @@ back, and a new trade on it brings it back by itself.
 |---|---|
 | Overview | Core stats, open trades, consistency across accounts and markets |
 | 1 Do I have an edge? | Verdict, expectancy with its 95% range, trades needed, slices, rolling expectancy |
-| 2 Using it efficiently? | Kelly range, risk per trade, growth vs drawdown, live and historical exposure |
+| 2 Using it efficiently? | Kelly range, risk per trade (from all your trades, or from a date you pick, e.g. after a learning period), growth vs drawdown, live and historical exposure |
 | 3 How is my execution? | Exit efficiency, heat, given-back trades, manual exits vs holding, slippage and costs, rule breaks |
 | 4 Is my curve normal? | Recent results vs expected range, drawdown and streak tests, Monte Carlo |
 | Trade review & diary | Calendar, each day's trades, scanner alerts and diary; one trade at a time with its screenshot beside the details |

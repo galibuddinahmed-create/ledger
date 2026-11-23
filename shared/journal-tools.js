@@ -3,7 +3,7 @@
 // Every statistic carries its sample size and confidence range; figures come from shared/stats.js,
 // the same code the app's screens use.
 import { summarize, slices, rolling, sizing, recentVsExpected, orderTests, monteCarlo, mean, quantile, bootMeanCI, sum, riskAdjusted } from './stats.js';
-import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk, riskOf, stopsToR, concurrency, keepLastDecisions } from './decisions.js';
+import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk, riskOf, stopsToR, concurrency, keepLastDecisions, sizingTrades } from './decisions.js';
 import { SESSION_IDS, SESSION_LABEL, SESSION_HELP, sessionId, passesClock } from './sessions.js';
 import { COMPARE_MODES, compareBy, headToHead } from './compare.js';
 import { exposureLegs } from './symbols.js';
@@ -17,6 +17,8 @@ export { AI_RULES, TOOL_DEFS, SCREENSHOT_TOOL, toolDefs } from './tool-defs.js';
 import { matchAlerts, setupsOf, alertStats, typicalTarget, commissionRatios, whatIfStops, stopsToCommR, takenR, isMissedReason, countedAlerts, SCANNERS, scannerOf, scannerOn } from './alerts.js';
 
 const r3 = v => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : v === Infinity ? 'infinite' : null);
+// the closed decisions sizing uses: since the sizing date (settings.sizingFrom), else all
+const sizedDecs = j => decisionOutcomes(sizingTrades(j.trades.filter(t => t.status === 'closed'), j.settings));
 const iso = ms => (ms ? new Date(ms).toISOString().replace('.000Z', 'Z') : null);
 const ci = (lo, hi) => (Number.isFinite(lo) && Number.isFinite(hi) ? [r3(lo), r3(hi)] : null);
 
@@ -184,7 +186,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
       const K = S.recentK;
       const norm = recentVsExpected(rs, K);
       const ord = orderTests(rs);
-      const allRs = decisionOutcomes(j.trades.filter(t => t.status === 'closed')).map(d => d.r);
+      const allRs = sizedDecs(j).map(d => d.r);
       const rec = sizing(allRs, { N: S.N, testSize: S.testSize });
       const mc = monteCarlo(rs, { riskPct: rec.perTrade, trades: 100, sims: 1000 });
       return {
@@ -215,7 +217,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
       const closed = ft.filter(t => t.status === 'closed');
       const decs = buildDecisions(closed.filter(t => t.r_multiple != null));
       const rs = decs.map(d => d.r);
-      const rec = sizing(decisionOutcomes(j.trades.filter(t => t.status === 'closed')).map(d => d.r), { N: S.N, testSize: S.testSize });
+      const rec = sizing(sizedDecs(j).map(d => d.r), { N: S.N, testSize: S.testSize });
       const riskPct = Number(input.risk_pct) > 0 ? Number(input.risk_pct) : rec.perTrade;
       const freq = tradeFrequency(decs, { until: filters.to ? Date.parse(filters.to + 'T23:59:59') : null });
       const givenPace = Number(input.decisions_per_week) > 0;
@@ -259,7 +261,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
     case 'get_risk_of_ruin': {
       const decs = buildDecisions(applyFilters(j, filters).filter(t => t.status === 'closed' && t.r_multiple != null));
       const rs = decs.map(d => d.r);
-      const rec = sizing(decisionOutcomes(j.trades.filter(t => t.status === 'closed')).map(d => d.r), { N: S.N, testSize: S.testSize });
+      const rec = sizing(sizedDecs(j).map(d => d.r), { N: S.N, testSize: S.testSize });
       const riskPct = Number(input.risk_pct) > 0 ? Number(input.risk_pct) : rec.perTrade;
       const ruinPct = Number(input.ruin_pct) > 0 && Number(input.ruin_pct) < 100 ? Number(input.ruin_pct) : S.ruinPct;
       const freq = tradeFrequency(decs, { until: filters.to ? Date.parse(filters.to + 'T23:59:59') : null });
@@ -338,8 +340,8 @@ export function runTool(journal, name, input = {}, opts = {}) {
       const flips = j.accounts.map(a => ({ a, plan: flipPlanNow(j.accountRisk, a.id) })).filter(x => x.plan
         && (!want || lc(x.a.name) === want || lc(x.a.login) === want || lc(`${x.a.broker || ''} ${x.a.login}`).includes(want)));
       if (!flips.length) return { flips: 0, note: want ? `No flip plan in force for "${input.account}".` : 'No account has a flip plan in force (Settings → Accounts → Flip plan).' };
-      const allRs = decisionOutcomes(j.trades.filter(t => t.status === 'closed')).map(d => d.r);
-      const pace = tradeFrequency(decisionOutcomes(j.trades.filter(t => t.status === 'closed')));
+      const allRs = sizedDecs(j).map(d => d.r);
+      const pace = tradeFrequency(sizedDecs(j));
       const perWeek = Number(input.decisions_per_week) > 0 ? Number(input.decisions_per_week) : pace.perWeek;
       const weeks = Math.min(260, Math.max(4, Number(input.horizon_weeks) || 52));
       const band = (plan, b) => (b ? { band: b.index + 1, of: b.of, from_balance: b.from, risk: bandRisk(plan.bands[b.index]), risk_money_at_balance: r3(b.money), risk_pct_at_balance: r3(b.pct) } : null);
@@ -372,7 +374,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
     }
 
     case 'get_sizing': {
-      const closedAll = j.trades.filter(t => t.status === 'closed');
+      const closedAll = sizingTrades(j.trades.filter(t => t.status === 'closed'), S);
       const allRs = decisionOutcomes(closedAll).map(d => d.r);
       const rec = sizing(allRs, { N: S.N, testSize: S.testSize });
       const prevRs = decisionOutcomes(closedAll.filter(t => (t.close_time || t.open_time) < Date.now() - 30 * 86400000)).map(d => d.r);
@@ -389,7 +391,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
         for (const [c, sign] of exposureLegs(t.symbol_norm, t.direction)) { const k = `${sign > 0 ? 'long' : 'short'} ${c}`; const e = legs.get(k) || { exposure: k, from: [], risk_pct: 0 }; e.from.push(`${t.direction} ${t.symbol_norm}`); e.risk_pct += risk; legs.set(k, e); }
       }
       return {
-        decisions_used: allRs.length, n_max_concurrent_per_account: S.N,
+        decisions_used: allRs.length, decisions_from: S.sizingFrom || 'all closed decisions (no sizing date set)', n_max_concurrent_per_account: S.N,
         full_kelly_pct: r3(rec.kPoint), kelly_90pct_range_pct: [r3(rec.kLo), r3(rec.kHi)], cautious_kelly_pct: r3(rec.kLo),
         edge_confirmed_for_sizing: rec.confirmed, half_kelly_budget_pct: r3(rec.budget),
         recommended_risk_per_trade_pct: r3(rec.perTrade),

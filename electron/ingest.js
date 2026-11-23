@@ -2,7 +2,7 @@
 // trade-decision grouping across accounts, and context sharing within a decision.
 import { normalizeSymbol, classifyMarket, pipSize, timeframeFromComment } from '../shared/symbols.js';
 import { sizing } from '../shared/stats.js';
-import { decisionOutcomes } from '../shared/decisions.js';
+import { decisionOutcomes, sizingTrades } from '../shared/decisions.js';
 
 // Setup timeframe of a new EA trade: the one named in the order comment (QuickLot writes e.g. "h4") wins over
 // the EA's guess from the open charts. The entry prompt can still change it.
@@ -156,7 +156,9 @@ export class Ingestor {
   recommendation() {
     if (this._rec && (!this._recDirty || Date.now() - this._recAt < 30000)) return this._rec;
     const s = this.store.getSettings();
-    const rs = decisionOutcomes(this.store.all(`SELECT decision_id, account_id, r_multiple, net_pnl, risk_money, risk_total, open_time, id FROM trades WHERE status='closed' AND r_multiple IS NOT NULL ORDER BY open_time, id`)).map(d => d.r);
+    // the closed decisions since the sizing date (Sizing page), as in the app
+    const rows = this.store.all(`SELECT decision_id, account_id, r_multiple, net_pnl, risk_money, risk_total, open_time, id FROM trades WHERE status='closed' AND r_multiple IS NOT NULL ORDER BY open_time, id`);
+    const rs = decisionOutcomes(sizingTrades(rows, s)).map(d => d.r);
     this._rec = sizing(rs, { N: s.N, testSize: s.testSize });
     this._recDirty = false;
     this._recAt = Date.now();
