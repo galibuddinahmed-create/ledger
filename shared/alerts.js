@@ -7,6 +7,7 @@
 //            his favour before the stop (mfe, in stop distances), and whether the stop was hit
 import { mean, quantile, rng, bootMeanCI, wilson } from './stats.js';
 import { reviewIdeas, dayKey } from './decisions.js';
+import { normalizeSymbol } from './symbols.js';
 
 export const MATCH_BEFORE_MIN = 2;      // a trade opened up to this long before the alert still answers it
 export const MATCH_AFTER_MIN = 30;      // ...and up to this long after it
@@ -278,7 +279,8 @@ const dirOf = side => (side === 'BUY' ? 'long' : 'short');
 
 // Each alert with the trade ideas that answer it: same pair and direction, opened from `before` minutes before the alert
 // to `after` minutes after it, on any timeframe. Status: Galib's override, else taken / waiting (still inside the
-// window) / rejected.
+// window) / rejected. The pair is compared by its normalised name, as trades are stored (1.20.1: SmaEngulfScanner's
+// oil rows are XTIUSD / XBRUSD, trades on them USOIL / UKOIL).
 export function matchAlerts(alerts, trades, { before = MATCH_BEFORE_MIN, after = MATCH_AFTER_MIN, now = Date.now() } = {}) {
   const byKey = new Map();
   for (const i of reviewIdeas(trades)) {
@@ -288,7 +290,7 @@ export function matchAlerts(alerts, trades, { before = MATCH_BEFORE_MIN, after =
   }
   return alerts.map(a => {
     const lo = a.alert_utc - before * 60000, hi = a.alert_utc + after * 60000;
-    const ideas = (byKey.get(`${a.pair}|${dirOf(a.side)}`) || []).filter(i => i.open_time >= lo && i.open_time <= hi);
+    const ideas = (byKey.get(`${normalizeSymbol(a.pair)}|${dirOf(a.side)}`) || []).filter(i => i.open_time >= lo && i.open_time <= hi);
     const auto = ideas.length ? 'taken' : now <= hi ? 'waiting' : 'rejected';
     return { ...a, dir: dirOf(a.side), ideas, auto, status: a.override || auto };
   });
@@ -339,7 +341,8 @@ export function whatIfStops(track, T) {
 // so a stop-out is exactly −1R, as every R in the journal (see Review's planned R).
 export const stopsToCommR = (v, k = 1) => (v == null ? null : v * k - (1 - k));
 
-// k per symbol from Galib's own closed trades (median), with the median of all trades as the fallback.
+// k per symbol from Galib's own closed trades (median), with the median of all trades as the fallback. Asked with an
+// alert's pair or a trade's normalised symbol; both are normalised first (1.20.1: XTIUSD alerts use USOIL trades' k).
 export function commissionRatios(trades) {
   const by = new Map(), all = [];
   for (const t of trades) {
@@ -351,7 +354,7 @@ export function commissionRatios(trades) {
   }
   const fallback = all.length ? quantile(all, 0.5) : 1;
   const med = new Map([...by].map(([s, ks]) => [s, quantile(ks, 0.5)]));
-  return sym => med.get(sym) ?? fallback;
+  return sym => med.get(normalizeSymbol(sym)) ?? fallback;
 }
 
 // Galib's typical target in stop distances: the median of |target − entry| ÷ |entry − stop| set at entry on his trades.

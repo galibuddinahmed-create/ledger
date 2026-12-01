@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.20.1 — 2026-12-01
+- **Oil alerts now find their trades.** SmaEngulfScanner names its oil rows XTIUSD and XBRUSD, while Ledger stores
+  trades on them as USOIL and UKOIL, so an oil alert never matched the trade that answered it: it counted as rejected,
+  Ledger asked "not taken: why?", and a setup marked taken by hand had no actual R. Alerts are now matched by the same
+  normalised name as the trades. The other pairs, metals and indices (JP225 / JPN225 included) already matched.
+  - Your XTIUSD SELL of 23 Nov (marked taken by hand) now links to its trade, so its +1R counts in *taken setups'
+    actual R*. Nothing in the journal is changed; the match is worked out each time.
+  - An oil alert's what-if R uses the commission ratio of your oil trades, not the median of all trades.
+
 ## 1.20.0 — 2026-11-23
 - **Size from a date** (Using it efficiently? → *Use decisions from*): the recommended risk per trade (Kelly, the
   budget, last month's change) is worked out from your closed decisions since the date you pick, so a learning period

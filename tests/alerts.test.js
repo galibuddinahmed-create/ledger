@@ -49,6 +49,29 @@ test('taken: same pair and side from 2 min before to 30 min after the alert, any
   assert.equal(wrongSide.find(a => a.pair === 'CADCHF').status, 'rejected', 'the other direction does not count');
 });
 
+test('taken: an alert names the pair as the scanner does, a trade by its normalised name (oil: XTIUSD alert, USOIL trade)', () => {
+  // SmaEngulfScanner's oil rows log XTIUSD / XBRUSD; Ledger stores trades on them as USOIL / UKOIL (1.20.1)
+  const oil = parseAlertsCsv([HEAD,
+    'XTIUSD-M6-202611231200,2026-11-23 12:06:02,2026-11-23 16:06:02,2026-11-23 12:00:00,XTIUSD,XTIUSD,M6,SELL,engulfing,58.10,58.21,58.05,90,58.15,58.40,85.0,58.30,0,+1,IMM + TODAY',
+    'XBRUSD-M6-202611231200,2026-11-23 12:06:02,2026-11-23 16:06:02,2026-11-23 12:00:00,XBRUSD,XBRUSD,M6,SELL,engulfing,62.10,62.21,62.05,90,62.15,62.40,85.0,62.30,0,+1,IMM + TODAY',
+    'JP225-M20-202611240320,2026-11-24 03:40:03,2026-11-24 07:40:03,2026-11-24 03:20:00,JP225,JPN225,M20,BUY,engulfing,49100,49180,49050,90,49120,48900,15.0,49000,0,+1,IMM + TODAY',
+  ].join('\r\n'));
+  const at = (d, h, m, s = 0) => Date.UTC(2026, 10, d, h, m, s);
+  const trades = [
+    trade({ id: 259, symbol: 'XTIUSD', symbol_norm: 'USOIL', direction: 'short', open_time: at(23, 12, 7, 4), r_multiple: 1 }),
+    trade({ id: 260, symbol: 'JPN225', symbol_norm: 'JP225', direction: 'long', open_time: at(24, 3, 41), r_multiple: -0.4 }),
+  ];
+  const st = Object.fromEntries(matchAlerts(oil, trades, { now: at(24, 23, 0) }).map(a => [a.pair, a.status]));
+  assert.equal(st.XTIUSD, 'taken', 'the USOIL short a minute after the XTIUSD alert answers it');
+  assert.equal(st.XBRUSD, 'rejected', 'a WTI trade does not answer a Brent alert');
+  assert.equal(st.JP225, 'taken', 'JPN225 on the broker, JP225 in the scanner');
+  const s = setupsOf(matchAlerts(oil, trades, { now: at(24, 23, 0) }));
+  assert.equal(takenR(s.find(x => x.pair === 'XTIUSD')), 1, 'its actual R comes from the trade');
+  const kOf = commissionRatios([{ symbol_norm: 'USOIL', risk_money: 90, risk_total: 100 }, { symbol_norm: 'EURUSD', risk_money: 99, risk_total: 100 }]);
+  assert.ok(Math.abs(kOf('XTIUSD') - 0.9) < 1e-12, 'an oil alert uses the oil trades\' commission ratio');
+  assert.ok(Math.abs(kOf('USOIL') - 0.9) < 1e-12);
+});
+
 test('setups: neighbouring timeframes of one move count once; a chain of alerts each within 30 min', () => {
   const s = setupsOf(matchAlerts(parseAlertsCsv(CSV), TRADES, { now: utc(23, 0) }));
   assert.deepEqual(s.map(x => [x.pair, x.alerts.length, x.status]), [['EURCHF', 1, 'taken'], ['GBPCAD', 2, 'taken'], ['CADCHF', 1, 'rejected'], ['NZDUSD', 3, 'rejected']]);
