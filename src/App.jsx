@@ -45,7 +45,6 @@ const PAGES = [
   { id: 'settings', label: 'Settings', group: 'App' },
 ];
 const FILTERED_PAGES = ['overview', 'edge', 'execution', 'normality', 'review', 'compare', 'costs', 'patterns', 'optional', 'returns', 'ruin'];
-const LAST_N = [[0, 'All trades'], [50, 'Last 50'], [100, 'Last 100']];
 
 const shortName = n => String(n || '').replace(/\s*(MetaTrader 5|MT5 Terminal|MT5)$/i, '');
 
@@ -119,6 +118,7 @@ export default function App() {
   const [live, setLive] = useState(null);   // bridge status and balances from heartbeats, newer than `data`
   const [scanner, setScanner] = useState({ rows: [], bridge: null });   // the scanner link and the bridge version Ledger installs
   const [rejectQueue, setRejectQueue] = useState([]);   // setup keys awaiting the "why not taken?" prompt
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const load = useCallback(async () => { setData(await api.all()); setLive(null); setNow(Date.now()); }, []);
   useEffect(() => {
@@ -168,6 +168,23 @@ export default function App() {
   const set = k => v => setFilter(f => ({ ...f, [k]: v }));
   const patch = p => setFilter(f => ({ ...f, ...p }));
   const props = { m: model, openReview, openEntry, openExit, setPage, toast: setToast, reload: load, now };
+  const activePreset = presetOf(filter.from, filter.to, now);
+  const quickMode = filter.lastN === 50 ? 'n50' : filter.lastN === 100 ? 'n100'
+    : (filter.lastN === 0 && activePreset === 'month') ? 'month'
+    : (filter.lastN === 0 && activePreset === '3m') ? '3m'
+    : (filter.lastN === 0 && !filter.from && !filter.to) ? 'all' : '';
+  const advancedCount = [filter.accounts, filter.markets, filter.symbols, filter.setups, filter.tags, filter.timeframes, filter.sessions]
+    .filter(a => a.length > 0).length + ((filter.hourFrom !== '' || filter.hourTo !== '') ? 1 : 0)
+    + ((filter.from || filter.to) && quickMode !== 'month' && quickMode !== '3m' ? 1 : 0);
+  const filterParts = [];
+  if (filter.accounts.length) filterParts.push(`${filter.accounts.length} acct`);
+  if (filter.markets.length) filterParts.push(filter.markets.join(', '));
+  if (filter.symbols.length) filterParts.push(filter.symbols.length === 1 ? filter.symbols[0] : `${filter.symbols.length} symbols`);
+  if (filter.setups.length) filterParts.push(`${filter.setups.length} setup`);
+  if (filter.tags.length) filterParts.push(`${filter.tags.length} tag`);
+  if (filter.timeframes.length) filterParts.push(filter.timeframes.join('/'));
+  if (filter.sessions.length || filter.hourFrom !== '' || filter.hourTo !== '') filterParts.push('time');
+  if ((filter.from || filter.to) && quickMode !== 'month' && quickMode !== '3m') filterParts.push(`${filter.from || '…'}–${filter.to || 'now'}`);
 
   // a prompt waits until the trade data it describes has reached the screen
   const ready = id => model.trades.some(t => t.decision_id === id);
@@ -201,26 +218,45 @@ export default function App() {
       <main className="main" key={theme}>
         <div className={'wrap' + (page === 'review' ? ' wide' : '')}>
           {FILTERED_PAGES.includes(page) && (
-            <div className="filters">
-              <span className="lbl">Filter</span>
-              <MultiSelect label="Account" options={opts.accounts} value={filter.accounts} onChange={set('accounts')} />
-              <MultiSelect label="Market" options={opts.markets} value={filter.markets} onChange={set('markets')} />
-              <MultiSelect label="Instrument" options={opts.symbols} value={filter.symbols} onChange={set('symbols')} />
-              <MultiSelect label="Setup" options={opts.setups} value={filter.setups} onChange={set('setups')} />
-              <MultiSelect label="Confirmation" options={opts.tags} value={filter.tags} onChange={set('tags')} />
-              <MultiSelect label="Timeframe" options={opts.timeframes} value={filter.timeframes} onChange={set('timeframes')} />
-              {filterActive(filter) ? <button className="link" style={{ marginLeft: 'auto' }} onClick={() => setFilter(EMPTY_FILTER)}>clear all</button>
-                : <span className="note" style={{ marginLeft: 'auto' }}>all accounts and markets combined</span>}
-              <span className="fbreak" />
-              <span className="lbl">When</span>
-              <ClockFilter value={filter} onChange={patch} now={now} />
-              <PickOne label="Dates" options={DATE_PRESETS} value={presetOf(filter.from, filter.to, now)} onChange={id => patch(datePreset(id, now))} title="Quick date ranges" />
-              <input type="date" value={filter.from} onChange={e => set('from')(e.target.value)} title="From" />
-              <span className="muted">–</span>
-              <input type="date" value={filter.to} onChange={e => set('to')(e.target.value)} title="To" />
-              <div className="seg sm" title="Only your most recent trade decisions that match the other filters">
-                {LAST_N.map(([n, l]) => <button key={n} className={filter.lastN === n ? 'on' : ''} onClick={() => set('lastN')(n)}>{l}</button>)}
+            <div className="filters-wrap">
+              <div className="filters-bar">
+                <div className="seg sm" title="Quick window for trades and decisions">
+                  <button className={quickMode === 'all' ? 'on' : ''} onClick={() => patch({ from: '', to: '', lastN: 0 })}>All</button>
+                  <button className={quickMode === 'month' ? 'on' : ''} onClick={() => patch({ ...datePreset('month', now), lastN: 0 })}>This month</button>
+                  <button className={quickMode === '3m' ? 'on' : ''} onClick={() => patch({ ...datePreset('3m', now), lastN: 0 })}>3M</button>
+                  <button className={quickMode === 'n50' ? 'on' : ''} onClick={() => patch({ from: '', to: '', lastN: 50 })}>Last 50</button>
+                  <button className={quickMode === 'n100' ? 'on' : ''} onClick={() => patch({ from: '', to: '', lastN: 100 })}>Last 100</button>
+                </div>
+                <button className={'filter-toggle' + (advancedCount > 0 ? ' set' : '') + (filtersOpen ? ' open' : '')} onClick={() => setFiltersOpen(o => !o)}>
+                  Filters{advancedCount > 0 ? ` · ${advancedCount}` : ''} {filtersOpen ? '▴' : '▾'}
+                </button>
+                <div className="filters-meta">
+                  {filterActive(filter) ? (
+                    <>
+                      {filterParts.length > 0 && <span className="note">{filterParts.join(' · ')}</span>}
+                      <button className="link" onClick={() => setFilter(EMPTY_FILTER)}>clear all</button>
+                    </>
+                  ) : <span className="note">all accounts &amp; markets</span>}
+                </div>
               </div>
+              {filtersOpen && (
+                <div className="filters-drawer">
+                  <span className="lbl">Filter</span>
+                  <MultiSelect label="Account" options={opts.accounts} value={filter.accounts} onChange={set('accounts')} />
+                  <MultiSelect label="Market" options={opts.markets} value={filter.markets} onChange={set('markets')} />
+                  <MultiSelect label="Instrument" options={opts.symbols} value={filter.symbols} onChange={set('symbols')} />
+                  <MultiSelect label="Setup" options={opts.setups} value={filter.setups} onChange={set('setups')} />
+                  <MultiSelect label="Confirmation" options={opts.tags} value={filter.tags} onChange={set('tags')} />
+                  <MultiSelect label="Timeframe" options={opts.timeframes} value={filter.timeframes} onChange={set('timeframes')} />
+                  <span className="fbreak" />
+                  <span className="lbl">When</span>
+                  <ClockFilter value={filter} onChange={patch} now={now} />
+                  <PickOne label="Dates" options={DATE_PRESETS} value={activePreset} onChange={id => patch({ ...datePreset(id, now), lastN: 0 })} title="Quick date ranges" />
+                  <input type="date" value={filter.from} onChange={e => patch({ from: e.target.value, lastN: 0 })} title="From" />
+                  <span className="muted">–</span>
+                  <input type="date" value={filter.to} onChange={e => patch({ to: e.target.value, lastN: 0 })} title="To" />
+                </div>
+              )}
             </div>
           )}
           <ErrorBoundary key={page} name={PAGES.find(p => p.id === page)?.label}>

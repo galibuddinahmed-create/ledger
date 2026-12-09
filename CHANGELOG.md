@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.21.0 — 2026-12-09
+- **Overview dashboard redesign:**
+  - **Edge verdict pill** in the top-right header (`Confirmed edge`, `Edge inconclusive`, `Negative edge`, or `Insufficient data`, with `<Certain />`).
+  - **Needs-attention action strip** appears at the top only when you have pending trade confirmations/screenshots, untagged rejected scanner alerts, or closed trades missing stop-loss R.
+  - **Open trades promoted** above the KPI strip whenever positions are open.
+  - **Six Hero KPIs** led by **Expectancy** with an inline 95% confidence range bar against zero, alongside Net result, Win rate (with break-even %), Profit factor, Max drawdown, and Decisions.
+  - **Equity curve / Drawdown toggle + Recent decisions:** smooth gradient **Cumulative R** / **Drawdown** chart toggle paired with your 7 most recent closed decisions (one click to Trade Review).
+  - **Four Questions pulse strip:** 4 clickable summary cards linking straight into *1. Do I have an edge?*, *2. Using it efficiently?*, *3. How is execution?*, and *4. Is curve normal?*.
+  - **Collapsible risk & reading drawer:** keeps all 6 risk-adjusted ratios (Sharpe, Annualised Sharpe, Sortino, Annualised Sortino, Calmar, SQN with 95% bootstrap ranges) and the full plain-language reading one click away with a live summary preview.
+- **Slim collapsible filter bar:** replaced the permanent two-row filter bar with single-row quick presets (**All · This month · 3M · Last 50 · Last 100**) and a **Filters** drawer toggle showing active filter count and pills.
+
 ## 1.20.1 — 2026-12-01
 - **Oil alerts now find their trades.** SmaEngulfScanner names its oil rows XTIUSD and XBRUSD, while Ledger stores
   trades on them as USOIL and UKOIL, so an oil alert never matched the trade that answered it: it counted as rejected,

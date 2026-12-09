@@ -1,19 +1,38 @@
-import React, { useMemo } from 'react';
-import { summarize, slices, riskAdjusted } from '../../shared/stats.js';
-import { fR, fPct, fNum, fRange, cls, fDateTime, fPrice, fMoney, accountLabel, plural } from '../lib.js';
+import React, { useMemo, useState } from 'react';
+import { summarize, slices, riskAdjusted, recentVsExpected } from '../../shared/stats.js';
+import { ideasByAccount } from '../../shared/decisions.js';
+import { useAlertSetups } from '../components/Alerts.jsx';
+import { fR, fPct, fNum, fRange, cls, fDate, fDateTime, fPrice, fMoney, accountLabel, plural, isNum } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, Slices, ChartView, useColors, Certain, Inference } from '../components/ui.jsx';
-import { isNum } from '../lib.js';
-import { equityConfig, distConfig } from '../components/charts.js';
+import { equityConfig, drawdownConfig, distConfig } from '../components/charts.js';
 
-export default function Overview({ m, setPage, openReview, openEntry }) {
+export default function Overview({ m, setPage, openReview, openEntry, now }) {
   const c = useColors();
-  const s = useMemo(() => summarize(m.rs), [m.rs]);
+  const [curveMode, setCurveMode] = useState('eq');
   const minN = m.settings.minSample;
+
+  const s = useMemo(() => summarize(m.rs), [m.rs]);
+  const ra = useMemo(() => riskAdjusted(m.rs, {
+    firstTime: m.decisions[0]?.open_time,
+    lastTime: m.decisions[m.decisions.length - 1]?.open_time,
+    times: m.decisions.map(d => d.close_time || d.open_time),
+  }), [m.rs, m.decisions]);
   const byAccount = useMemo(() => slices(m.decisions.flatMap(d => d.fills.map(f => ({ k: f.account_id, r: f.r_multiple }))), x => x.k, x => x.r, { minN }), [m.decisions, minN]);
   const byMarket = useMemo(() => slices(m.decisions, d => d.market, d => d.r, { minN }), [m.decisions, minN]);
+  const norm = useMemo(() => recentVsExpected(m.rs, m.settings.recentK), [m.rs, m.settings.recentK]);
+  const execSummary = useMemo(() => {
+    const planned = ideasByAccount(m.withR).filter(i => i.planned_risk_pct > 0 && i.risk_pct > 0);
+    const onPlan = planned.filter(i => Math.abs((i.risk_pct - i.planned_risk_pct) / i.planned_risk_pct) <= 0.1).length;
+    return { planned: planned.length, onPlan, pct: planned.length ? (100 * onPlan) / planned.length : NaN };
+  }, [m.withR]);
+
+  const setups = useAlertSetups(m, now);
+  const unreasonedN = useMemo(() => setups.filter(x => x.status === 'rejected' && x.reason_tag_id == null).length, [setups]);
+
   const eqCfg = useMemo(() => (m.rs.length ? equityConfig(m.rs, c, { times: m.decisions.map(d => d.open_time) }) : null), [m.rs, m.decisions, c]);
+  const ddCfg = useMemo(() => (m.rs.length ? drawdownConfig(m.rs, c, { times: m.decisions.map(d => d.open_time) }) : null), [m.rs, m.decisions, c]);
   const distCfg = useMemo(() => (m.rs.length ? distConfig(m.rs, c) : null), [m.rs, c]);
-  const ra = useMemo(() => riskAdjusted(m.rs, { firstTime: m.decisions[0]?.open_time, lastTime: m.decisions[m.decisions.length - 1]?.open_time, times: m.decisions.map(d => d.close_time || d.open_time) }), [m.rs, m.decisions]);
+  const recent = useMemo(() => m.decisions.slice(-7).reverse(), [m.decisions]);
 
   if (!m.trades.length) {
     return (
@@ -32,83 +51,75 @@ export default function Overview({ m, setPage, openReview, openEntry }) {
   }
 
   const fillsN = m.withR.length;
+  const acctCount = new Set(m.withR.map(t => t.account_id)).size;
+  const breakEven = isNum(s.payoff) ? 100 / (1 + s.payoff) : NaN;
+  const verdict = s.n < minN
+    ? { label: `Insufficient data (${s.n}/${minN})`, cls: 'muted' }
+    : s.verdict === 'confirmed'
+      ? { label: 'Confirmed edge', cls: 'pos' }
+      : s.verdict === 'negative'
+        ? { label: 'Negative edge', cls: 'neg' }
+        : { label: 'Edge inconclusive', cls: 'mid' };
+  const curveCfg = curveMode === 'dd' ? ddCfg : eqCfg;
+  const normPulse = !norm
+    ? { val: `Needs ${m.settings.recentK + 20}`, sub: `${m.rs.length} of ${m.settings.recentK + 20} decisions`, cls: 'muted' }
+    : norm.verdict === 'below'
+      ? { val: 'Below normal', sub: `last ${m.settings.recentK} decisions`, cls: 'neg' }
+      : norm.verdict === 'above'
+        ? { val: 'Above normal', sub: `last ${m.settings.recentK} decisions`, cls: 'mid' }
+        : { val: 'Within normal', sub: `last ${m.settings.recentK} decisions`, cls: 'pos' };
+  const hasAttention = m.pending.length > 0 || unreasonedN > 0 || m.noR.length > 0;
+
   return (
     <>
-      <PageHead title="Overview">
+      <PageHead
+        title="Overview"
+        right={(
+          <div
+            className={'verdict-badge ' + verdict.cls}
+            title={`Sample: ${s.n} decisions · Expectancy ${fR(s.exp)} (95% range ${fRange(s.expLo, s.expHi)})`}
+          >
+            <span className="vdot" />
+            <span>{verdict.label}</span>
+            <Certain />
+          </div>
+        )}
+      >
         Core statistics across every account and market, counted by trade decision: one idea placed on several accounts counts once.
       </PageHead>
+
       <div className="stack">
-        <Tiles big>
-          <Tile l="Trade decisions" v={s.n} d={`${s.wins}W / ${s.losses}L · ${plural(fillsN, 'fill')}`} />
-          <Tile l="Win rate" v={fPct(s.winRate)} d={`95% range ${fPct(s.winLo, 0)}–${fPct(s.winHi, 0)}`} />
-          <Tile l="Expectancy" v={fR(s.exp)} c={cls(s.exp)} d={`95% range ${fRange(s.expLo, s.expHi)}`} />
-          <Tile l="Profit factor" v={fNum(s.pf)} c={s.pf >= 1 ? 'pos' : 'neg'} d={`avg win ${fR(s.avgWin)} · avg loss ${fR(-s.avgLoss)}`} />
-          <Tile l="Net result" v={fR(s.netR, 1)} c={cls(s.netR)} d={`payoff ${fNum(s.payoff)} : 1`} />
-          <Tile l="Max drawdown" v={fR(-s.maxDD, 1)} c="neg" d={`current ${fR(-s.curDD, 1)}`} />
-        </Tiles>
-
-        <Card title="Risk-adjusted returns" sub="in R · per trade, or annualised from daily R · 95% bootstrap ranges">
-          <Tiles>
-            <Tile l="Sharpe (per trade)" v={fNum(ra.sharpe)} c={cls(ra.sharpe)} d={`95% ${num2(ra.ranges.sharpe)}`}
-              title="Average R per decision divided by the standard deviation of R" />
-            <Tile l="Sharpe (annualised)" v={isNum(ra.sharpeAnnual) ? fNum(ra.sharpeAnnual) : '—'} c={cls(ra.sharpeAnnual)}
-              d={isNum(ra.sharpeAnnual) ? `95% ${num2(ra.ranges.sharpeAnnual)} · daily R × √252` : 'needs 30+ days and 20+ decisions'}
-              title="Standard annualised Sharpe: R summed per trading day, mean ÷ standard deviation of daily R, × √252" />
-            <Tile l="Sortino (per trade)" v={fNum(ra.sortino)} c={cls(ra.sortino)} d={`95% ${num2(ra.ranges.sortino)} · downside only`}
-              title="Average R divided by the downside deviation (only losing outcomes count as risk)" />
-            <Tile l="Sortino (annualised)" v={isNum(ra.sortinoAnnual) ? fNum(ra.sortinoAnnual) : '—'} c={cls(ra.sortinoAnnual)}
-              d={isNum(ra.sortinoAnnual) ? `95% ${num2(ra.ranges.sortinoAnnual)} · daily R × √252` : 'needs 30+ days and 20+ decisions'}
-              title="Standard annualised Sortino: R summed per trading day, mean ÷ downside deviation of daily R, × √252" />
-            <Tile l="Calmar" v={isNum(ra.calmar) ? fNum(ra.calmar) : '—'} c={cls(ra.calmar)}
-              d={isNum(ra.calmar) ? `95% ${num2(ra.ranges.calmar)} · ${fR(ra.netRPerYear, 0)}/yr ÷ max DD` : 'needs 3+ months of history'}
-              title="R earned per year divided by the maximum drawdown in R" />
-            <Tile l="SQN (100-trade)" v={fNum(ra.sqn)} c={cls(ra.sqn)} d={`95% ${num2(ra.ranges.sqn)} · ${ra.sqnRating || '—'}${s.n > 100 ? ` · full ${fNum(ra.sqnFull)}` : ''}`}
-              title="Van Tharp's System Quality Number: Sharpe per trade × √min(n, 100)" />
-          </Tiles>
-        </Card>
-
-        <Card title="What these numbers say">
-          <Explain s={s} ra={ra} m={m} fillsN={fillsN} />
-        </Card>
-
-        {(m.pending.length > 0 || m.noR.length > 0) && (
-          <Card>
+        {hasAttention && (
+          <div className="card action-strip">
             {m.pending.length > 0 && (
-              <div className="set-row">
-                <div><div className="t">{plural(m.pending.length, 'trade')} waiting for confirmations and a screenshot</div>
-                  <div className="h">Tag-based statistics only use trades with context. Completing them takes a few seconds each.</div></div>
-                <button className="btn" onClick={() => openEntry(m.pending[0].decision_id)}>Complete next</button>
+              <div className="action-item">
+                <div>
+                  <b>{plural(m.pending.length, 'trade')}</b> waiting for confirmations &amp; screenshot
+                </div>
+                <button className="btn small" onClick={() => openEntry(m.pending[0].decision_id)}>Complete next</button>
+              </div>
+            )}
+            {unreasonedN > 0 && (
+              <div className="action-item">
+                <div>
+                  <b>{plural(unreasonedN, 'rejected alert')}</b> without a reason tag
+                </div>
+                <button className="btn ghost small" onClick={() => setPage('rejected')}>Tag alerts</button>
               </div>
             )}
             {m.noR.length > 0 && (
-              <div className="set-row">
-                <div><div className="t">{plural(m.noR.length, 'closed trade')} without a measurable R</div>
-                  <div className="h">These had no stop loss at entry (or the import could not recover one), so their risk is unknown. They are left out of every R statistic.</div></div>
-                <button className="btn ghost" onClick={() => openReview(m.noR[m.noR.length - 1].id)}>Review</button>
+              <div className="action-item">
+                <div>
+                  <b>{plural(m.noR.length, 'closed trade')}</b> missing stop-loss R
+                </div>
+                <button className="btn ghost small" onClick={() => openReview(m.noR[m.noR.length - 1].id)}>Review</button>
               </div>
             )}
-          </Card>
+          </div>
         )}
 
-        <div className="grid2">
-          <Card title="Equity curve" sub="cumulative R, by decision">{eqCfg ? <ChartView config={eqCfg} height={280} /> : <Empty>No closed trades with R yet.</Empty>}</Card>
-          <Card title="R-multiple distribution" sub="decisions per outcome">{distCfg ? <ChartView config={distCfg} height={280} /> : <Empty>—</Empty>}</Card>
-        </div>
-
-        <Card title="Consistency check" sub={`expectancy with 95% range · greyed below ${minN} trades`}>
-          <div className="two">
-            <div><div className="subhead">By account (fills)</div><Slices rows={byAccount} minN={minN} label={r => accountLabel(m.acctById.get(r.key))} /></div>
-            <div><div className="subhead">By market (decisions)</div><Slices rows={byMarket} minN={minN} /></div>
-          </div>
-          <div className="implic">
-            The same method should perform the same everywhere. A large gap between accounts or markets with overlapping ranges is noise;
-            a gap with clearly separated ranges points to execution or broker differences (spread, slippage, commission), not a different edge <span className="tagline inf">inference</span>.
-            See <a className="link" onClick={() => setPage('execution')}>execution</a> for costs per account.
-          </div>
-        </Card>
-
-        <Card title="Open trades" sub={`${m.open.length} open`}>
-          {m.open.length === 0 ? <div className="note">No open positions.</div> : (
+        {m.open.length > 0 && (
+          <Card title={<span className="live-title"><span className="dot on" />Open trades</span>} sub={`${m.open.length} open`}>
             <div className="scroll">
               <table className="rows-click">
                 <thead><tr><th>Opened</th><th>Account</th><th>Instrument</th><th>Dir</th><th className="num">Entry</th><th className="num">Stop</th><th className="num">Risk</th><th>Context</th></tr></thead>
@@ -125,10 +136,168 @@ export default function Overview({ m, setPage, openReview, openEntry }) {
                 </tbody>
               </table>
             </div>
-          )}
+          </Card>
+        )}
+
+        <div className="hero-kpis">
+          <div className="kpi kpi-accent" title={`Average R per decision across ${s.n} decisions`}>
+            <div className="l">Expectancy</div>
+            <div className={'v ' + cls(s.exp)}>{fR(s.exp)}</div>
+            <MiniCI exp={s.exp} lo={s.expLo} hi={s.expHi} />
+            <div className="d">95% {fRange(s.expLo, s.expHi)}</div>
+          </div>
+          <div className="kpi">
+            <div className="l">Net result</div>
+            <div className={'v ' + cls(s.netR)}>{fR(s.netR, 1)}</div>
+            <div className="d">payoff {fNum(s.payoff)} : 1 · {plural(fillsN, 'fill')}</div>
+          </div>
+          <div className="kpi">
+            <div className="l">Win rate</div>
+            <div className="v">{fPct(s.winRate)}</div>
+            <div className="d">95% {fPct(s.winLo, 0)}–{fPct(s.winHi, 0)}{isNum(breakEven) ? ` · BE ${fPct(breakEven, 0)}` : ''}</div>
+          </div>
+          <div className="kpi">
+            <div className="l">Profit factor</div>
+            <div className={'v ' + (isNum(s.pf) ? (s.pf >= 1 ? 'pos' : 'neg') : '')}>{fNum(s.pf)}</div>
+            <div className="d">win {fR(s.avgWin)} · loss {fR(-s.avgLoss)}</div>
+          </div>
+          <div className="kpi">
+            <div className="l">Max drawdown</div>
+            <div className="v neg">{s.n ? fR(-s.maxDD, 1) : '—'}</div>
+            <div className="d">{s.n ? (s.curDD > 0 ? `current ${fR(-s.curDD, 1)}` : 'at equity high') : 'no decisions'}</div>
+          </div>
+          <div className="kpi">
+            <div className="l">Decisions</div>
+            <div className="v">{s.n}</div>
+            <div className="d">{s.wins}W / {s.losses}L · {plural(acctCount, 'account')}</div>
+          </div>
+        </div>
+
+        <div className="grid2">
+          <Card
+            title={curveMode === 'dd' ? 'Drawdown curve' : 'Equity curve'}
+            sub={(
+              <div className="head-right">
+                <span>{s.n ? `${s.n} decisions · ${curveMode === 'dd' ? `max ${fR(-s.maxDD, 1)}` : fR(s.netR, 1)}` : ''}</span>
+                <div className="seg sm">
+                  <button className={curveMode === 'eq' ? 'on' : ''} onClick={() => setCurveMode('eq')}>Cumulative R</button>
+                  <button className={curveMode === 'dd' ? 'on' : ''} onClick={() => setCurveMode('dd')}>Drawdown</button>
+                </div>
+              </div>
+            )}
+          >
+            {curveCfg ? <ChartView config={curveCfg} height={285} /> : <Empty>No closed trades with R yet.</Empty>}
+          </Card>
+
+          <Card
+            title="Recent decisions"
+            sub={<button className="link" style={{ padding: 0 }} onClick={() => setPage('review')}>Review all →</button>}
+          >
+            {recent.length === 0 ? <Empty>No closed decisions yet.</Empty> : (
+              <div className="recent-list">
+                {recent.map(d => (
+                  <button key={d.key} className="recent-row" onClick={() => openReview(d.fills[0].id)}>
+                    <span className="rr-sym">{d.symbol}</span>
+                    <span className={'dir ' + d.direction}>{d.direction}</span>
+                    <span className="rr-meta" title={[d.timeframe, d.setup].filter(Boolean).join(' · ')}>
+                      {[d.timeframe, d.setup].filter(Boolean).join(' · ') || 'No setup tag'}
+                    </span>
+                    <span className="rr-date">{fDate(d.open_time)}</span>
+                    <span className={'rr-r ' + cls(d.r)}>{fR(d.r)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+
+        <div className="pulse-grid">
+          <button className="pulse-card" onClick={() => setPage('edge')}>
+            <div className="pc-top"><span className="pc-num">1</span><span className="pc-q">Do I have an edge?</span><Certain /></div>
+            <div className={'pc-val ' + verdict.cls}>{verdict.label}</div>
+            <div className="pc-sub">Exp {fR(s.exp)} · {plural(s.n, 'decision')}</div>
+          </button>
+          <button className="pulse-card" onClick={() => setPage('sizing')}>
+            <div className="pc-top"><span className="pc-num">2</span><span className="pc-q">Using it efficiently?</span><Inference /></div>
+            <div className="pc-val mid">{m.rec.perTrade.toFixed(2)}% / trade</div>
+            <div className="pc-sub">{m.rec.confirmed ? 'Recommended' : 'Test size'} · {plural(m.allRs.length, 'decision')}</div>
+          </button>
+          <button className="pulse-card" onClick={() => setPage('execution')}>
+            <div className="pc-top"><span className="pc-num">3</span><span className="pc-q">How is execution?</span><Certain /></div>
+            <div className={'pc-val ' + (execSummary.planned >= minN ? (execSummary.pct >= 80 ? 'pos' : 'mid') : 'muted')}>
+              {execSummary.planned >= minN ? `${fPct(execSummary.pct, 0)} on plan` : `Need ${minN} planned`}
+            </div>
+            <div className="pc-sub">{execSummary.planned ? `${execSummary.onPlan}/${execSummary.planned} on plan · ` : ''}{plural(fillsN, 'fill')}</div>
+          </button>
+          <button className="pulse-card" onClick={() => setPage('normality')}>
+            <div className="pc-top"><span className="pc-num">4</span><span className="pc-q">Is curve normal?</span><Certain /></div>
+            <div className={'pc-val ' + normPulse.cls}>{normPulse.val}</div>
+            <div className="pc-sub">{normPulse.sub}</div>
+          </button>
+        </div>
+
+        <Card title="R-multiple distribution" sub="decisions per outcome">
+          {distCfg ? <ChartView config={distCfg} height={220} /> : <Empty>—</Empty>}
         </Card>
+
+        <Card title="Consistency check" sub={`expectancy with 95% range · greyed below ${minN} trades`}>
+          <div className="two">
+            <div><div className="subhead">By account (fills)</div><Slices rows={byAccount} minN={minN} label={r => accountLabel(m.acctById.get(r.key))} /></div>
+            <div><div className="subhead">By market (decisions)</div><Slices rows={byMarket} minN={minN} /></div>
+          </div>
+          <div className="implic">
+            The same method should perform the same everywhere. A large gap between accounts or markets with overlapping ranges is noise;
+            a gap with clearly separated ranges points to execution or broker differences (spread, slippage, commission), not a different edge <Inference />.
+            See <a className="link" onClick={() => setPage('execution')}>execution</a> for costs per account.
+          </div>
+        </Card>
+
+        <details className="card details-card">
+          <summary className="details-summary">
+            <span className="details-title">Risk-adjusted returns &amp; plain-language reading</span>
+            <span className="details-preview">
+              Sharpe {fNum(ra.sharpe)} · Sortino {fNum(ra.sortino)} · SQN {fNum(ra.sqn)}{ra.sqnRating ? ` (${ra.sqnRating})` : ''}
+            </span>
+          </summary>
+          <div className="details-body">
+            <div className="subhead" style={{ marginTop: 0 }}>Risk-adjusted returns · in R · 95% bootstrap ranges</div>
+            <Tiles>
+              <Tile l="Sharpe (per trade)" v={fNum(ra.sharpe)} c={cls(ra.sharpe)} d={`95% ${num2(ra.ranges.sharpe)}`}
+                title="Average R per decision divided by the standard deviation of R" />
+              <Tile l="Sharpe (annualised)" v={isNum(ra.sharpeAnnual) ? fNum(ra.sharpeAnnual) : '—'} c={cls(ra.sharpeAnnual)}
+                d={isNum(ra.sharpeAnnual) ? `95% ${num2(ra.ranges.sharpeAnnual)} · daily R × √252` : 'needs 30+ days and 20+ decisions'}
+                title="Standard annualised Sharpe: R summed per trading day, mean ÷ standard deviation of daily R, × √252" />
+              <Tile l="Sortino (per trade)" v={fNum(ra.sortino)} c={cls(ra.sortino)} d={`95% ${num2(ra.ranges.sortino)} · downside only`}
+                title="Average R divided by the downside deviation (only losing outcomes count as risk)" />
+              <Tile l="Sortino (annualised)" v={isNum(ra.sortinoAnnual) ? fNum(ra.sortinoAnnual) : '—'} c={cls(ra.sortinoAnnual)}
+                d={isNum(ra.sortinoAnnual) ? `95% ${num2(ra.ranges.sortinoAnnual)} · daily R × √252` : 'needs 30+ days and 20+ decisions'}
+                title="Standard annualised Sortino: R summed per trading day, mean ÷ downside deviation of daily R, × √252" />
+              <Tile l="Calmar" v={isNum(ra.calmar) ? fNum(ra.calmar) : '—'} c={cls(ra.calmar)}
+                d={isNum(ra.calmar) ? `95% ${num2(ra.ranges.calmar)} · ${fR(ra.netRPerYear, 0)}/yr ÷ max DD` : 'needs 3+ months of history'}
+                title="R earned per year divided by the maximum drawdown in R" />
+              <Tile l="SQN (100-trade)" v={fNum(ra.sqn)} c={cls(ra.sqn)} d={`95% ${num2(ra.ranges.sqn)} · ${ra.sqnRating || '—'}${s.n > 100 ? ` · full ${fNum(ra.sqnFull)}` : ''}`}
+                title="Van Tharp's System Quality Number: Sharpe per trade × √min(n, 100)" />
+            </Tiles>
+            <div className="subhead">What these numbers say</div>
+            <Explain s={s} ra={ra} m={m} fillsN={fillsN} />
+          </div>
+        </details>
       </div>
     </>
+  );
+}
+
+function MiniCI({ exp, lo, hi }) {
+  if (!isNum(lo) || !isNum(hi)) return null;
+  const lim = Math.max(0.25, Math.abs(lo), Math.abs(hi), isNum(exp) ? Math.abs(exp) : 0) * 1.1;
+  const x = v => ((Math.max(-lim, Math.min(lim, v)) + lim) / (2 * lim)) * 100;
+  const col = lo > 0 ? 'var(--pos)' : hi < 0 ? 'var(--neg)' : 'var(--gold)';
+  return (
+    <div className="mini-ci" aria-hidden="true">
+      <div className="zero" style={{ left: x(0) + '%' }} />
+      <div className="bar" style={{ left: x(lo) + '%', width: Math.max(2, x(hi) - x(lo)) + '%', background: col }} />
+      {isNum(exp) && <div className="pt" style={{ left: `calc(${x(exp)}% - 1.5px)` }} />}
+    </div>
   );
 }
 

@@ -2,6 +2,15 @@
 import { axis, legend } from './ui.jsx';
 import { fR } from '../lib.js';
 
+function verticalFill(chart, hex) {
+  const { ctx, chartArea } = chart;
+  if (!chartArea) return hex + '22';
+  const g = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+  g.addColorStop(0, hex + '36');
+  g.addColorStop(1, hex + '02');
+  return g;
+}
+
 export function equityConfig(rs, c, { label = 'Cumulative R', times } = {}) {
   let e = 0, pk = 0;
   const eq = [], dd = [];
@@ -9,7 +18,7 @@ export function equityConfig(rs, c, { label = 'Cumulative R', times } = {}) {
   return {
     type: 'line',
     data: { labels: rs.map((_, i) => i + 1), datasets: [
-      { label, data: eq, borderColor: c.gold, backgroundColor: c.gold + '22', fill: 'origin', tension: 0.15, pointRadius: 0, borderWidth: 2 },
+      { label, data: eq, borderColor: c.gold, backgroundColor: ctx => verticalFill(ctx.chart, c.gold), fill: 'origin', tension: 0.15, pointRadius: 0, pointHoverRadius: 4, borderWidth: 2 },
     ] },
     options: {
       interaction: { mode: 'index', intersect: false },
@@ -17,6 +26,25 @@ export function equityConfig(rs, c, { label = 'Cumulative R', times } = {}) {
         title: items => `Decision ${items[0].label}${times ? ' · ' + new Date(times[items[0].dataIndex]).toLocaleDateString('en-GB') : ''}`,
         label: ctx => `${fR(ctx.parsed.y)} · drawdown ${fR(dd[ctx.dataIndex])}` } } },
       scales: { x: axis(c, { ticks: { maxTicksLimit: 8 }, grid: { display: false }, title: 'Trade decisions' }), y: axis(c, { title: 'R' }) },
+    },
+  };
+}
+
+export function drawdownConfig(rs, c, { times } = {}) {
+  let e = 0, pk = 0;
+  const dd = [];
+  for (const r of rs) { e += r; pk = Math.max(pk, e); dd.push(+(e - pk).toFixed(3)); }
+  return {
+    type: 'line',
+    data: { labels: rs.map((_, i) => i + 1), datasets: [
+      { label: 'Drawdown', data: dd, borderColor: c.neg, backgroundColor: ctx => verticalFill(ctx.chart, c.neg), fill: 'origin', tension: 0.12, pointRadius: 0, pointHoverRadius: 4, borderWidth: 1.8 },
+    ] },
+    options: {
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { display: false }, tooltip: { callbacks: {
+        title: items => `Decision ${items[0].label}${times ? ' · ' + new Date(times[items[0].dataIndex]).toLocaleDateString('en-GB') : ''}`,
+        label: ctx => `Drawdown ${fR(ctx.parsed.y)}` } } },
+      scales: { x: axis(c, { ticks: { maxTicksLimit: 8 }, grid: { display: false }, title: 'Trade decisions' }), y: axis(c, { max: 0, title: 'Drawdown (R)' }) },
     },
   };
 }
