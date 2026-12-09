@@ -1,94 +1,148 @@
 import React, { useEffect, useState } from 'react';
 import { api, accountLabel, fDateTime, fDate, fPct, fMoney, eaStatus, isArchived, plural } from '../lib.js';
-import { Card, PageHead, NumField } from '../components/ui.jsx';
+import { Card, PageHead, NumField, VerdictBadge } from '../components/ui.jsx';
 import AiSettings from './AiSettings.jsx';
 import { compareVersions, SCANNERS, scannerOn, setScannerOn } from '../../shared/alerts.js';
 import { isFlip, bandAt, bandRisk, flipProblem, MAX_PCT } from '../../shared/flip.js';
 
 export default function Settings({ m, reload, toast, now }) {
   const s = m.settings;
+  const [tab, setTab] = useState('stats');
   const [info, setInfo] = useState(null);
-  useEffect(() => { api.info().then(setInfo); }, []);
+  const [mt5, setMt5] = useState({ known: false, terminals: [] });
+  const scanner = useScanner();
+  useEffect(() => {
+    api.info().then(setInfo);
+    api.mt5Status().then(setMt5);
+    return api.on('mt5:status', setMt5);
+  }, []);
   const save = async patch => { await api.setSettings(patch); reload(); };
+
+  const status = eaStatus(m.terminals, now);
+  const liveCount = status.filter(t => t.connected).length;
+  const outdatedN = status.filter(t => t.connected && scanner.bridge && t.ea_version && compareVersions(scanner.bridge, t.ea_version) > 0).length;
+  const silentOpen = mt5.terminals.filter(x => x.silent && x.installed).length;
+  const hasMt5Issue = outdatedN > 0 || silentOpen > 0;
+  const badge = outdatedN > 0
+    ? { cls: 'mid', label: `Bridge v${scanner.bridge} ready` }
+    : silentOpen > 0
+      ? { cls: 'neg', label: `${silentOpen} terminal not recording` }
+      : liveCount > 0
+        ? { cls: 'pos', label: `${plural(liveCount, 'account')} connected` }
+        : { cls: 'muted', label: 'MT5 standby' };
+
+  const liveAccts = m.accounts.filter(a => !isArchived(a)).length;
 
   return (
     <>
-      <PageHead title="Settings" />
+      <PageHead title="Settings" right={<VerdictBadge cls={badge.cls} label={badge.label} />} />
       <div className="stack">
-        <Card title="Sizing and statistics">
-          <Row t="Max concurrent trades per account (N)" h="Divides the half-Kelly budget into the risk per trade.">
-            <NumField value={s.N} min={1} step={1} width={90} suffix="" onCommit={v => save({ N: Math.round(v) })} /></Row>
-          <Row t="Test size while the edge is unconfirmed" h="Risk per trade used until the low end of the Kelly range is above zero.">
-            <NumField value={s.testSize} min={0.01} step={0.05} width={90} suffix="%" onCommit={v => save({ testSize: v })} /></Row>
-          <Row t="Minimum sample for a sliced statistic" h="Slices with fewer trades are greyed out as insufficient data.">
-            <NumField value={s.minSample} min={5} step={5} width={90} suffix="trades" onCommit={v => save({ minSample: Math.round(v) })} /></Row>
-          <Row t="Recent window K" h="Number of most recent decisions tested in the equity-curve check.">
-            <NumField value={s.recentK} min={10} step={5} width={90} suffix="trades" onCommit={v => save({ recentK: Math.round(v) })} /></Row>
-          <Row t="Ruin level" h="The fall below today's balance that counts as ruin on the Risk of ruin page, e.g. the room a prop account has left before its maximum loss.">
-            <NumField value={s.ruinPct} min={1} max={95} step={1} width={90} suffix="%" onCommit={v => save({ ruinPct: v })} /></Row>
-          <Row t="Trade decision grouping window" h="Same instrument and direction on different accounts within this window counts as one decision. Applies to new trades.">
-            <NumField value={s.groupWindowMin} min={0} step={1} width={90} suffix="min" onCommit={v => save({ groupWindowMin: v })} /></Row>
-          <Row t="Post-exit tracking limit" h="After a manual exit the EA keeps watching price until the original stop or target would have hit, or this limit. Higher-timeframe stops and targets can take days or weeks to be reached.">
-            <NumField value={+(s.heldLimitHours / 24).toFixed(2)} min={0.5} max={90} step={1} width={90} suffix="days" onCommit={v => save({ heldLimitHours: Math.round(v * 24) })} /></Row>
-        </Card>
+        {hasMt5Issue && tab !== 'mt5' && (
+          <div className="card action-strip">
+            <div className="action-item">
+              <div>
+                {outdatedN > 0 ? <><b>Bridge {scanner.bridge} ready</b> — update &amp; restart MT5 so all connected bridges match.</>
+                  : <><b>{plural(silentOpen, 'open MT5 terminal')}</b> not reporting to LedgerBridge.</>}
+              </div>
+              <button className="btn small" onClick={() => setTab('mt5')}>Open MT5 &amp; Scanners</button>
+            </div>
+          </div>
+        )}
 
-        <Card title="Scanner alerts" sub="each scanner's alert log, on Rejected trades">
-          {SCANNERS.map(sc => {
-            const on = scannerOn(sc.id, s);
-            return (
-              <Row key={sc.id} t={sc.name} h={<>Finds {sc.what}; shown as “{sc.short}”. Off: Ledger stops reading its alerts, asking why and warning about it, and its alerts from while it’s off stay out of every figure. Earlier ones stay in.{!on && <ScannerOffSince id={sc.id} s={s} />}</>}>
-                <label className="toggle"><input type="checkbox" checked={on} onChange={e => save({ scannerOff: setScannerOn(s, sc.id, e.target.checked) })} />{on ? 'On' : 'Off'}</label></Row>
-            );
-          })}
-          <Row t="Counts as taken from" h="A trade on the alert's pair and direction opened this long before the alert still answers it (you may enter just before a higher timeframe's candle closes).">
-            <NumField value={s.alertsBeforeMin} min={0} max={60} step={1} width={90} suffix="min before" onCommit={v => save({ alertsBeforeMin: v })} /></Row>
-          <Row t="...to" h="After this, an alert with no trade counts as rejected.">
-            <NumField value={s.alertsAfterMin} min={1} max={240} step={5} width={90} suffix="min after" onCommit={v => save({ alertsAfterMin: v })} /></Row>
-          <Row t="What-if stop" h="How far past the alert candle's low (buy) or high (sell) the what-if puts its stop, like yours. The MT5 bridge uses it for alerts it hasn't worked out yet.">
-            <NumField value={s.alertsStopBuffer} min={0} max={500} step={1} width={90} suffix="points" onCommit={v => save({ alertsStopBuffer: Math.round(v) })} /></Row>
-          <Row t="Ask why when an alert isn't taken" h="When an alert's window above passes with no trade, a prompt asks for a reason and a screenshot (a Windows notification if Ledger is in the background).">
-            <label className="toggle"><input type="checkbox" checked={s.alertsAsk !== false} onChange={e => save({ alertsAsk: e.target.checked })} />{s.alertsAsk !== false ? 'On' : 'Off'}</label></Row>
-          <Row t="Warn when a scanner stops" h="A Windows notification (at most once an hour) when a scanner that is on stops reporting while MT5 is open, or MT5 is still running an older copy of it.">
-            <label className="toggle"><input type="checkbox" checked={s.alertsWarn !== false} onChange={e => save({ alertsWarn: e.target.checked })} />{s.alertsWarn !== false ? 'On' : 'Off'}</label></Row>
-          <ScannerLink />
-        </Card>
+        <div className="tab-bar">
+          <button className={'tab-btn' + (tab === 'stats' ? ' on' : '')} onClick={() => setTab('stats')}>Stats &amp; Sizing</button>
+          <button className={'tab-btn' + (tab === 'mt5' ? ' on' : '')} onClick={() => setTab('mt5')}>
+            <span className={'tdot ' + (hasMt5Issue ? 'off' : liveCount > 0 ? 'on' : '')} />MT5 &amp; Scanners
+          </button>
+          <button className={'tab-btn' + (tab === 'accounts' ? ' on' : '')} onClick={() => setTab('accounts')}>
+            Accounts <span className="tc">{liveAccts}</span>
+          </button>
+          <button className={'tab-btn' + (tab === 'tags' ? ' on' : '')} onClick={() => setTab('tags')}>Tags &amp; Rules</button>
+          <button className={'tab-btn' + (tab === 'ai' ? ' on' : '')} onClick={() => setTab('ai')}>AI</button>
+          <button className={'tab-btn' + (tab === 'app' ? ' on' : '')} onClick={() => setTab('app')}>App &amp; Backups</button>
+        </div>
 
-        <TagEditor m={m} reload={reload} />
+        {tab === 'stats' && (
+          <Card title="Sizing and statistics">
+            <Row t="Max concurrent trades per account (N)" h="Divides the half-Kelly budget into the risk per trade.">
+              <NumField value={s.N} min={1} step={1} width={90} suffix="" onCommit={v => save({ N: Math.round(v) })} /></Row>
+            <Row t="Test size while the edge is unconfirmed" h="Risk per trade used until the low end of the Kelly range is above zero.">
+              <NumField value={s.testSize} min={0.01} step={0.05} width={90} suffix="%" onCommit={v => save({ testSize: v })} /></Row>
+            <Row t="Minimum sample for a sliced statistic" h="Slices with fewer trades are greyed out as insufficient data.">
+              <NumField value={s.minSample} min={5} step={5} width={90} suffix="trades" onCommit={v => save({ minSample: Math.round(v) })} /></Row>
+            <Row t="Recent window K" h="Number of most recent decisions tested in the equity-curve check.">
+              <NumField value={s.recentK} min={10} step={5} width={90} suffix="trades" onCommit={v => save({ recentK: Math.round(v) })} /></Row>
+            <Row t="Ruin level" h="The fall below today's balance that counts as ruin on the Risk of ruin page, e.g. the room a prop account has left before its maximum loss.">
+              <NumField value={s.ruinPct} min={1} max={95} step={1} width={90} suffix="%" onCommit={v => save({ ruinPct: v })} /></Row>
+            <Row t="Trade decision grouping window" h="Same instrument and direction on different accounts within this window counts as one decision. Applies to new trades.">
+              <NumField value={s.groupWindowMin} min={0} step={1} width={90} suffix="min" onCommit={v => save({ groupWindowMin: v })} /></Row>
+            <Row t="Post-exit tracking limit" h="After a manual exit the EA keeps watching price until the original stop or target would have hit, or this limit. Higher-timeframe stops and targets can take days or weeks to be reached.">
+              <NumField value={+(s.heldLimitHours / 24).toFixed(2)} min={0.5} max={90} step={1} width={90} suffix="days" onCommit={v => save({ heldLimitHours: Math.round(v * 24) })} /></Row>
+          </Card>
+        )}
 
-        <Accounts m={m} reload={reload} save={save} />
+        {tab === 'mt5' && (
+          <>
+            <MT5 m={m} info={info} now={now} toast={toast} scanner={scanner} mt5={mt5} setMt5={setMt5} />
+            <Card title="Scanner alerts" sub="each scanner's alert log, on Rejected trades">
+              {SCANNERS.map(sc => {
+                const on = scannerOn(sc.id, s);
+                return (
+                  <Row key={sc.id} t={sc.name} h={<>Finds {sc.what}; shown as “{sc.short}”. Off: Ledger stops reading its alerts, asking why and warning about it, and its alerts from while it’s off stay out of every figure. Earlier ones stay in.{!on && <ScannerOffSince id={sc.id} s={s} />}</>}>
+                    <label className="toggle"><input type="checkbox" checked={on} onChange={e => save({ scannerOff: setScannerOn(s, sc.id, e.target.checked) })} />{on ? 'On' : 'Off'}</label></Row>
+                );
+              })}
+              <Row t="Counts as taken from" h="A trade on the alert's pair and direction opened this long before the alert still answers it (you may enter just before a higher timeframe's candle closes).">
+                <NumField value={s.alertsBeforeMin} min={0} max={60} step={1} width={90} suffix="min before" onCommit={v => save({ alertsBeforeMin: v })} /></Row>
+              <Row t="...to" h="After this, an alert with no trade counts as rejected.">
+                <NumField value={s.alertsAfterMin} min={1} max={240} step={5} width={90} suffix="min after" onCommit={v => save({ alertsAfterMin: v })} /></Row>
+              <Row t="What-if stop" h="How far past the alert candle's low (buy) or high (sell) the what-if puts its stop, like yours. The MT5 bridge uses it for alerts it hasn't worked out yet.">
+                <NumField value={s.alertsStopBuffer} min={0} max={500} step={1} width={90} suffix="points" onCommit={v => save({ alertsStopBuffer: Math.round(v) })} /></Row>
+              <Row t="Ask why when an alert isn't taken" h="When an alert's window above passes with no trade, a prompt asks for a reason and a screenshot (a Windows notification if Ledger is in the background).">
+                <label className="toggle"><input type="checkbox" checked={s.alertsAsk !== false} onChange={e => save({ alertsAsk: e.target.checked })} />{s.alertsAsk !== false ? 'On' : 'Off'}</label></Row>
+              <Row t="Warn when a scanner stops" h="A Windows notification (at most once an hour) when a scanner that is on stops reporting while MT5 is open, or MT5 is still running an older copy of it.">
+                <label className="toggle"><input type="checkbox" checked={s.alertsWarn !== false} onChange={e => save({ alertsWarn: e.target.checked })} />{s.alertsWarn !== false ? 'On' : 'Off'}</label></Row>
+              <ScannerLink sc={scanner} />
+            </Card>
+          </>
+        )}
 
-        <MT5 m={m} info={info} now={now} toast={toast} />
+        {tab === 'tags' && <TagEditor m={m} reload={reload} />}
 
-        <AiSettings m={m} save={save} toast={toast} />
+        {tab === 'accounts' && <Accounts m={m} reload={reload} save={save} />}
 
-        <Card title="App">
-          <Row t="Start with Windows" h="Ledger starts minimised in the system tray so it's always ready to catch trades.">
-            <label className="toggle"><input type="checkbox" checked={!!s.startWithWindows} onChange={e => save({ startWithWindows: e.target.checked })} />{s.startWithWindows ? 'On' : 'Off'}</label></Row>
-          <Row t="Keep the PC awake while a trade is open" h={<>Stops Windows going to sleep while you have a trade open and MT5 is running, so the bridge keeps recording and a trade copier can close its copies when you close a trade from your phone. The screen still turns off and locks; closing a laptop lid or choosing Sleep still sleeps. <AwakeNow /></>}>
-            <label className="toggle"><input type="checkbox" checked={s.keepAwake !== false} onChange={e => save({ keepAwake: e.target.checked })} />{s.keepAwake !== false ? 'On' : 'Off'}</label></Row>
-          <Row t="Notifications when Ledger is in the background" h="A Windows notification on each new trade; click it to open the entry prompt.">
-            <label className="toggle"><input type="checkbox" checked={!!s.notifyInBackground} onChange={e => save({ notifyInBackground: e.target.checked })} />{s.notifyInBackground ? 'On' : 'Off'}</label></Row>
-          <Row t="Theme" h="System follows the Windows light/dark setting.">
-            <div className="seg">{[['system', 'System'], ['dark', 'Dark'], ['light', 'Light']].map(([v, l]) =>
-              <button key={v} className={(s.theme || 'system') === v ? 'on' : ''} onClick={() => save({ theme: v })}>{l}</button>)}</div></Row>
-          <Row t="Data folder" h={info ? info.dataDir : '…'}>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button className="btn ghost small" onClick={() => api.openFolder('data')}>Open</button>
-              <button className="btn ghost small" onClick={async () => { if (confirm('Move the journal to a new folder? Ledger will restart.')) await api.changeDataDir(); }}>Change…</button>
-            </div></Row>
-          <Row t="Automatic backups" h={<>A copy of the journal every day, and before a new version of Ledger first opens it, in the data folder’s “backups” folder: the last 14 days and one a month for a year. Screenshots aren’t in them; “Back up now” saves both. <AutoBackupNow /></>}>
-            <button className="btn ghost small" onClick={() => api.openFolder('backups')}>Open folder</button></Row>
-          <Row t="Log file" h="What Ledger did and any errors, in the data folder’s “logs” folder. Useful when something goes wrong.">
-            <button className="btn ghost small" onClick={() => api.openFolder('logs')}>Open folder</button></Row>
-          <Row t="Backup" h="Saves the database and every screenshot into one .zip file wherever you choose: another drive, a USB stick or a cloud folder.">
-            <button className="btn small" onClick={async () => { const d = await api.backup(); if (d) toast(`Backup saved (${d.size}, ${d.trades} trades): ${d.path}`); }}>Back up now</button></Row>
-          <Row t="Restore from a backup" h={<>Replaces the current journal with a backup .zip. Your current journal is saved first as a .zip in the data folder’s “backups” folder, so a restore can be undone. Ledger restarts afterwards.{' '}
-            <a className="link" style={{ paddingLeft: 0 }} onClick={async () => { const r = await api.restoreFolder(); if (r?.error) toast(r.error); }}>Restore an older folder backup…</a></>}>
-            <button className="btn ghost small" onClick={async () => { const r = await api.restore(); if (r?.error) toast(r.error); }}>Restore…</button></Row>
-          <Row t="Export trades" h="Every fill as a CSV file, for spreadsheets or other tools.">
-            <button className="btn ghost small" onClick={async () => { const f = await api.exportCsv(); if (f) toast('Exported to ' + f); }}>Export CSV</button></Row>
-          {info && <div className="note" style={{ marginTop: 8 }}>Ledger {info.version}</div>}
-        </Card>
+        {tab === 'ai' && <AiSettings m={m} save={save} toast={toast} />}
+
+        {tab === 'app' && (
+          <Card title="App & Backups">
+            <Row t="Start with Windows" h="Ledger starts minimised in the system tray so it's always ready to catch trades.">
+              <label className="toggle"><input type="checkbox" checked={!!s.startWithWindows} onChange={e => save({ startWithWindows: e.target.checked })} />{s.startWithWindows ? 'On' : 'Off'}</label></Row>
+            <Row t="Keep the PC awake while a trade is open" h={<>Stops Windows going to sleep while you have a trade open and MT5 is running, so the bridge keeps recording and a trade copier can close its copies when you close a trade from your phone. The screen still turns off and locks; closing a laptop lid or choosing Sleep still sleeps. <AwakeNow /></>}>
+              <label className="toggle"><input type="checkbox" checked={s.keepAwake !== false} onChange={e => save({ keepAwake: e.target.checked })} />{s.keepAwake !== false ? 'On' : 'Off'}</label></Row>
+            <Row t="Notifications when Ledger is in the background" h="A Windows notification on each new trade; click it to open the entry prompt.">
+              <label className="toggle"><input type="checkbox" checked={!!s.notifyInBackground} onChange={e => save({ notifyInBackground: e.target.checked })} />{s.notifyInBackground ? 'On' : 'Off'}</label></Row>
+            <Row t="Theme" h="System follows the Windows light/dark setting.">
+              <div className="seg">{[['system', 'System'], ['dark', 'Dark'], ['light', 'Light']].map(([v, l]) =>
+                <button key={v} className={(s.theme || 'system') === v ? 'on' : ''} onClick={() => save({ theme: v })}>{l}</button>)}</div></Row>
+            <Row t="Data folder" h={info ? info.dataDir : '…'}>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button className="btn ghost small" onClick={() => api.openFolder('data')}>Open</button>
+                <button className="btn ghost small" onClick={async () => { if (confirm('Move the journal to a new folder? Ledger will restart.')) await api.changeDataDir(); }}>Change…</button>
+              </div></Row>
+            <Row t="Automatic backups" h={<>A copy of the journal every day, and before a new version of Ledger first opens it, in the data folder’s “backups” folder: the last 14 days and one a month for a year. Screenshots aren’t in them; “Back up now” saves both. <AutoBackupNow /></>}>
+              <button className="btn ghost small" onClick={() => api.openFolder('backups')}>Open folder</button></Row>
+            <Row t="Log file" h="What Ledger did and any errors, in the data folder’s “logs” folder. Useful when something goes wrong.">
+              <button className="btn ghost small" onClick={() => api.openFolder('logs')}>Open folder</button></Row>
+            <Row t="Backup" h="Saves the database and every screenshot into one .zip file wherever you choose: another drive, a USB stick or a cloud folder.">
+              <button className="btn small" onClick={async () => { const d = await api.backup(); if (d) toast(`Backup saved (${d.size}, ${d.trades} trades): ${d.path}`); }}>Back up now</button></Row>
+            <Row t="Restore from a backup" h={<>Replaces the current journal with a backup .zip. Your current journal is saved first as a .zip in the data folder’s “backups” folder, so a restore can be undone. Ledger restarts afterwards.{' '}
+              <a className="link" style={{ paddingLeft: 0 }} onClick={async () => { const r = await api.restoreFolder(); if (r?.error) toast(r.error); }}>Restore an older folder backup…</a></>}>
+              <button className="btn ghost small" onClick={async () => { const r = await api.restore(); if (r?.error) toast(r.error); }}>Restore…</button></Row>
+            <Row t="Export trades" h="Every fill as a CSV file, for spreadsheets or other tools.">
+              <button className="btn ghost small" onClick={async () => { const f = await api.exportCsv(); if (f) toast('Exported to ' + f); }}>Export CSV</button></Row>
+            {info && <div className="note" style={{ marginTop: 8 }}>Ledger {info.version}</div>}
+          </Card>
+        )}
       </div>
     </>
   );
@@ -101,16 +155,16 @@ function useScanner() {
   return sc;
 }
 
-function ScannerLink() {
-  const { rows, on = {} } = useScanner();
-  const unseen = SCANNERS.filter(sc => on[sc.id] !== false && !rows.some(r => r.scanner === sc.id));
+function ScannerLink({ sc }) {
+  const { rows, on = {} } = sc;
+  const unseen = SCANNERS.filter(s => on[s.id] !== false && !rows.some(r => r.scanner === s.id));
   return (
     <div className="note" style={{ marginTop: 8 }}>
       {rows.map(r => (
         <div key={r.scanner + r.server}><span className="conn" style={{ display: 'inline-flex' }}><span className={'dot ' + (r.warn ? 'off' : r.state === 'live' ? 'on' : '')} />{r.server}: {r.text}</span>
           {r.fix && <div className={r.warn ? 'neg' : ''}>{r.fix}</div>}</div>
       ))}
-      {unseen.length > 0 && <div>{unseen.map(sc => sc.name).join(' and ')}: not seen on this PC yet. With {unseen.length > 1 ? 'their' : 'its'} alert log on, alerts arrive here as they are sent.</div>}
+      {unseen.length > 0 && <div>{unseen.map(s => s.name).join(' and ')}: not seen on this PC yet. With {unseen.length > 1 ? 'their' : 'its'} alert log on, alerts arrive here as they are sent.</div>}
     </div>
   );
 }
@@ -409,16 +463,14 @@ function FlipEditor({ a, sign, money, from, fromTime, reload, done }) {
   );
 }
 
-function MT5({ m, info, now, toast }) {
+function MT5({ m, info, now, toast, scanner, mt5, setMt5 }) {
   const [terms, setTerms] = useState(null);
   const [events, setEvents] = useState([]);
   const [showLog, setShowLog] = useState(false);
-  const [mt5, setMt5] = useState({ known: false, terminals: [] });
   const refresh = () => { api.eaTerminals().then(setTerms); api.recentEvents().then(setEvents); api.mt5Status().then(setMt5); };
-  useEffect(refresh, [m.trades.length]);
-  useEffect(() => api.on('mt5:status', setMt5), []);
+  useEffect(refresh, [m.trades.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const status = eaStatus(m.terminals, now);
-  const { bridge } = useScanner();
+  const { bridge } = scanner;
   const outdated = t => bridge && t.ea_version && compareVersions(bridge, t.ea_version) > 0;
   const openRow = t => mt5.terminals.find(x => x.id === t.id);
   const install = async ids => {

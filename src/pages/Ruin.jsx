@@ -3,7 +3,7 @@ import { tradeFrequency } from '../../shared/growth.js';
 import { maxDDofR, streaks } from '../../shared/stats.js';
 import { riskOfRuin, ruinByRisk, riskTable, defaultHorizon, horizonPresets } from '../../shared/ruin.js';
 import { fR, fPct, isNum, plural, api } from '../lib.js';
-import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain } from '../components/ui.jsx';
+import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain, VerdictBadge, DetailsCard } from '../components/ui.jsx';
 
 // chances in %: tiny and near-certain values keep their meaning instead of rounding to 0 or 100
 const num = v => (!isNum(v) ? '—' : v > 0 && v < 0.1 ? '<0.1' : v < 100 && v > 99.9 ? '>99.9' : v.toFixed(v < 10 ? 1 : 0));
@@ -28,12 +28,11 @@ function useLater(fn, deps) {
 export default function Ruin({ m, reload }) {
   const c = useColors();
   const rs = m.rs, rec = m.rec, minN = m.settings.minSample, ruinPct = m.settings.ruinPct, N = m.settings.N;
-  // with a date filter, the pace is measured up to the filter's last day, not today
   const until = m.filter?.to ? new Date(m.filter.to + 'T23:59:59').getTime() : null;
   const freq = useMemo(() => tradeFrequency(m.decisions, { until }), [m.decisions, until]);
   const presets = useMemo(() => horizonPresets(freq.perWeek), [freq.perWeek]);
   const [p, setP] = useState({ riskPct: +rec.perTrade.toFixed(2), horizon: null });
-  useEffect(() => { setP(x => ({ ...x, riskPct: +rec.perTrade.toFixed(2) })); }, [rec.perTrade]);   // follow the recommendation, like Returns
+  useEffect(() => { setP(x => ({ ...x, riskPct: +rec.perTrade.toFixed(2) })); }, [rec.perTrade]);
   const [more, setMore] = useState(false);
   const horizon = p.horizon ?? defaultHorizon(freq.perWeek);
   const weeks = freq.perWeek > 0 ? horizon / freq.perWeek : NaN;
@@ -43,14 +42,12 @@ export default function Ruin({ m, reload }) {
 
   const res = useLater(() => riskOfRuin(rs, { riskPct: p.riskPct, ruinPct, horizon }), [rs, p.riskPct, ruinPct, horizon]);
 
-  // "What if" rows: a ladder of round values plus the chosen risk, the recommendation, the full budget and full Kelly
   const ladder = useMemo(() => {
     const named = [[p.riskPct, 'your choice'], [rec.perTrade, rec.confirmed ? 'recommended' : 'test size'],
       ...(rec.budget > rec.perTrade * 1.01 ? [[rec.budget, `full budget (${N} at once)`]] : []),
       ...(rec.kPoint > 0 && rec.kPoint <= 50 ? [[rec.kPoint, 'full Kelly']] : [])];
     const rows = [];
     for (const [v, tag] of [...named, ...[0.25, 0.5, 1, 2, 3].map(v => [v, ''])]) {
-      // the chosen risk stays exact, so its row is the short answer's own result
       const x = tag === 'your choice' ? v : +v.toFixed(2), same = rows.find(r => Math.abs(r.riskPct - x) < 0.005);
       if (same) { if (tag && !same.tags.includes(tag)) same.tags.push(tag); } else rows.push({ riskPct: x, tags: tag ? [tag] : [] });
     }
@@ -58,7 +55,6 @@ export default function Ruin({ m, reload }) {
   }, [p.riskPct, rec, N]);
   const table = useLater(() => (res ? riskTable(rs, { risks: ladder.map(x => x.riskPct), ruinPct, horizon, chosen: res }) : null), [res, ladder]);
 
-  // charts in "More detail" only run once it is opened
   const risks = useMemo(() => {
     const lo = Math.min(0.1, p.riskPct / 3), hi = Math.max(rec.kPoint * 1.5, p.riskPct * 4, 2);
     return Array.from({ length: 30 }, (_, i) => +(lo * (hi / lo) ** (i / 29)).toFixed(4));
@@ -96,73 +92,90 @@ export default function Ruin({ m, reload }) {
       scales: { x: axis(c, { title: 'How far the account falls', grid: { display: false }, ticks: { maxTicksLimit: 12 } }), y: axis(c, { title: 'Chance (%)', min: 0, max: 100 }) } } };
   }, [res, more, c, ruinPct]);
 
-  if (rs.length < 5) return (<><PageHead title="Risk of ruin & drawdown" /><Card><Empty>Needs at least 5 closed trades with R ({rs.length} so far).</Empty></Card></>);
+  if (rs.length < 5) {
+    return (
+      <>
+        <PageHead title="Risk of ruin & drawdown" right={<VerdictBadge cls="muted" label={`Need 5 (${rs.length}/5)`} tag="inference" />} />
+        <Card><Empty>Needs at least 5 closed trades with R ({rs.length} so far).</Empty></Card>
+      </>
+    );
+  }
 
   const set = k => v => setP(x => ({ ...x, [k]: v }));
   const few = rs.length < minN;
+  const lv = res ? level(res.ruin.p) : null;
 
   return (
     <>
-      <PageHead title="Risk of ruin & drawdown">
-        How far could your account fall, and how likely is it? Worked out from your {plural(rs.length, 'closed trade')} (a trade placed on several accounts counts once).
+      <PageHead
+        title="Risk of ruin & drawdown"
+        right={lv ? <VerdictBadge cls={lv[2]} label={`${lv[1]} · ${pc(res.ruin.p)}`} tag="inference" /> : <VerdictBadge cls="muted" label="Calculating…" tag="inference" />}
+      >
+        How far could the account fall and how likely is it? Worked out from {plural(rs.length, 'closed decision')}.
       </PageHead>
+
       <div className="stack">
-        <Card title="Your settings">
-          <div className="controls" style={{ marginBottom: 8 }}>
-            <NumField label="Risk per trade (%)" value={p.riskPct} step={0.05} min={0.01} max={50} width={90} onCommit={set('riskPct')} />
-            <NumField label="Ruin line: % below today's balance" value={ruinPct} step={1} min={1} max={95} width={90} onCommit={v => api.setSettings({ ruinPct: v }).then(reload)} />
+        <div className="card toolbar-card">
+          <div className="controls">
+            <NumField label="Risk / trade (%)" value={p.riskPct} step={0.05} min={0.01} max={50} width={84} onCommit={set('riskPct')} />
+            <NumField label="Ruin line (% drop)" value={ruinPct} step={1} min={1} max={95} width={80} onCommit={v => api.setSettings({ ruinPct: v }).then(reload)} />
             <div className="field">
               <label>Look ahead</label>
               <div className="seg">{presets.map(x => <button key={x.label} className={x.trades === horizon ? 'on' : ''} onClick={() => set('horizon')(x.trades)}>{x.label}</button>)}</div>
             </div>
-            <NumField label="or trades" value={horizon} step={10} min={10} max={5000} width={80} onCommit={v => set('horizon')(Math.round(v))} />
+            <NumField label="or trades" value={horizon} step={10} min={10} max={5000} width={78} onCommit={v => set('horizon')(Math.round(v))} />
           </div>
-          <div className="note">
-            {Math.abs(p.riskPct - rec.perTrade) > 0.005 && <button className="link" onClick={() => set('riskPct')(+rec.perTrade.toFixed(2))}>use the recommended {fPct(rec.perTrade, 2)}</button>}
-            {rec.budget > rec.perTrade * 1.01 && Math.abs(p.riskPct - rec.budget) > 0.005 && <button className="link" onClick={() => set('riskPct')(+rec.budget.toFixed(2))} title="Trades held together that move together act like one bigger bet">try {fPct(rec.budget, 2)}: {N} trades open at once</button>}
-            {' '}{horizon} trades{isNum(weeks) ? <> is about {span(weeks)} at your pace of {freq.perWeek.toFixed(1)} trades a week</> : null}.
+          <div className="note" style={{ maxWidth: 420 }}>
+            {Math.abs(p.riskPct - rec.perTrade) > 0.005 && <button className="link" onClick={() => set('riskPct')(+rec.perTrade.toFixed(2))}>use recommended {fPct(rec.perTrade, 2)}</button>}
+            {rec.budget > rec.perTrade * 1.01 && Math.abs(p.riskPct - rec.budget) > 0.005 && <button className="link" onClick={() => set('riskPct')(+rec.budget.toFixed(2))}>try {fPct(rec.budget, 2)} ({N} open)</button>}
+            {' '}{horizon} trades{isNum(weeks) ? ` ≈ ${span(weeks)} at ${freq.perWeek.toFixed(1)}/wk` : ''}.
           </div>
-        </Card>
+        </div>
 
-        <Card title="What the words mean">
-          <div className="explain">
-            <Diagram ruinPct={ruinPct} />
-            <div className="defs">
-              <div><b className="neg">Ruin line</b>: today's balance minus {ruinPct}%. The point you never want to reach. For a prop account, set it to the room left before the account's maximum loss.</div>
-              <div><b className="mid">Drawdown</b>: how far the account has dropped from its highest point so far. Every account has them; what matters is how deep they get.</div>
-              <div><b>Losing streak</b>: losses in a row. A full loss is −1R (the stop, commission included), which costs {fPct(p.riskPct, 2)} of the account each time.</div>
-            </div>
-          </div>
-        </Card>
-
-        <Card title="The short answer" sub={`${when} (${horizon} trades) at ${fPct(p.riskPct, 2)} per trade`}>
-          {!res ? <Empty>Working it out…</Empty> : (
-            <>
-              <Tiles big>
-                <Tile l="Chance of hitting your ruin line" v={<>{pc(res.ruin.p)}<Level p={res.ruin.p} /></>} d={`${inN(res.ruin.p)} · likely between ${rg(res.ruin.range)}`} />
-                <Tile l="Typical worst drop from a peak" v={pc(res.maxDD.median.value)} d={`likely ${rg(res.maxDD.median.range)} · 1 time in 20: more than ${pc(res.maxDD.p95.value)}`} />
-                <Tile l="Losing trades in a row to reach the ruin line" v={res.stopOuts} d={`your longest losing streak so far: ${maxLoss}`} />
-              </Tiles>
-              <div className="implic">
-                At {fPct(p.riskPct, 2)} per trade, the chance that your account falls {ruinPct}% below today's balance {when} is about <b>{pc(res.ruin.p)}</b> ({inN(res.ruin.p)}) <Inference />.
-                {' '}To get there you would need <b>{res.stopOuts}</b> full losses in a row; your longest losing streak so far is {maxLoss} <Certain />.
-                {' '}Along the way, a typical stretch like this drops about <b>{pc(res.maxDD.median.value)}</b> from its highest point at some stage, and 1 in 20 drops more than <b>{pc(res.maxDD.p95.value)}</b> <Inference />.
-                {' '}"Likely between" is wide because {rs.length} trades only show roughly how good your edge is; more trades narrow it.
-                {rec.kPoint > 0 && p.riskPct > rec.kPoint && <> This is above full Kelly ({fPct(rec.kPoint, 1)}): risking more now adds drops without adding growth.</>}
-                {!rec.confirmed && ' Your edge is not confirmed yet, so some of the edges your trades allow are zero or negative; that is why these chances are higher.'}
-                {few && <span className="warn"> Fewer than {minN} trades: read these as rough illustrations, not estimates.</span>}
+        {!res ? <Card><Empty>Working out ruin odds…</Empty></Card> : (
+          <>
+            <div className="hero-kpis cols-4">
+              <div className="kpi kpi-accent">
+                <div className="l">Chance of ruin (−{ruinPct}%)</div>
+                <div className={'v ' + lv[2]}>{pc(res.ruin.p)}</div>
+                <div className="d">{lv[1]} ({inN(res.ruin.p)}) · likely {rg(res.ruin.range)}</div>
               </div>
-              <div className="note" style={{ marginTop: 8 }}>The labels (Very low under 1%, Low under 5%, Moderate under 15%, High under 30%, then Very high) are a rule of thumb for reading the chance, not a test.</div>
-            </>
-          )}
-        </Card>
+              <div className="kpi">
+                <div className="l">Typical worst drop</div>
+                <div className="v">{pc(res.maxDD.median.value)}</div>
+                <div className="d">likely {rg(res.maxDD.median.range)}</div>
+              </div>
+              <div className="kpi">
+                <div className="l">1 in 20 bad stretch</div>
+                <div className="v neg">&gt; {pc(res.maxDD.p95.value)}</div>
+                <div className="d">95th-pct max drawdown {when}</div>
+              </div>
+              <div className="kpi">
+                <div className="l">Losses in a row to ruin</div>
+                <div className="v">{res.stopOuts}</div>
+                <div className="d">worst streak seen: {maxLoss} · n={rs.length}</div>
+              </div>
+            </div>
 
-        <Card title="What if I risk more or less?" sub={`same ruin line, ${when} · click a row to use that risk`}>
+            <Card title="The short answer" sub={`${when} (${horizon} trades) at ${fPct(p.riskPct, 2)} per trade`}>
+              <div className="implic" style={{ marginTop: 0, paddingTop: 0, borderTop: 'none' }}>
+                At {fPct(p.riskPct, 2)} per trade, the chance that the account falls {ruinPct}% below today's balance {when} is about <b>{pc(res.ruin.p)}</b> ({inN(res.ruin.p)}) <Inference />.
+                {' '}That takes <b>{res.stopOuts}</b> full losses in a row (your worst streak so far is {maxLoss} <Certain />).
+                {' '}Along the way, a typical stretch drops about <b>{pc(res.maxDD.median.value)}</b> from peak equity, and 1 in 20 drops more than <b>{pc(res.maxDD.p95.value)}</b> <Inference />.
+                {rec.kPoint > 0 && p.riskPct > rec.kPoint && <> Above full Kelly ({fPct(rec.kPoint, 1)}): extra risk adds deeper drawdowns without extra growth.</>}
+                {!rec.confirmed && ' Edge not confirmed yet, so weaker plausible edges raise these ruin odds.'}
+                {few && <span className="warn"> Fewer than {minN} trades: treat as rough illustrations.</span>}
+              </div>
+            </Card>
+          </>
+        )}
+
+        <Card title="What if I risk more or less?" sub={`same −${ruinPct}% ruin line, ${when} · click any row to select it`}>
           {!table ? <Empty>Working it out…</Empty> : (
             <>
               <div className="scroll">
                 <table className="rows-click">
-                  <thead><tr><th>Risk per trade</th><th className="num">Chance of ruin</th><th className="num">Typical worst drop</th><th className="num">1 time in 20, more than</th><th className="num">Losses in a row to ruin</th></tr></thead>
+                  <thead><tr><th>Risk per trade</th><th className="num">Chance of ruin</th><th className="num">Typical worst drop</th><th className="num">1 in 20, more than</th><th className="num">Losses in a row</th></tr></thead>
                   <tbody>{table.map(x => { const tags = ladder.find(l => Math.abs(l.riskPct - x.riskPct) < 0.005)?.tags || []; return (
                     <tr key={x.riskPct} className={Math.abs(x.riskPct - p.riskPct) < 0.005 ? 'sel' : ''} onClick={() => set('riskPct')(x.riskPct)}>
                       <td style={{ whiteSpace: 'normal' }}>{fPct(x.riskPct, 2)}{tags.length ? <div className="muted" style={{ fontSize: 11 }}>{tags.join(' · ')}</div> : null}</td>
@@ -175,57 +188,67 @@ export default function Ruin({ m, reload }) {
                 </table>
               </div>
               <div className="implic">
-                Risk per trade is the main lever: the chance of ruin climbs much faster than the risk itself, while the losing streak needed to get there shrinks <Inference />.
-                {' '}Trades held at the same time that move together (for example several USD pairs) act like one bigger bet, which is what the full-budget row shows.
-                {' '}The muted figures are the likely range of the chance; the drops have one too, shown in the short answer for your chosen risk.
+                Risk per trade is the main lever: ruin risk climbs exponentially faster than risk % itself, while correlated trades open together behave like the full-budget row <Inference />.
               </div>
             </>
           )}
         </Card>
 
-        <Card title="How deep can drops get?" sub={`drops from the highest point, ${when} at ${fPct(p.riskPct, 2)} per trade`}>
-          {!res ? <Empty>Working it out…</Empty> : (
-            <>
-              <div className="scroll">
-                <table>
-                  <thead><tr><th>Drop</th><th className="num">Chance it happens</th><th className="num">Losses in a row that cause it</th><th className="num">Gain needed to get back</th><th className="num">Trades to get back</th></tr></thead>
-                  <tbody>{res.rows.map(x => (
-                    <tr key={x.level} className={x.level === ruinPct ? 'sel' : ''}>
-                      <td>{x.level}%{x.level === ruinPct ? <span className="muted"> · same size as your ruin line</span> : null}</td>
-                      <td className="num">{pc(x.fromHigh.p)} <span className="muted">{rg(x.fromHigh.range)}</span></td>
-                      <td className="num">{x.stopOuts}</td>
-                      <td className="num">+{x.gainToRecover.toFixed(1)}%</td>
-                      <td className="num">{count(x.recoverDecisions)} <span className="muted">{count(x.recoverRange[0])}–{count(x.recoverRange[1])}</span></td>
-                    </tr>
-                  ))}</tbody>
-                </table>
-              </div>
-              <div className="implic">
-                Your own {plural(rs.length, 'trade')}, replayed in order at {fPct(p.riskPct, 2)}, had a worst drop of <b>{pc(res.historyMaxDD)}</b> <Certain />.
-                {' '}A drop from the peak can happen while the account is still above today's balance, so these chances are higher than the chance of ruin.
-                {' '}Deeper drops need much bigger gains to get back: −20% needs +25%, −50% needs +100% <Certain />. "Trades to get back" is at your average result; a real recovery can be quicker or much slower <Inference />.
-              </div>
-            </>
-          )}
-        </Card>
+        {res && (
+          <Card title="How deep can drops get?" sub={`peak-to-trough drops ${when} at ${fPct(p.riskPct, 2)} per trade`}>
+            <div className="scroll">
+              <table>
+                <thead><tr><th>Drop</th><th className="num">Chance it happens</th><th className="num">Losses in a row</th><th className="num">Gain to recover</th><th className="num">Trades to recover</th></tr></thead>
+                <tbody>{res.rows.map(x => (
+                  <tr key={x.level} className={x.level === ruinPct ? 'sel' : ''}>
+                    <td>{x.level}%{x.level === ruinPct ? <span className="muted"> · your ruin line</span> : null}</td>
+                    <td className="num">{pc(x.fromHigh.p)} <span className="muted">{rg(x.fromHigh.range)}</span></td>
+                    <td className="num">{x.stopOuts}</td>
+                    <td className="num">+{x.gainToRecover.toFixed(1)}%</td>
+                    <td className="num">{count(x.recoverDecisions)} <span className="muted">{count(x.recoverRange[0])}–{count(x.recoverRange[1])}</span></td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+            <div className="implic">
+              Your own {plural(rs.length, 'trade')} replayed in order at {fPct(p.riskPct, 2)} had a worst drop of <b>{pc(res.historyMaxDD)}</b> <Certain />.
+              {' '}Deeper drops demand nonlinear recovery gains (−20% needs +25%, −50% needs +100% <Certain />).
+            </div>
+          </Card>
+        )}
 
-        <details className="card more" onToggle={e => setMore(e.currentTarget.open)}>
-          <summary>More detail: the long run, charts and how this is worked out</summary>
+        <DetailsCard
+          title="What the words mean"
+          preview={`Ruin line (−${ruinPct}%), drawdown from peak, and losing streaks`}
+        >
+          <div className="explain">
+            <Diagram ruinPct={ruinPct} />
+            <div className="defs">
+              <div><b className="neg">Ruin line</b>: today's balance minus {ruinPct}%. For a prop account, set this to the room left before the maximum loss.</div>
+              <div><b className="mid">Drawdown</b>: how far the account dropped from its highest equity point so far.</div>
+              <div><b>Losing streak</b>: full −1R losses in a row, each costing {fPct(p.riskPct, 2)} of the account at that point.</div>
+            </div>
+          </div>
+        </DetailsCard>
+
+        <details className="card details-card" onToggle={e => setMore(e.currentTarget.open)}>
+          <summary className="details-summary">
+            <span className="details-title">More detail: long-run odds, charts &amp; method</span>
+            <span className="details-preview">Ruin vs risk curve · drawdown probability distribution</span>
+          </summary>
           {res && more && (
-            <div style={{ marginTop: 14 }}>
+            <div className="details-body">
               <Tiles>
-                <Tile l="Ruin ever, trading this way indefinitely" v={`≤ ${pc(res.ever.p)}`} d={`likely ${rg(res.ever.range)}`} />
-                <Tile l="Edges your trades allow that shrink the account" v={pc(res.ever.shrinking)} d={`at ${fPct(p.riskPct, 2)}: with those, ruin is only a matter of time`} />
-                <Tile l="Your deepest drawdown so far" v={fR(-maxDDofR(rs), 1)} d="in R, from the actual order of your trades" />
+                <Tile l="Ruin ever (indefinitely)" v={`≤ ${pc(res.ever.p)}`} d={`likely ${rg(res.ever.range)}`} />
+                <Tile l="Edges that shrink account" v={pc(res.ever.shrinking)} d={`at ${fPct(p.riskPct, 2)} risk`} />
+                <Tile l="Deepest drawdown seen" v={fR(-maxDDofR(rs), 1)} d="in R, actual order" />
               </Tiles>
               <div className="subhead">Chance of ruin at each risk per trade</div>
-              {riskCfg ? <ChartView config={riskCfg} height={250} /> : <Empty>Working it out…</Empty>}
+              {riskCfg ? <ChartView config={riskCfg} height={240} /> : <Empty>Working it out…</Empty>}
               <div className="subhead">Chance of falling at least this far, {when}</div>
-              {curveCfg && <ChartView config={curveCfg} height={250} />}
-              <div className="note" style={{ marginTop: 10 }}>
-                How it's worked out: your edge is only known roughly, so the page draws {res.edges} plausible versions of it from your trades (bootstrap resamples), then simulates {res.paths} runs of {horizon} trades with each, one trade at a time,
-                every trade risking {fPct(p.riskPct, 2)} of the balance at that moment (so the account never reaches zero). A chance is the share of all runs; "likely between" is the middle 90% across the plausible edges,
-                widened to include the chance itself when a rare event comes from the few weakest edges. "Ever" is Lundberg's upper bound for independent trades. Losses in a row and the gain to get back are plain arithmetic.
+              {curveCfg && <ChartView config={curveCfg} height={240} />}
+              <div className="note">
+                Draws {res.edges} plausible edges from your trades (bootstrap), then simulates {res.paths} runs of {horizon} trades each. “Ever” uses Lundberg's upper bound.
               </div>
             </div>
           )}

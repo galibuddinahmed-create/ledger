@@ -42,7 +42,10 @@ export default function AiSettings({ m, save, toast }) {
 
   return (
     <Card title="AI analysis" sub="read-only: AI never changes trades or settings">
-      <div className="subhead">A · Claude desktop connector (uses your Claude plan, no extra API cost)</div>
+      <div className="subhead" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span>A · Claude desktop connector (uses your Claude plan, no extra API cost)</span>
+        <span className={'flag ' + (connOn && inConfig ? '' : 'ghost')}>{connOn ? (inConfig ? 'Connected' : 'Pending') : 'Off'}</span>
+      </div>
       <Row t="Connect Ledger to the Claude desktop app"
         h={<>Adds Ledger as a local connector in Claude desktop, so you can ask in a normal Claude chat, e.g. “How has my expectancy on H4 entries changed over the last 100 trades?”.
           {conn && conn.paths.length === 0 && <><br /><span className="warn">Claude desktop was not found on this computer.</span></>}
@@ -53,7 +56,10 @@ export default function AiSettings({ m, save, toast }) {
         <label className="toggle"><input type="checkbox" disabled={busy || (conn && conn.paths.length === 0)} checked={connOn} onChange={e => toggleConnector(e.target.checked)} />{connOn ? 'On' : 'Off'}</label>
       </Row>
 
-      <div className="subhead" style={{ marginTop: 20 }}>B · Ask AI panel inside Ledger (your own API key, billed per use by the provider)</div>
+      <div className="subhead" style={{ marginTop: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span>B · Ask AI panel inside Ledger (your own API key, billed per use by the provider)</span>
+        <span className={'flag ' + (keys[provider] ? '' : 'ghost')}>{keys[provider] ? 'Key saved' : 'No key'}</span>
+      </div>
       <Row t="Provider" h="ChatGPT's desktop app can't use local connectors, so OpenAI is available here instead.">
         <div className="seg">{[['anthropic', 'Anthropic (Claude)'], ['openai', 'OpenAI (ChatGPT)']].map(([v, l]) =>
           <button key={v} className={provider === v ? 'on' : ''} onClick={() => save({ aiProvider: v })}>{l}</button>)}</div>

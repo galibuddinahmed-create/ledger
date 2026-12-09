@@ -2,7 +2,7 @@
 import { axis, legend } from './ui.jsx';
 import { fR } from '../lib.js';
 
-function verticalFill(chart, hex) {
+export function verticalFill(chart, hex) {
   const { ctx, chartArea } = chart;
   if (!chartArea) return hex + '22';
   const g = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);

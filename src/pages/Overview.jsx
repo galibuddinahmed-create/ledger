@@ -3,7 +3,7 @@ import { summarize, slices, riskAdjusted, recentVsExpected } from '../../shared/
 import { ideasByAccount } from '../../shared/decisions.js';
 import { useAlertSetups } from '../components/Alerts.jsx';
 import { fR, fPct, fNum, fRange, cls, fDate, fDateTime, fPrice, fMoney, accountLabel, plural, isNum } from '../lib.js';
-import { Tile, Tiles, Card, PageHead, Empty, Slices, ChartView, useColors, Certain, Inference } from '../components/ui.jsx';
+import { Tile, Tiles, Card, PageHead, Empty, Slices, ChartView, useColors, Certain, Inference, VerdictBadge, MiniCI, DetailsCard } from '../components/ui.jsx';
 import { equityConfig, drawdownConfig, distConfig } from '../components/charts.js';
 
 export default function Overview({ m, setPage, openReview, openEntry, now }) {
@@ -75,14 +75,12 @@ export default function Overview({ m, setPage, openReview, openEntry, now }) {
       <PageHead
         title="Overview"
         right={(
-          <div
-            className={'verdict-badge ' + verdict.cls}
+          <VerdictBadge
+            cls={verdict.cls}
+            label={verdict.label}
+            tag="certain"
             title={`Sample: ${s.n} decisions · Expectancy ${fR(s.exp)} (95% range ${fRange(s.expLo, s.expHi)})`}
-          >
-            <span className="vdot" />
-            <span>{verdict.label}</span>
-            <Certain />
-          </div>
+          />
         )}
       >
         Core statistics across every account and market, counted by trade decision: one idea placed on several accounts counts once.
@@ -252,52 +250,33 @@ export default function Overview({ m, setPage, openReview, openEntry, now }) {
           </div>
         </Card>
 
-        <details className="card details-card">
-          <summary className="details-summary">
-            <span className="details-title">Risk-adjusted returns &amp; plain-language reading</span>
-            <span className="details-preview">
-              Sharpe {fNum(ra.sharpe)} · Sortino {fNum(ra.sortino)} · SQN {fNum(ra.sqn)}{ra.sqnRating ? ` (${ra.sqnRating})` : ''}
-            </span>
-          </summary>
-          <div className="details-body">
-            <div className="subhead" style={{ marginTop: 0 }}>Risk-adjusted returns · in R · 95% bootstrap ranges</div>
-            <Tiles>
-              <Tile l="Sharpe (per trade)" v={fNum(ra.sharpe)} c={cls(ra.sharpe)} d={`95% ${num2(ra.ranges.sharpe)}`}
-                title="Average R per decision divided by the standard deviation of R" />
-              <Tile l="Sharpe (annualised)" v={isNum(ra.sharpeAnnual) ? fNum(ra.sharpeAnnual) : '—'} c={cls(ra.sharpeAnnual)}
-                d={isNum(ra.sharpeAnnual) ? `95% ${num2(ra.ranges.sharpeAnnual)} · daily R × √252` : 'needs 30+ days and 20+ decisions'}
-                title="Standard annualised Sharpe: R summed per trading day, mean ÷ standard deviation of daily R, × √252" />
-              <Tile l="Sortino (per trade)" v={fNum(ra.sortino)} c={cls(ra.sortino)} d={`95% ${num2(ra.ranges.sortino)} · downside only`}
-                title="Average R divided by the downside deviation (only losing outcomes count as risk)" />
-              <Tile l="Sortino (annualised)" v={isNum(ra.sortinoAnnual) ? fNum(ra.sortinoAnnual) : '—'} c={cls(ra.sortinoAnnual)}
-                d={isNum(ra.sortinoAnnual) ? `95% ${num2(ra.ranges.sortinoAnnual)} · daily R × √252` : 'needs 30+ days and 20+ decisions'}
-                title="Standard annualised Sortino: R summed per trading day, mean ÷ downside deviation of daily R, × √252" />
-              <Tile l="Calmar" v={isNum(ra.calmar) ? fNum(ra.calmar) : '—'} c={cls(ra.calmar)}
-                d={isNum(ra.calmar) ? `95% ${num2(ra.ranges.calmar)} · ${fR(ra.netRPerYear, 0)}/yr ÷ max DD` : 'needs 3+ months of history'}
-                title="R earned per year divided by the maximum drawdown in R" />
-              <Tile l="SQN (100-trade)" v={fNum(ra.sqn)} c={cls(ra.sqn)} d={`95% ${num2(ra.ranges.sqn)} · ${ra.sqnRating || '—'}${s.n > 100 ? ` · full ${fNum(ra.sqnFull)}` : ''}`}
-                title="Van Tharp's System Quality Number: Sharpe per trade × √min(n, 100)" />
-            </Tiles>
-            <div className="subhead">What these numbers say</div>
-            <Explain s={s} ra={ra} m={m} fillsN={fillsN} />
-          </div>
-        </details>
+        <DetailsCard
+          title="Risk-adjusted returns & plain-language reading"
+          preview={`Sharpe ${fNum(ra.sharpe)} · Sortino ${fNum(ra.sortino)} · SQN ${fNum(ra.sqn)}${ra.sqnRating ? ` (${ra.sqnRating})` : ''}`}
+        >
+          <div className="subhead" style={{ marginTop: 0 }}>Risk-adjusted returns · in R · 95% bootstrap ranges</div>
+          <Tiles>
+            <Tile l="Sharpe (per trade)" v={fNum(ra.sharpe)} c={cls(ra.sharpe)} d={`95% ${num2(ra.ranges.sharpe)}`}
+              title="Average R per decision divided by the standard deviation of R" />
+            <Tile l="Sharpe (annualised)" v={isNum(ra.sharpeAnnual) ? fNum(ra.sharpeAnnual) : '—'} c={cls(ra.sharpeAnnual)}
+              d={isNum(ra.sharpeAnnual) ? `95% ${num2(ra.ranges.sharpeAnnual)} · daily R × √252` : 'needs 30+ days and 20+ decisions'}
+              title="Standard annualised Sharpe: R summed per trading day, mean ÷ standard deviation of daily R, × √252" />
+            <Tile l="Sortino (per trade)" v={fNum(ra.sortino)} c={cls(ra.sortino)} d={`95% ${num2(ra.ranges.sortino)} · downside only`}
+              title="Average R divided by the downside deviation (only losing outcomes count as risk)" />
+            <Tile l="Sortino (annualised)" v={isNum(ra.sortinoAnnual) ? fNum(ra.sortinoAnnual) : '—'} c={cls(ra.sortinoAnnual)}
+              d={isNum(ra.sortinoAnnual) ? `95% ${num2(ra.ranges.sortinoAnnual)} · daily R × √252` : 'needs 30+ days and 20+ decisions'}
+              title="Standard annualised Sortino: R summed per trading day, mean ÷ downside deviation of daily R, × √252" />
+            <Tile l="Calmar" v={isNum(ra.calmar) ? fNum(ra.calmar) : '—'} c={cls(ra.calmar)}
+              d={isNum(ra.calmar) ? `95% ${num2(ra.ranges.calmar)} · ${fR(ra.netRPerYear, 0)}/yr ÷ max DD` : 'needs 3+ months of history'}
+              title="R earned per year divided by the maximum drawdown in R" />
+            <Tile l="SQN (100-trade)" v={fNum(ra.sqn)} c={cls(ra.sqn)} d={`95% ${num2(ra.ranges.sqn)} · ${ra.sqnRating || '—'}${s.n > 100 ? ` · full ${fNum(ra.sqnFull)}` : ''}`}
+              title="Van Tharp's System Quality Number: Sharpe per trade × √min(n, 100)" />
+          </Tiles>
+          <div className="subhead">What these numbers say</div>
+          <Explain s={s} ra={ra} m={m} fillsN={fillsN} />
+        </DetailsCard>
       </div>
     </>
-  );
-}
-
-function MiniCI({ exp, lo, hi }) {
-  if (!isNum(lo) || !isNum(hi)) return null;
-  const lim = Math.max(0.25, Math.abs(lo), Math.abs(hi), isNum(exp) ? Math.abs(exp) : 0) * 1.1;
-  const x = v => ((Math.max(-lim, Math.min(lim, v)) + lim) / (2 * lim)) * 100;
-  const col = lo > 0 ? 'var(--pos)' : hi < 0 ? 'var(--neg)' : 'var(--gold)';
-  return (
-    <div className="mini-ci" aria-hidden="true">
-      <div className="zero" style={{ left: x(0) + '%' }} />
-      <div className="bar" style={{ left: x(lo) + '%', width: Math.max(2, x(hi) - x(lo)) + '%', background: col }} />
-      {isNum(exp) && <div className="pt" style={{ left: `calc(${x(exp)}% - 1.5px)` }} />}
-    </div>
   );
 }
 

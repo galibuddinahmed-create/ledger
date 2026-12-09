@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { costSummary, sharedPairs, sameIdeas, byStopSize, bySymbol, costCurve } from '../../shared/costs.js';
 import { fR, fPct, fMoney, fRange, fDate, cls, accountLabel, plural, isNum } from '../lib.js';
-import { Card, PageHead, Empty, ChartView, useColors, axis, legend, Certain, Inference } from '../components/ui.jsx';
+import { Card, PageHead, Empty, ChartView, useColors, axis, legend, Certain, Inference, VerdictBadge, DetailsCard } from '../components/ui.jsx';
 
 // Trading costs (1.14.0): what each account pays to trade and how much of the gross result it takes. Money stays per
 // account (sizes and currencies differ); R compares accounts like for like. Counted per fill.
@@ -46,8 +46,16 @@ export default function Costs({ m }) {
   const nameA = nameOf(ia), nameB = nameOf(ib);
   const sameCfg = useMemo(() => (h?.n ? sameCurveConfig(h, nameA, nameB, c) : null), [h, nameA, nameB, c]);
 
-  if (!accts.length) return (<><PageHead title="Trading costs" /><Card><Empty>Trading costs need closed trades. Commission, swap and fees come with every closed trade; the spread at entry comes from the EA.</Empty></Card></>);
+  if (!accts.length) {
+    return (
+      <>
+        <PageHead title="Trading costs" right={<VerdictBadge cls="muted" label="No closed fills" tag="certain" />} />
+        <Card><Empty>Trading costs need closed trades. Commission, swap and fees come with every closed trade; the spread at entry comes from the EA.</Empty></Card>
+      </>
+    );
+  }
 
+  const allInR = (all.paidR || 0) + (all.spreadRN ? all.spreadR : 0) + (all.slipRN ? all.slipR : 0);
   const span = cols.length + 1;
   const row = (l, f, { help, k = '', moneyRow = false } = {}) => (
     <tr className={k}>
@@ -59,11 +67,42 @@ export default function Costs({ m }) {
 
   return (
     <>
-      <PageHead title="Trading costs">
-        What commission, swap, fees and the spread cost on each account, and how much of your gross profit they take. Counted per fill, since costs are
-        charged on each account. Money is shown per account; R compares accounts like for like. Everything follows the filter above.
+      <PageHead
+        title="Trading costs"
+        right={<VerdictBadge cls={allInR > 0.15 ? 'neg' : 'mid'} label={`All-in ${rc(allInR)} / fill`} tag="certain" />}
+      >
+        Commission, swap, fees, spread, and slippage per fill, and what share of gross edge they take. Money stays per account; R compares accounts equally.
       </PageHead>
+
       <div className="stack">
+        <div className="hero-kpis cols-4">
+          <div className="kpi kpi-accent">
+            <div className="l">All-in cost / trade</div>
+            <div className="v neg">{rc(allInR)}</div>
+            <div className="d">break-even hurdle before costs · n={all.nR || all.n}</div>
+          </div>
+          <div className="kpi">
+            <div className="l">Paid costs / trade</div>
+            <div className="v neg">{rc(all.paidR)}</div>
+            <div className="d">
+              commission, swap &amp; fees
+              {all.spreadRN ? ` + spread ${rc(all.spreadR)}` : ''}
+            </div>
+          </div>
+          <div className="kpi">
+            <div className="l">Gross → Net expectancy</div>
+            <div className={'v ' + cls(all.netR)}>{fR(all.netR, 3)}</div>
+            <div className="d">from {fR(all.grossR, 3)} gross · 95% {fRange(all.netLo, all.netHi, v => fR(v, 2))}</div>
+          </div>
+          <div className="kpi">
+            <div className="l">Share of gross taken</div>
+            <div className={'v ' + (isNum(all.shareOfGross) ? (all.shareOfGross >= 100 ? 'neg' : all.shareOfGross >= 50 ? 'warn' : '') : 'muted')}>
+              {isNum(all.shareOfGross) ? fPct(all.shareOfGross, 0) : '—'}
+            </div>
+            <div className="d">{isNum(all.shareOfGross) ? `winners paid ${fPct(all.shareOfWinners, 1)}` : 'gross was negative'}</div>
+          </div>
+        </div>
+
         <Card title="Accounts side by side" sub={`${plural(all.n, 'closed fill')}`}>
           <div className="scroll">
             <table className="costs">
@@ -128,7 +167,7 @@ export default function Costs({ m }) {
                       <td className={'num ' + cls(h.diff)}><b>{fR(h.diff, 3)}</b></td></tr>
                   </tbody>
                 </table>
-                <div className="note" style={{ marginTop: 8 }}>Difference = {nameOf(ia)} − {nameOf(ib)}: what each line adds to the gap in net R. 95% range of the gap {fRange(h.lo, h.hi, v => fR(v, 3))}.</div>
+                <div className="note" style={{ marginTop: 8 }}>Difference = {nameOf(ia)} − {nameOf(ib)}: what each line adds to the gap in net R. 95% range {fRange(h.lo, h.hi, v => fR(v, 3))}.</div>
                 <div className="implic"><SameVerdict h={h} a={nameOf(ia)} b={nameOf(ib)} minN={minN} /></div>
               </div>
               <div>
@@ -146,7 +185,7 @@ export default function Costs({ m }) {
           </div>
           <div className="two">
             <div>
-              <div className="subhead">Gross vs net, trade by trade · the gap is what commission, swap and fees took</div>
+              <div className="subhead">Gross vs net, trade by trade · gap = paid costs</div>
               {curveCfg ? <ChartView config={curveCfg} height={280} /> : <Empty>—</Empty>}
             </div>
             <div>
@@ -164,14 +203,14 @@ export default function Costs({ m }) {
                     </tr>))}</tbody>
                 </table>
               </div>
-              <div className="note" style={{ marginTop: 8 }}>Commission is a fixed amount per lot, so a tighter stop (bigger size for the same risk) makes the same costs a bigger share of 1R.</div>
+              <div className="note" style={{ marginTop: 8 }}>Commission per lot is fixed, so tighter stops pay a bigger share of 1R.</div>
             </div>
           </div>
           <div className="subhead">By instrument · most paid first</div>
           <div className="scroll">
             <table className="h2h">
               <thead><tr><th>Instrument</th><th>Market</th><th className="num">Fills</th><th className="num">Lots</th><th className="num">Gross P/L</th><th className="num">Paid costs</th>
-                <th className="num">Commission per lot</th><th className="num">Avg spread</th><th className="num">Paid per trade</th><th className="num">Spread per trade</th></tr></thead>
+                <th className="num">Comm / lot</th><th className="num">Avg spread</th><th className="num">Paid / trade</th><th className="num">Spread / trade</th></tr></thead>
               <tbody>{(allSyms ? syms : syms.slice(0, SYMBOLS_SHOWN)).map(x => (
                 <tr key={x.key}>
                   <td>{x.symbol}</td><td className="muted">{x.market}</td><td className="num">{x.n}</td><td className="num">{x.lots.toFixed(2)}</td>
@@ -184,9 +223,12 @@ export default function Costs({ m }) {
           {syms.length > SYMBOLS_SHOWN && <button className="link" style={{ marginTop: 6 }} onClick={() => setAllSyms(v => !v)}>{allSyms ? 'show fewer' : `show all ${syms.length}`}</button>}
         </Card>
 
-        <Card title="What this says">
+        <DetailsCard
+          title="What this says"
+          preview={`Paid ${rc(all.paidR)}/fill · spread + stop-size breakdown`}
+        >
           <Explain accts={accts} h={h} nameOf={nameOf} ia={ia} ib={ib} detail={detail} stops={stops} minN={minN} />
-        </Card>
+        </DetailsCard>
       </div>
     </>
   );
@@ -210,7 +252,7 @@ function Headline({ a, s }) {
 
 function SameVerdict({ h, a, b, minN }) {
   const sign = h.diff >= 0 ? 1 : -1, better = sign > 0 ? a : b, worse = sign > 0 ? b : a;
-  const [lo, hi] = sign > 0 ? [h.lo, h.hi] : [-h.hi, -h.lo];   // the range of the better account's lead
+  const [lo, hi] = sign > 0 ? [h.lo, h.hi] : [-h.hi, -h.lo];
   const sure = lo > 0;
   const p = h.parts, rest = p.before * sign;
   const parts = [['the spread', p.spread], ['entry slippage', p.slip], ['commission, swap and fees', p.paid]]
@@ -230,26 +272,23 @@ function Explain({ accts, h, nameOf, ia, ib, detail, stops, minN }) {
   const byCost = [...accts].filter(x => x.s.nR).sort((x, y) => x.s.paidR - y.s.paidR);
   if (byCost.length) {
     items.push(<><b>Paid costs per trade.</b> {byCost.map((x, i) => <React.Fragment key={x.a.id}>{i ? (i === byCost.length - 1 ? ' and ' : ', ') : ''}{accountLabel(x.a)} pays {rAbs(x.s.paidR)}</React.Fragment>)} per trade in commission, swap and fees <Certain />.
-      A trade has to make that much before costs just to break even, so a method whose gross edge is close to it keeps very little <Inference />.</>);
+      A trade has to make that much before costs just to break even <Inference />.</>);
   }
   const withSpread = accts.filter(x => x.s.spreadRN);
   if (withSpread.length) {
     const top = [...withSpread].sort((x, y) => y.s.spreadR - x.s.spreadR)[0];
     items.push(<><b>The spread.</b> On top of that, the spread at entry costs about {withSpread.map((x, i) => <React.Fragment key={x.a.id}>{i ? (i === withSpread.length - 1 ? ' and ' : ', ') : ''}{rAbs(x.s.spreadR)} on {accountLabel(x.a)}{isNum(x.s.spreadPips) ? ` (${pips(x.s.spreadPips)})` : ''}</React.Fragment>)} per trade.
-      It is already inside gross P/L, so it never shows as a charge, and it is estimated from the spread when each trade opened <Inference />.
-      {top.s.spreadR > top.s.paidR ? <> On {accountLabel(top.a)} the spread costs more than commission, swap and fees together <Inference />.</> : null}</>);
+      It is already inside gross P/L <Inference />.{top.s.spreadR > top.s.paidR ? <> On {accountLabel(top.a)} the spread costs more than commission, swap and fees together <Inference />.</> : null}</>);
   }
   if (h?.n) {
-    items.push(<><b>Like for like.</b> The same-ideas comparison is the fairest test of one account against another: same entries, same stops, same exits, so what is left is the broker.
-      {h.n < minN ? <> With {plural(h.n, 'shared idea')} (minimum {minN}) it is a lead, not a finding <Inference />.</> : <> It covers {plural(h.n, 'shared idea')} between {nameOf(ia)} and {nameOf(ib)} <Certain />.</>}</>);
+    items.push(<><b>Like for like.</b> Same entries, stops, and exits between {nameOf(ia)} and {nameOf(ib)}: {h.n < minN ? <>with {plural(h.n, 'shared idea')} (minimum {minN}) treat as a lead <Inference />.</> : <>covers {plural(h.n, 'shared idea')} <Certain />.</>}</>);
   }
   const used = stops.filter(b => b.n);
   if (used.length >= 2) {
     const first = used[0], last = used[used.length - 1];
-    items.push(<><b>Stop size.</b> On {accountLabel(detail.a)}, trades with stops {first.label} paid {rAbs(first.paidR)} each in commission, swap and fees ({plural(first.n, 'fill')}); stops of {last.label} paid {rAbs(last.paidR)} ({plural(last.n, 'fill')}) <Certain />.
-      {first.n < minN || last.n < minN ? ' Some of these groups are small. ' : ' '}The cost per lot is fixed, so the shorter the stop, the more of each 1R it takes <Inference />.</>);
+    items.push(<><b>Stop size.</b> On {accountLabel(detail.a)}, stops {first.label} paid {rAbs(first.paidR)} each ({plural(first.n, 'fill')}); stops {last.label} paid {rAbs(last.paidR)} ({plural(last.n, 'fill')}) <Certain />. Shorter stops pay more of 1R <Inference />.</>);
   }
-  items.push(<><b>What counts.</b> Every R in Ledger is already net of commission, swap and fees, and gross P/L is after the spread. Money figures are per account, since sizes differ; compare accounts with the R rows.</>);
+  items.push(<><b>What counts.</b> Every R in Ledger is already net of commission, swap and fees, and gross P/L is after spread.</>);
   return <ul className="explain">{items.map((x, i) => <li key={i}>{x}</li>)}</ul>;
 }
 

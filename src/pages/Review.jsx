@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, fR, fPct, fPrice, fDate, fDateTime, fTime, fDuration, fMoney, cls, accountLabel, shotUrl, isNum, EXIT_LABEL, plural, CONFIDENCE_OPTIONS } from '../lib.js';
-import { Card, PageHead, Chips, ShotDrop, Lightbox } from '../components/ui.jsx';
+import { Card, PageHead, Chips, ShotDrop, Lightbox, VerdictBadge } from '../components/ui.jsx';
 import { JOURNAL_TIMEFRAMES } from '../../shared/symbols.js';
 import { reviewIdeas, ideasByDay, dayKey, targetR } from '../../shared/decisions.js';
 import { useAlertSetups, useAlertContext, SetupTable } from '../components/Alerts.jsx';
@@ -73,12 +73,29 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
   const stepDay = dir => { const i = dir > 0 ? known.find(d => d > day) : [...known].reverse().find(d => d < day); if (i) setDay(i); };
   const th = (k, label, num) => <th className={'sortable' + (num ? ' num' : '')} onClick={() => setSort(s => ({ k, dir: s.k === k ? -s.dir : -1 }))}>{label}{sort.k === k ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</th>;
   const dayInfo = days.get(day);
+  const incompleteN = ideas.filter(i => i.incomplete).length;
+  const dayDiary = diaryDays.get(day);
 
   return (
     <>
-      <PageHead title="Trade review & diary" right={
-        <div className="seg">{[['day', 'By day'], ['all', 'All trades']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
-      } />
+      <PageHead
+        title="Trade review & diary"
+        right={(
+          <div className="head-right">
+            {incompleteN > 0 ? (
+              <VerdictBadge
+                cls="mid"
+                label={`${plural(incompleteN, 'incomplete trade')}`}
+                title="Click to jump to incomplete trades needing confirmations or screenshots"
+                onClick={() => { setMode('all'); setShow('pending'); setPageN(1); }}
+              />
+            ) : (
+              <VerdictBadge cls="pos" label="All reviewed" />
+            )}
+            <div className="seg">{[['day', 'By day'], ['all', 'All trades']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
+          </div>
+        )}
+      />
       <div className="review-layout">
         <Calendar days={days} diary={diaryDays} day={day} setDay={d => { setDay(d); setMode('day'); }} />
         {mode === 'day' ? (
@@ -94,6 +111,14 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
                 <button className="btn ghost small" onClick={() => setDay(dayKey(Date.now()))}>Today</button>
               </div>
             </div>
+            {(dayInfo || daySetups.length > 0 || dayDiary?.rating) && (
+              <div className="day-stats">
+                <div><span>Result: </span><b className={dayInfo?.closed ? cls(dayInfo.r) : ''}>{dayInfo?.closed ? fR(dayInfo.r, 1) : '—'}</b></div>
+                <div><span>Trades: </span><b>{dayIdeas.length}</b></div>
+                {daySetups.length > 0 && <div><span>Alerts: </span><b>{daySetups.filter(s => s.status === 'taken').length}/{daySetups.length} taken</b></div>}
+                {dayDiary?.rating && <div><span>Rating: </span><b>{dayDiary.rating}/5</b></div>}
+              </div>
+            )}
             {dayIdeas.length === 0 ? <div className="note" style={{ margin: '6px 0 4px' }}>No trades on this day{m.filtered.length !== m.trades.length ? ' with the current filter' : ''}.</div> : (
               <>
                 <div className="scroll">
@@ -416,8 +441,12 @@ function Calendar({ days, diary, day, setDay }) {
   const y = month.getFullYear(), mo = month.getMonth();
   const first = (new Date(y, mo, 1).getDay() + 6) % 7, count = new Date(y, mo + 1, 0).getDate();
   const cells = [...Array(first).fill(null), ...Array.from({ length: count }, (_, i) => dayKey(new Date(y, mo, i + 1).getTime()))];
-  let monthR = 0, monthN = 0;
-  for (const k of cells) { const e = k && days.get(k); if (e) { monthR += e.r; monthN += e.ideas.length; } }
+  let monthR = 0, monthN = 0, monthDiary = 0;
+  for (const k of cells) {
+    const e = k && days.get(k);
+    if (e) { monthR += e.r; monthN += e.ideas.length; }
+    if (k && diary.get(k)) monthDiary++;
+  }
   const today = dayKey(Date.now());
   return (
     <Card className="cal-card">
@@ -441,8 +470,13 @@ function Calendar({ days, diary, day, setDay }) {
           );
         })}
       </div>
-      <div className="note" style={{ marginTop: 10 }}>
-        This month: <span className={cls(monthR)}>{fR(monthR, 1)}</span> from {plural(monthN, 'trade')}. Days show net R per trade idea; <span className="ddot" style={{ position: 'static', display: 'inline-block' }} /> = diary entry.
+      <div className="cal-summary">
+        <div><div className="k">Month R</div><div className={'v ' + cls(monthR)}>{fR(monthR, 1)}</div></div>
+        <div><div className="k">Trades</div><div className="v">{monthN}</div></div>
+        <div><div className="k">Diary days</div><div className="v">{monthDiary}</div></div>
+      </div>
+      <div className="note" style={{ marginTop: 8 }}>
+        Net R per idea · <span className="ddot" style={{ position: 'static', display: 'inline-block' }} /> = diary entry.
       </div>
     </Card>
   );

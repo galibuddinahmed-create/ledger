@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { compareBy, headToHead } from '../../shared/compare.js';
 import { sessionTimes, SESSION_HELP } from '../../shared/sessions.js';
 import { fR, fPct, fNum, fRange, cls, plural, isNum } from '../lib.js';
-import { Card, PageHead, Empty, Slices, ChartView, useColors, Certain, Inference, axis, legend } from '../components/ui.jsx';
+import { Card, PageHead, Empty, Slices, ChartView, useColors, Certain, Inference, axis, legend, VerdictBadge, DetailsCard } from '../components/ui.jsx';
 
 const TABS = [['session', 'Sessions'], ['time', 'Time of day'], ['day', 'Day of week']];
 const STEPS = [['hour2', '2-hour blocks'], ['hour', 'Hourly']];
@@ -34,22 +34,67 @@ export default function Compare({ m }) {
   const netCfg = useMemo(() => netConfig(used, c), [used, c]);
   const curveCfg = useMemo(() => (A && B ? curvesConfig(A, B, c) : null), [A, B, c]);
 
-  if (m.decisions.length < 2) return (<><PageHead title="Compare sessions & times" /><Card><Empty>Compare needs closed trades with R.</Empty></Card></>);
+  if (m.decisions.length < 2) {
+    return (
+      <>
+        <PageHead title="Compare sessions & times" right={<VerdictBadge cls="muted" label="Insufficient data" tag="certain" />} />
+        <Card><Empty>Compare needs closed trades with R.</Empty></Card>
+      </>
+    );
+  }
+
+  const ready = used.filter(r => r.enough);
+  const comparable = cmp.rows.filter(r => r.enough && r.vsRest);
+  const flagged = comparable.filter(r => r.vsRest !== 'same');
+  const bestExp = [...ready].sort((x, y) => y.exp - x.exp)[0];
+  const mostTraded = biggest[0];
+  const bestNet = [...used].sort((x, y) => y.netR - x.netR)[0];
+  const topBadge = !comparable.length
+    ? { cls: 'muted', label: `Need ${minN}+ per group` }
+    : flagged.length
+      ? { cls: 'mid', label: `${plural(flagged.length, 'difference')} found` }
+      : { cls: 'pos', label: `Consistent across ${ready.length}` };
 
   return (
     <>
-      <PageHead title="Compare sessions & times">
-        Your results side by side by market session, time of day or day of week, counted by trade decision. Everything follows the filter above,
-        so you can, for example, compare only your last 100 trades by session.
+      <PageHead title="Compare sessions & times" right={<VerdictBadge cls={topBadge.cls} label={topBadge.label} tag="certain" />}>
+        Results side by side by session, time of day, or day of week, counted by decision and following the global filter.
       </PageHead>
+
       <div className="stack">
-        <Card>
-          <div className="controls" style={{ marginBottom: 10, alignItems: 'center' }}>
+        <div className="card toolbar-card">
+          <div className="controls" style={{ alignItems: 'center' }}>
             <div className="seg">{TABS.map(([v, l]) => <button key={v} className={tab === v ? 'on' : ''} onClick={() => setTab(v)}>{l}</button>)}</div>
             {tab === 'time' && <div className="seg sm">{STEPS.map(([v, l]) => <button key={v} className={step === v ? 'on' : ''} onClick={() => setStep(v)}>{l}</button>)}</div>}
             <span className="note">{plural(cmp.total, 'decision')} · greyed below {minN}</span>
           </div>
-          <div className="note" style={{ marginBottom: 10 }}><ClockNote by={by} /></div>
+          <div className="note" style={{ maxWidth: 460 }}><ClockNote by={by} /></div>
+        </div>
+
+        <div className="hero-kpis cols-4">
+          <div className="kpi kpi-accent">
+            <div className="l">Strongest expectancy</div>
+            <div className={'v ' + (bestExp ? cls(bestExp.exp) : 'muted')}>{bestExp ? bestExp.label : `None ≥ ${minN}`}</div>
+            <div className="d">{bestExp ? `${fR(bestExp.exp)} (n=${bestExp.n})` : `greyed until ${minN} decisions`}</div>
+          </div>
+          <div className="kpi">
+            <div className="l">Most traded</div>
+            <div className="v">{mostTraded ? mostTraded.label : '—'}</div>
+            <div className="d">{mostTraded ? `${mostTraded.n} decisions (${fPct(mostTraded.share, 0)})` : ''}</div>
+          </div>
+          <div className="kpi">
+            <div className="l">Highest net R</div>
+            <div className={'v ' + (bestNet ? cls(bestNet.netR) : '')}>{bestNet ? fR(bestNet.netR, 1) : '—'}</div>
+            <div className="d">{bestNet ? `${bestNet.label} · n=${bestNet.n}` : ''}</div>
+          </div>
+          <div className="kpi">
+            <div className="l">Ready {WHAT[by]}s</div>
+            <div className="v">{ready.length} of {used.length}</div>
+            <div className="d">{flagged.length ? `${flagged.length} differ from the rest` : `at min sample ${minN}`}</div>
+          </div>
+        </div>
+
+        <Card title="Breakdown table" sub={`${plural(used.length, WHAT[by])} active`}>
           <div className="scroll">
             <table className="cmp">
               <thead><tr>
@@ -120,19 +165,21 @@ export default function Compare({ m }) {
           )}
         </Card>
 
-        <Card title="What this says">
+        <DetailsCard
+          title="What this says"
+          preview={`${flagged.length ? `${flagged.length} differ` : 'No clear gaps'} · ${mostTraded ? `top: ${mostTraded.label}` : ''}`}
+        >
           <Explain cmp={cmp} used={used} by={by} minN={minN} />
-        </Card>
+        </DetailsCard>
       </div>
     </>
   );
 }
 
 function ClockNote({ by }) {
-  if (by !== 'session') return <>{by === 'day' ? 'Days' : 'Hours'} on this computer's clock, by when each trade opened.</>;
+  if (by !== 'session') return <>{by === 'day' ? 'Days' : 'Hours'} on your computer's clock by open time.</>;
   const t = sessionTimes();
-  return <>Today on your clock: {t.map((x, i) => <React.Fragment key={x.id}>{i ? ' · ' : ''}<span title={SESSION_HELP[x.id]}>{x.label} {x.from}–{x.to}</span></React.Fragment>)}.
-    London and New York follow their own daylight saving, so their hours here move by an hour in spring and autumn.</>;
+  return <>Today on your clock: {t.map((x, i) => <React.Fragment key={x.id}>{i ? ' · ' : ''}<span title={SESSION_HELP[x.id]}>{x.label} {x.from}–{x.to}</span></React.Fragment>)}.</>;
 }
 
 const Dot = ({ c }) => <span className="key-dot" style={{ background: c }} />;
@@ -164,22 +211,19 @@ function Explain({ cmp, used, by, minN }) {
   const small = used.filter(r => !r.enough).length;
   const items = [];
   items.push(<><b>Sample.</b> {plural(cmp.total, 'decision')} in the current filter, across {plural(used.length, what)}.
-    {small ? <> {small === used.length ? 'Every one' : plural(small, what)} {small === 1 ? 'has' : 'have'} fewer than {minN} decisions and {small === 1 ? 'is' : 'are'} greyed: a few more trades can move {small === 1 ? 'its' : 'their'} figures a lot, so read the ranges, not the single numbers.</> : null} <Certain /></>);
+    {small ? <> {small === used.length ? 'Every one' : plural(small, what)} {small === 1 ? 'has' : 'have'} fewer than {minN} decisions and {small === 1 ? 'is' : 'are'} greyed: read the ranges, not the single numbers.</> : null} <Certain /></>);
   if (top) items.push(<><b>Where you trade.</b> Most decisions fall in {top.label} ({fPct(top.share, 0)}, {top.n} of {cmp.total}) <Certain />.</>);
   if (used.length < 2) items.push(<><b>Differences.</b> Only one {what} has trades in the current filter, so there is nothing to compare it with <Certain />.</>);
-  else if (!comparable.length) items.push(<><b>Differences.</b> No {what} has {minN} decisions yet, so none can be called better or worse than the rest. That is the honest answer for now <Certain />.</>);
-  else if (flagged.length) items.push(<><b>Differences.</b> {flagged.map((r, i) => <React.Fragment key={r.key}>{i ? (i === flagged.length - 1 ? ' and ' : ', ') : ''}{r.label} ({REST[r.vsRest][0]})</React.Fragment>)}, after allowing for {plural(cmp.tested, what)} being compared at once <Certain />.
-    Treat it as a lead: set the filter above to that {what} and look at the trades themselves before changing how you trade <Inference />.</>);
-  else if (comparable.length === 1) items.push(<><b>Differences.</b> {comparable[0].label}, the only {what} with enough trades, does not differ from the rest <Certain />.</>);
-  else items.push(<><b>Differences.</b> None of the {plural(comparable.length, what)} with enough trades differs from the rest after allowing for testing them all at once: your results look the same across them <Certain />.
-    With {plural(cmp.tested, what)} compared, chance alone would make about {cmp.expectedChance.toFixed(1)} of them look different at 95% confidence.</>);
+  else if (!comparable.length) items.push(<><b>Differences.</b> No {what} has {minN} decisions yet, so none can be called better or worse than the rest <Certain />.</>);
+  else if (flagged.length) items.push(<><b>Differences.</b> {flagged.map((r, i) => <React.Fragment key={r.key}>{i ? (i === flagged.length - 1 ? ' and ' : ', ') : ''}{r.label} ({REST[r.vsRest][0]})</React.Fragment>)}, after allowing for {plural(cmp.tested, what)} compared at once <Certain />. Treat as a lead to inspect in the trades themselves <Inference />.</>);
+  else if (comparable.length === 1) items.push(<><b>Differences.</b> {comparable[0].label} does not differ from the rest <Certain />.</>);
+  else items.push(<><b>Differences.</b> None of the {plural(comparable.length, what)} with enough trades differs from the rest after multiple-comparison adjustment <Certain />. With {plural(cmp.tested, what)} tested, chance alone makes about {cmp.expectedChance.toFixed(1)} look different.</>);
   return <ul className="explain">{items.map((x, i) => <li key={i}>{x}</li>)}</ul>;
 }
 
 function netConfig(rows, c) {
   return {
     type: 'bar',
-    // long names on two lines ("London–NY" / "overlap") so they never need tilting
     data: { labels: rows.map(r => (r.label.length > 9 && r.label.includes(' ') ? [r.label.slice(0, r.label.indexOf(' ')), r.label.slice(r.label.indexOf(' ') + 1)] : r.label)), datasets: [{ data: rows.map(r => +r.netR.toFixed(2)), backgroundColor: rows.map(r => (r.netR >= 0 ? c.pos : c.neg)), borderRadius: 4, maxBarThickness: 56 }] },
     options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => `${fR(ctx.parsed.y, 1)} from ${plural(rows[ctx.dataIndex].n, 'decision')}` } } },
       scales: { x: axis(c, { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true } }), y: axis(c, { title: 'Net R' }) } },

@@ -58,6 +58,61 @@ export const PageHead = ({ title, children, right }) => (
   <div className="page-head"><div><h1>{title}</h1>{children ? <p>{children}</p> : null}</div>{right}</div>
 );
 
+export function VerdictBadge({ cls = 'muted', label, tag, title, onClick }) {
+  const inner = (
+    <>
+      <span className="vdot" />
+      <span>{label}</span>
+      {tag === 'certain' ? <Certain /> : tag === 'inference' ? <Inference /> : null}
+    </>
+  );
+  if (onClick) {
+    return <button type="button" className={'verdict-badge btn-badge ' + cls} onClick={onClick} title={title}>{inner}</button>;
+  }
+  return <div className={'verdict-badge ' + cls} title={title}>{inner}</div>;
+}
+
+export function MiniCI({ exp, lo, hi, zero = 0 }) {
+  if (!isNum(lo) || !isNum(hi)) return null;
+  const dist = Math.max(0.25, Math.abs(lo - zero), Math.abs(hi - zero), isNum(exp) ? Math.abs(exp - zero) : 0) * 1.1;
+  const x = v => ((Math.max(-dist, Math.min(dist, v - zero)) + dist) / (2 * dist)) * 100;
+  const col = lo > zero ? 'var(--pos)' : hi < zero ? 'var(--neg)' : 'var(--gold)';
+  return (
+    <div className="mini-ci" aria-hidden="true">
+      <div className="zero" style={{ left: x(zero) + '%' }} />
+      <div className="bar" style={{ left: x(lo) + '%', width: Math.max(2, x(hi) - x(lo)) + '%', background: col }} />
+      {isNum(exp) && <div className="pt" style={{ left: `calc(${x(exp)}% - 1.5px)` }} />}
+    </div>
+  );
+}
+
+export function ProgressBar({ value = 0, max = 100, tone = 'mid', label, right }) {
+  const pct = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
+  return (
+    <div className="pbar-wrap">
+      {(label || right) && (
+        <div className="pbar-head">
+          <span>{label}</span>
+          {right ? <span className="r">{right}</span> : null}
+        </div>
+      )}
+      <div className="pbar"><div className={'pbar-fill ' + tone} style={{ width: pct + '%' }} /></div>
+    </div>
+  );
+}
+
+export function DetailsCard({ title, preview, defaultOpen = false, children }) {
+  return (
+    <details className="card details-card" open={defaultOpen || undefined}>
+      <summary className="details-summary">
+        <span className="details-title">{title}</span>
+        {preview ? <span className="details-preview">{preview}</span> : null}
+      </summary>
+      <div className="details-body">{children}</div>
+    </details>
+  );
+}
+
 export const Empty = ({ children }) => <div className="empty">{children}</div>;
 
 // ---------- expectancy slices: each group drawn as its 95% range against a zero line ----------

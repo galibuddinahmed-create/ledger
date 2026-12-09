@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { recentVsExpected, orderTests, monteCarlo } from '../../shared/stats.js';
-import { fR, fPct, api } from '../lib.js';
-import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain } from '../components/ui.jsx';
+import { fR, fPct, api, cls } from '../lib.js';
+import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain, VerdictBadge } from '../components/ui.jsx';
 import { McMetrics, McLegend } from '../components/McMetrics.jsx';
 
 const money = n => '$' + Math.round(n).toLocaleString('en-US');
@@ -15,6 +15,7 @@ export default function Normality({ m, reload }) {
 
   const [mc, setMc] = useState({ capital: 100000, riskPct: +m.rec.perTrade.toFixed(2), trades: 100, sims: 1000 });
   const [mcRes, setMcRes] = useState(null);
+  const [mcTab, setMcTab] = useState('paths');
   const run = p => setMcRes(monteCarlo(rs, p));
   useEffect(() => { setMc(p => ({ ...p, riskPct: +m.rec.perTrade.toFixed(2) })); }, [m.rec.perTrade]);
   useEffect(() => { run({ ...mc, riskPct: +m.rec.perTrade.toFixed(2) }); }, [rs, m.rec.perTrade]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -50,10 +51,17 @@ export default function Normality({ m, reload }) {
       options: { plugins: { legend: { display: false } }, scales: { x: axis(c, { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } }), y: axis(c, { title: 'Runs' }) } } };
   }, [mcRes, c]);
 
-  if (rs.length < 20) return (<><PageHead title="Is my equity curve normal?" /><Card><Empty>These tests need at least 20 closed decisions with R ({rs.length} so far), and {K + 20} for the recent-window test.</Empty></Card></>);
+  if (rs.length < 20) {
+    return (
+      <>
+        <PageHead title="Is my equity curve normal?" right={<VerdictBadge cls="muted" label={`Need 20 (${rs.length}/20)`} tag="certain" />} />
+        <Card><Empty>These tests need at least 20 closed decisions with R ({rs.length} so far), and {K + 20} for the recent-window test.</Empty></Card>
+      </>
+    );
+  }
 
   const lab = p => (p > 95 ? ['Unusual clustering', 'neg'] : p < 5 ? ['Unusually mild', 'pos'] : ['Normal', 'pos']);
-  const recLab = norm ? (norm.verdict === 'below' ? ['Below normal range', 'neg'] : norm.verdict === 'above' ? ['Above normal range', 'mid'] : ['Within normal range', 'pos']) : null;
+  const recLab = norm ? (norm.verdict === 'below' ? ['Below normal range', 'neg'] : norm.verdict === 'above' ? ['Above normal range', 'mid'] : ['Within normal range', 'pos']) : [`Needs ${K + 20}`, 'muted'];
   const f1 = v => (isFinite(v) ? v.toFixed(1) : '∞'), f2 = v => (isFinite(v) ? v.toFixed(2) : '∞');
   const rows = mcRes ? [
     ['Total return', r => (r.totalRet > 0 ? '+' : '') + r.totalRet.toFixed(1) + '%'], ['Max drawdown', r => '−' + (r.maxDD * 100).toFixed(1) + '%'],
@@ -64,62 +72,96 @@ export default function Normality({ m, reload }) {
 
   return (
     <>
-      <PageHead title="Is my equity curve normal?">
-        Recent results are tested against what earlier trades say should happen, so they can't vouch for themselves. Drawdown depth and losing streaks are tested against thousands of reshuffled versions of your history.
+      <PageHead title="Is my equity curve normal?" right={<VerdictBadge cls={recLab[1]} label={recLab[0]} tag="certain" />}>
+        Recent results are tested against what earlier trades predict so they can't vouch for themselves. Drawdowns and streaks are tested against 2,000 reshuffled histories.
       </PageHead>
+
       <div className="stack">
-        <Card title="Recent results vs expected range" sub="out-of-sample: built only from the decisions before the window">
-          <div className="controls" style={{ marginBottom: 14 }}>
-            <NumField label="Recent window K (decisions)" value={K} min={10} step={5} width={90} onCommit={v => api.setSettings({ recentK: Math.round(v) }).then(reload)} />
+        <div className="hero-kpis cols-4">
+          <div className="kpi kpi-accent">
+            <div className="l">Last {K} decisions</div>
+            <div className={'v ' + (norm ? cls(norm.actual[K]) : 'muted')}>{norm ? fR(norm.actual[K], 1) : `${rs.length}/${K + 20}`}</div>
+            <div className="d">{norm ? `${norm.pct.toFixed(0)}th pct · exp ${fR(norm.p5[K], 1)} to ${fR(norm.p95[K], 1)}` : `needs ${K + 20} decisions`}</div>
           </div>
+          <div className="kpi">
+            <div className="l">Current drawdown</div>
+            <div className={'v ' + (ord?.curDD > 0 ? 'neg' : 'pos')}>{ord ? fR(-ord.curDD, 1) : '—'}</div>
+            <div className="d">{ord ? `${ord.curPct.toFixed(0)}th percentile of max DDs` : ''}</div>
+          </div>
+          <div className="kpi">
+            <div className="l">Max drawdown seen</div>
+            <div className={'v ' + (ord && lab(ord.ddPct)[1] === 'neg' ? 'neg' : '')}>{ord ? fR(-ord.maxDD, 1) : '—'}</div>
+            <div className="d">{ord ? `${ord.ddPct.toFixed(0)}th pct · exp ${ord.dd5.toFixed(1)}–${ord.dd95.toFixed(1)}R` : ''}</div>
+          </div>
+          <div className="kpi">
+            <div className="l">Longest losing streak</div>
+            <div className={'v ' + (ord && lab(ord.stPct)[1] === 'neg' ? 'neg' : '')}>{ord ? `${ord.maxLoss}` : '—'}</div>
+            <div className="d">{ord ? `${lab(ord.stPct)[0]} · exp ${ord.st5.toFixed(0)}–${ord.st95.toFixed(0)} · n=${rs.length}` : ''}</div>
+          </div>
+        </div>
+
+        <Card
+          title="Recent results vs expected range"
+          sub={(
+            <div className="head-right">
+              <span>{norm ? `built from ${norm.baseN} prior decisions · 2,000 paths` : `needs ${K + 20} decisions`}</span>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span className="muted">Window K</span>
+                <NumField value={K} min={10} step={5} width={72} onCommit={v => api.setSettings({ recentK: Math.round(v) }).then(reload)} />
+              </div>
+            </div>
+          )}
+        >
           {norm ? (
             <>
-              <Tiles>
-                <Tile l={`Last ${K} decisions`} v={<span className={'verdict ' + recLab[1]}>{recLab[0]}</span>} d={`${fR(norm.actual[K], 1)} · ${norm.pct.toFixed(0)}th percentile`} />
-                <Tile l="Expected median" v={fR(norm.p50[K], 1)} d={`90% range ${fR(norm.p5[K], 1)} to ${fR(norm.p95[K], 1)}`} />
-                <Tile l="Built from" v={`${norm.baseN} decisions`} d="2,000 bootstrap paths" />
-              </Tiles>
-              <div className="subhead">Your last {K} decisions (line) against 2,000 paths built from the decisions before them (bands)</div>
-              <ChartView config={fanCfg} height={340} />
+              <div className="subhead" style={{ marginTop: 0 }}>Your last {K} decisions (line) against 2,000 out-of-sample paths (50% and 90% bands)</div>
+              <ChartView config={fanCfg} height={320} />
               <div className="implic">
-                {norm.verdict === 'below' && <>Your last {K} decisions landed at the <b>{norm.pct.toFixed(0)}th percentile</b>, below the expected range: recent performance is unusually poor relative to the prior distribution <Certain />. This warrants investigation for possible edge decay, execution deterioration, or a change in market conditions <Inference />. The execution section is the place to start.</>}
-                {norm.verdict === 'above' && <>Your last {K} decisions did better than 95% of what your earlier trades predict <Certain />. Runs this strong usually fade <Inference />, so don't raise size because of them.</>}
-                {norm.verdict === 'normal' && <>Your last {K} decisions landed at the <b>{norm.pct.toFixed(0)}th percentile</b> of what your earlier trades predict, inside the normal range <Certain />. A result like this is what the edge produces by chance, so it's no reason to change the method <Inference />.</>}
+                {norm.verdict === 'below' && <>Your last {K} decisions landed at the <b>{norm.pct.toFixed(0)}th percentile</b>, below the expected range: recent performance is unusually poor relative to the prior distribution <Certain />. Investigate execution, slippage, or regime shifts <Inference />.</>}
+                {norm.verdict === 'above' && <>Your last {K} decisions did better than 95% of what your earlier trades predict <Certain />. Hot runs usually mean-revert <Inference />, so do not raise size based on them.</>}
+                {norm.verdict === 'normal' && <>Your last {K} decisions landed at the <b>{norm.pct.toFixed(0)}th percentile</b>, inside the normal range <Certain />. This is normal variance for the edge — no reason to change the method <Inference />.</>}
               </div>
             </>
-          ) : <Empty>Needs {K + 20} decisions: {K} in the window and at least 20 before it.</Empty>}
+          ) : <Empty>Needs {K + 20} decisions: {K} in the window and at least 20 before it ({rs.length} so far).</Empty>}
         </Card>
 
-        <Card title="Drawdowns and streaks" sub="your actual history vs 2,000 reshuffled histories">
-          {ord && (
-            <>
-              <Tiles>
-                <Tile l="Max drawdown" v={fR(-ord.maxDD, 1)} c={lab(ord.ddPct)[1] === 'neg' ? 'neg' : ''} d={`${lab(ord.ddPct)[0]} · ${ord.ddPct.toFixed(0)}th pct · expected ${ord.dd5.toFixed(1)}–${ord.dd95.toFixed(1)}R`} />
-                <Tile l="Current drawdown" v={fR(-ord.curDD, 1)} d={`${ord.curPct.toFixed(0)}th percentile of max drawdowns`} />
-                <Tile l="Longest losing streak" v={`${ord.maxLoss} decisions`} c={lab(ord.stPct)[1] === 'neg' ? 'neg' : ''} d={`${lab(ord.stPct)[0]} · ${ord.stPct.toFixed(0)}th pct · expected ${ord.st5.toFixed(0)}–${ord.st95.toFixed(0)}`} />
-              </Tiles>
-              <div className="implic">
-                These tests use the order of trades, not their total, so they're valid on the full history.{' '}
-                {ord.ddPct > 95 || ord.stPct > 95
-                  ? <>Your {ord.ddPct > 95 && ord.stPct > 95 ? 'max drawdown and longest losing streak are' : ord.ddPct > 95 ? 'max drawdown is' : 'longest losing streak is'} above the 95th percentile: losses are clustering unusually strongly relative to the prior trade distribution <Certain />. This is a warning signal for possible edge decay or execution deterioration, not proof of either <Inference />.</>
-                  : <>Both are within the 95th percentile, so losses are not clustering unusually <Certain />. Above it, losses would be clustering unusually strongly relative to the prior trade distribution: a warning signal for possible edge decay or execution deterioration, not proof of either.</>}
-              </div>
-            </>
+        {ord && (
+          <Card title="Drawdown and streak clustering check" sub={`actual order vs 2,000 reshuffles · n=${rs.length}`}>
+            <Tiles>
+              <Tile l="Max drawdown" v={fR(-ord.maxDD, 1)} c={lab(ord.ddPct)[1] === 'neg' ? 'neg' : ''} d={`${lab(ord.ddPct)[0]} · ${ord.ddPct.toFixed(0)}th pct · exp ${ord.dd5.toFixed(1)}–${ord.dd95.toFixed(1)}R`} />
+              <Tile l="Current drawdown" v={fR(-ord.curDD, 1)} d={`${ord.curPct.toFixed(0)}th percentile of max drawdowns`} />
+              <Tile l="Longest losing streak" v={`${ord.maxLoss} decisions`} c={lab(ord.stPct)[1] === 'neg' ? 'neg' : ''} d={`${lab(ord.stPct)[0]} · ${ord.stPct.toFixed(0)}th pct · exp ${ord.st5.toFixed(0)}–${ord.st95.toFixed(0)}`} />
+            </Tiles>
+            <div className="implic">
+              {ord.ddPct > 95 || ord.stPct > 95
+                ? <>Your {ord.ddPct > 95 && ord.stPct > 95 ? 'max drawdown and longest losing streak are' : ord.ddPct > 95 ? 'max drawdown is' : 'longest losing streak is'} above the 95th percentile: losses are clustering unusually strongly relative to the prior trade distribution <Certain />. Treat as a warning signal to check execution or regime <Inference />.</>
+                : <>Both drawdown and streak sit inside the 95th percentile, so losses are not clustering unusually <Certain />.</>}
+            </div>
+          </Card>
+        )}
+
+        <Card
+          title="Range of future outcomes (Monte Carlo)"
+          sub={(
+            <div className="tab-bar">
+              {[['paths', 'Paths & Summary'], ['metrics', 'Metric Ranges (9)'], ['samples', '5 Sample Runs']].map(([k, lbl]) => (
+                <button key={k} className={'tab-btn' + (mcTab === k ? ' on' : '')} onClick={() => setMcTab(k)}>{lbl}</button>
+              ))}
+            </div>
           )}
-        </Card>
-
-        <Card title="Range of outcomes" sub="Monte Carlo, bootstrapped from all your R outcomes">
+        >
           <div className="controls">
-            <NumField label="Starting capital ($)" value={mc.capital} step={1000} min={100} width={120} onCommit={v => setMc(p => ({ ...p, capital: v }))} />
-            <NumField label="Risk per trade (%)" value={mc.riskPct} step={0.05} min={0.01} width={90} onCommit={v => setMc(p => ({ ...p, riskPct: v }))} />
-            <NumField label="Trades per run" value={mc.trades} step={10} min={10} max={2000} width={90} onCommit={v => setMc(p => ({ ...p, trades: Math.round(v) }))} />
-            <NumField label="Simulations" value={mc.sims} step={100} min={100} max={5000} width={90} onCommit={v => setMc(p => ({ ...p, sims: Math.round(v) }))} />
-            <button className="btn" onClick={() => run(mc)}>Run simulation</button>
+            <NumField label="Starting capital ($)" value={mc.capital} step={1000} min={100} width={115} onCommit={v => setMc(p => ({ ...p, capital: v }))} />
+            <NumField label="Risk / trade (%)" value={mc.riskPct} step={0.05} min={0.01} width={85} onCommit={v => setMc(p => ({ ...p, riskPct: v }))} />
+            <NumField label="Trades / run" value={mc.trades} step={10} min={10} max={2000} width={85} onCommit={v => setMc(p => ({ ...p, trades: Math.round(v) }))} />
+            <NumField label="Simulations" value={mc.sims} step={100} min={100} max={5000} width={85} onCommit={v => setMc(p => ({ ...p, sims: Math.round(v) }))} />
+            <button className="btn small" onClick={() => run(mc)}>Run simulation</button>
           </div>
-          {mcRes && (
+
+          {mcRes && mcTab === 'paths' && (
             <>
               <div className="grid2">
-                <div className="card inset"><div className="subhead">40 sample paths, with <span className="pos">best</span>, <span className="mid">median</span> and <span className="neg">worst</span> of {mcRes.sims} runs at {fPct(mcRes.riskPct, 2)}</div><ChartView config={mcEqCfg} height={320} /></div>
+                <div className="card inset"><div className="subhead">40 sample paths · <span className="pos">best</span>, <span className="mid">median</span>, <span className="neg">worst</span> of {mcRes.sims} runs</div><ChartView config={mcEqCfg} height={290} /></div>
                 <div className="card inset">
                   <div className="kv" style={{ gridTemplateColumns: '1fr auto', rowGap: 11 }}>
                     <div className="k">Probability of profit</div><div className={mcRes.probProfit >= 50 ? 'pos' : 'neg'}>{fPct(mcRes.probProfit)}</div>
@@ -133,25 +175,31 @@ export default function Normality({ m, reload }) {
                 </div>
               </div>
               <div className="subhead">Final capital distribution</div>
-              <ChartView config={mcDistCfg} height={180} />
-              <div className="subhead" style={{ marginTop: 24 }}>Each metric across all {mcRes.sims.toLocaleString('en-US')} runs</div>
-              <div className="note" style={{ marginBottom: 6 }}>
-                Every run reshuffles your {rs.length} closed decisions into {mcRes.trades} trades at {fPct(mcRes.riskPct, 2)} risk per trade. The runs treat
-                your past results as the true edge; with {rs.length} decisions that edge is itself uncertain, so real outcomes can spread wider than shown <Inference />.
-                {rs.length < m.settings.minSample && <span className="warn"> Fewer than {m.settings.minSample} decisions: read these as rough illustrations, not estimates.</span>}
+              <ChartView config={mcDistCfg} height={175} />
+            </>
+          )}
+
+          {mcRes && mcTab === 'metrics' && (
+            <>
+              <div className="note" style={{ marginBottom: 8 }}>
+                Every run reshuffles your {rs.length} closed decisions into {mcRes.trades} trades at {fPct(mcRes.riskPct, 2)} risk per trade. Because the true edge on {rs.length} trades is itself uncertain, real outcomes can spread wider than shown <Inference />.
+                {rs.length < m.settings.minSample && <span className="warn"> Fewer than {m.settings.minSample} decisions: treat as rough illustrations.</span>}
               </div>
               <McLegend />
               <McMetrics res={mcRes} n={rs.length} />
-              <div className="subhead" style={{ marginTop: 22 }}>Five whole runs side by side, ranked by final capital</div>
-              <div className="note">Each column is one run, so its numbers belong together. That is why they differ from the per-metric ranges above: the run with the 5th-percentile final capital need not have the 5th-percentile drawdown.</div>
-              <div className="scroll" style={{ marginTop: 10 }}>
+            </>
+          )}
+
+          {mcRes && mcTab === 'samples' && (
+            <>
+              <div className="note" style={{ marginBottom: 10 }}>Each column is one single simulated run ranked by final capital. Sharpe and Sortino are per trade.</div>
+              <div className="scroll">
                 <table>
                   <thead><tr><th>Metric</th><th className="num neg">Worst run</th><th className="num">5th pct</th><th className="num mid">Median</th><th className="num">95th pct</th><th className="num pos">Best run</th></tr></thead>
                   <tbody>{rows.map(([l, fn]) => <tr key={l}><td className="muted">{l}</td>{mcRes.cols.map((r, i) => <td key={i} className="num">{fn(r)}</td>)}</tr>)}</tbody>
                 </table>
               </div>
-              <div className="implic">Same edge, same sizing, different luck: the gap between runs comes only from the order of the trades. Best and worst are single extreme runs that change on every re-run; the 5th–95th percentile columns are the reliable comparison.</div>
-              <div className="note" style={{ marginTop: 10 }}>Columns are runs ranked by final capital. Sharpe and Sortino are per trade, not annualised. Simulated one trade at a time.</div>
+              <div className="implic">Same edge, same sizing, different order: use the 5th–95th percentile columns rather than the single best/worst extremes <Inference />.</div>
             </>
           )}
         </Card>

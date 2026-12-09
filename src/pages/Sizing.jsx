@@ -3,7 +3,7 @@ import { growthPerTrade, medianDD, mean } from '../../shared/stats.js';
 import { exposureLegs } from '../../shared/symbols.js';
 import { decisionRisk, concurrency } from '../../shared/decisions.js';
 import { fR, fPct, fDate, cls, accountLabel, plural, isNum, api } from '../lib.js';
-import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain } from '../components/ui.jsx';
+import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain, VerdictBadge, ProgressBar, DetailsCard } from '../components/ui.jsx';
 
 export default function Sizing({ m, reload, setPage }) {
   const c = useColors();
@@ -97,110 +97,181 @@ export default function Sizing({ m, reload, setPage }) {
   }), [hist, N, c]);
 
   const change = m.prevRec && rs.length ? rec.perTrade - m.prevRec.perTrade : NaN;
+  const maxOpenRisk = live.length ? Math.max(0, ...live.map(x => x.risk)) : 0;
+  const anyOver = live.some(x => x.ideas > N || x.risk > rec.budget * 1.0001);
 
   return (
     <>
-      <PageHead title="Am I using my edge efficiently?">
-        Sizing from the cautious end of the Kelly range: half of cautious Kelly is the total risk budget per account, divided by N, the most trades you hold at once.
-        Recommendations use your closed decisions from the date below (all of them when none is set), whatever the filter on other pages.
+      <PageHead
+        title="Am I using my edge efficiently?"
+        right={(
+          <VerdictBadge
+            cls={rec.confirmed ? 'pos' : 'mid'}
+            label={rec.confirmed ? `Recommended ${fPct(rec.perTrade, 2)}/trade` : `Test size ${fPct(rec.perTrade, 2)}/trade`}
+            tag="inference"
+          />
+        )}
+      >
+        Sizing from the cautious end of the Kelly range: half of cautious Kelly is the total risk budget per account, divided by N, the most trades held at once.
+        Recommendations use closed decisions from the start date below, regardless of the global filter.
       </PageHead>
+
       <div className="stack">
-        <Card title="Sizing rule" sub="half of cautious Kelly ÷ N, per account">
-          <div className="controls" style={{ marginBottom: 6 }}>
-            <NumField label="Max concurrent trades per account (N)" value={N} min={1} step={1} width={90} onCommit={v => api.setSettings({ N: Math.round(v) }).then(reload)} />
-            <NumField label="Test size while edge unconfirmed (%)" value={m.settings.testSize} min={0.01} step={0.05} width={90} onCommit={v => api.setSettings({ testSize: v }).then(reload)} />
+        <div className="card toolbar-card">
+          <div className="controls">
+            <NumField label="Max concurrent (N)" value={N} min={1} step={1} width={84} onCommit={v => api.setSettings({ N: Math.round(v) }).then(reload)} />
+            <NumField label="Test size (%)" value={m.settings.testSize} min={0.01} step={0.05} width={84} onCommit={v => api.setSettings({ testSize: v }).then(reload)} />
             <div className="field">
               <label>Use decisions from</label>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <input className="input" type="date" value={m.settings.sizingFrom || ''} max={new Date().toISOString().slice(0, 10)} style={{ width: 150 }}
+                <input className="input" type="date" value={m.settings.sizingFrom || ''} max={new Date().toISOString().slice(0, 10)} style={{ width: 145 }}
                   onChange={e => api.setSettings({ sizingFrom: e.target.value }).then(reload)} />
                 {m.settings.sizingFrom && <button className="link" onClick={() => api.setSettings({ sizingFrom: '' }).then(reload)}>all trades</button>}
               </div>
             </div>
           </div>
-          <div className="note" style={{ marginBottom: 14 }}>
+          <div className="note" style={{ maxWidth: 420 }}>
             {m.sizedFrom != null
-              ? <>{plural(rs.length, 'closed decision')} from {fDate(m.sizedFrom)} (of {m.allDecisionCount}); earlier ones are left out of the recommendation.</>
-              : <>All {plural(rs.length, 'closed decision')}. To leave out a learning period or an older version of your method, pick the date it starts from.</>}
-            {' '}This recommendation is the one used everywhere: the sidebar's risk per trade, the entry prompt's warning, the planned risk stored on new trades, Returns, Risk of ruin, the account flip's odds and Ask AI.
-            {m.sizedFrom != null && rs.length < m.settings.minSample && <span style={{ color: 'var(--gold)' }}> Only {rs.length} since then, under the minimum of {m.settings.minSample}: too few to confirm an edge, so expect the test size.</span>}
+              ? <>{plural(rs.length, 'closed decision')} from {fDate(m.sizedFrom)} (of {m.allDecisionCount}).</>
+              : <>All {plural(rs.length, 'closed decision')}.</>}
+            {m.sizedFrom != null && rs.length < m.settings.minSample && <span className="warn"> Under min sample ({m.settings.minSample}): test size applies.</span>}
           </div>
-          <Tiles big>
-            <Tile l="Full Kelly (point)" v={fPct(rec.kPoint, 1)} d={`90% range ${fPct(rec.kLo, 1)}–${fPct(rec.kHi, 1)}`} />
-            <Tile l="Cautious Kelly" v={fPct(rec.kLo, 1)} d="low end of that range" />
-            <Tile l="Total risk budget" v={fPct(rec.budget, 2)} d={rec.confirmed ? 'half of cautious Kelly' : `test size × N`} />
-            <Tile l="Risk per trade" v={<span style={{ color: 'var(--gold)' }}>{fPct(rec.perTrade, 2)}</span>} d={rec.confirmed ? `budget ÷ ${N}` : 'test size: edge not confirmed'} />
-            <Tile l="Change since last month" v={isNum(change) ? (change >= 0 ? '+' : '−') + Math.abs(change).toFixed(2) + ' pts' : '—'} d={m.prevRec ? `was ${fPct(m.prevRec.perTrade, 2)}` : ''} />
-            <Tile l="Your measured risk" v={measured ? fPct(measured.avg, 2) : '—'} c={measured && measured.avg > rec.perTrade * 1.1 ? 'neg' : ''} d={measured ? `average of last ${measured.n} EA trades` : 'from EA trades'} />
-          </Tiles>
-          {!rec.confirmed && <div className="implic">The low end of your Kelly range is zero, because the edge isn't confirmed yet. Kelly can't size a bet that might have no edge, so the journal recommends a fixed <b>test size of {fPct(rec.perTrade, 2)}</b> per trade until it is <Certain />. The curves below show what each level would do <i>if</i> the current average held <Inference />.</div>}
-        </Card>
+        </div>
+
+        <div className="hero-kpis cols-4">
+          <div className="kpi kpi-accent">
+            <div className="l">Risk per trade</div>
+            <div className={'v ' + (rec.confirmed ? 'pos' : 'mid')}>{fPct(rec.perTrade, 2)}</div>
+            <div className="d">
+              {rec.confirmed ? `budget ÷ ${N}` : 'test size (edge unconfirmed)'}
+              {isNum(change) ? ` · ${(change >= 0 ? '+' : '−') + Math.abs(change).toFixed(2)} pts vs last mo` : ''}
+            </div>
+          </div>
+          <div className="kpi">
+            <div className="l">Total risk budget</div>
+            <div className="v">{fPct(rec.budget, 2)}</div>
+            <div className="d">
+              {rec.confirmed ? `half of cautious ${fPct(rec.kLo, 1)} · full ${fPct(rec.kPoint, 1)}` : `test size × ${N} slots · full Kelly ${fPct(rec.kPoint, 1)}`}
+            </div>
+          </div>
+          <div className="kpi">
+            <div className="l">Live open exposure</div>
+            <div className={'v ' + (anyOver ? 'neg' : openDecisions.length ? 'pos' : '')}>{fPct(maxOpenRisk, 2)}</div>
+            <ProgressBar value={maxOpenRisk} max={rec.budget || 1} tone={anyOver ? 'neg' : 'pos'} />
+            <div className="d">{plural(openDecisions.length, 'open decision')} · peak account vs {fPct(rec.budget, 2)}</div>
+          </div>
+          <div className="kpi">
+            <div className="l">Measured risk (recent)</div>
+            <div className={'v ' + (measured && measured.avg > rec.perTrade * 1.1 ? 'neg' : '')}>{measured ? fPct(measured.avg, 2) : '—'}</div>
+            <div className="d">{measured ? `avg of last ${measured.n} EA trades · n=${rs.length} sized` : `from EA trades · n=${rs.length} sized`}</div>
+          </div>
+        </div>
+
+        {!rec.confirmed && (
+          <Card>
+            <div className="implic" style={{ marginTop: 0, paddingTop: 0, borderTop: 'none' }}>
+              The low end of your Kelly range is zero because the edge isn't confirmed yet on {plural(rs.length, 'decision')}. Kelly can't size a bet that might have no edge, so Ledger recommends a fixed <b>test size of {fPct(rec.perTrade, 2)}</b> per trade <Certain />. The curves below show what each risk level would produce <i>if</i> the current average held <Inference />.
+            </div>
+          </Card>
+        )}
 
         <Card title="Growth vs drawdown" sub="bootstrapped from your R outcomes, trades taken one at a time">
           {curves ? (
             <div className="two">
-              <div className="card inset"><div className="subhead">Expected growth per 100 trades (%)</div><ChartView config={gCfg} height={260} /></div>
-              <div className="card inset"><div className="subhead">Median max drawdown per 100 trades (%)</div><ChartView config={dCfg} height={260} /></div>
+              <div className="card inset"><div className="subhead">Expected growth per 100 trades (%)</div><ChartView config={gCfg} height={250} /></div>
+              <div className="card inset"><div className="subhead">Median max drawdown per 100 trades (%)</div><ChartView config={dCfg} height={250} /></div>
             </div>
           ) : <Empty>Needs at least 5 closed decisions with R.</Empty>}
           {summary && (
             <div className="implic">
-              Holding one trade at <b>{fPct(rec.perTrade, 2)}</b> captures about <b>{summary.share1.toFixed(0)}%</b> of the growth rate full Kelly would give, with a median max drawdown of about <b>{summary.dd1.toFixed(1)}%</b> per 100 trades.
-              With all {N} slots filled, exposure is the full budget of {fPct(rec.halfK, 2)}: about <b>{summary.shareN.toFixed(0)}%</b> of full-Kelly growth, median drawdown about <b>{summary.ddN.toFixed(1)}%</b>.
-              Both assume trades are independent <Inference />; correlated trades held together behave like one larger bet, which is why N divides the budget.
+              Holding one trade at <b>{fPct(rec.perTrade, 2)}</b> captures about <b>{summary.share1.toFixed(0)}%</b> of full-Kelly growth, with a median max drawdown of about <b>{summary.dd1.toFixed(1)}%</b> per 100 trades.
+              With all {N} slots filled ({fPct(rec.halfK, 2)} total), expected growth is <b>{summary.shareN.toFixed(0)}%</b> of full Kelly and median drawdown is <b>{summary.ddN.toFixed(1)}%</b> <Inference />.
               {measured && measured.avg > rec.perTrade * 1.1 ? ' Your measured risk per trade is above the recommendation, so real drawdowns will run deeper than shown.' : ''}
             </div>
           )}
-          {curves && <div className="note" style={{ marginTop: 10 }}>The chance of ruin and of each drawdown depth, at any risk per trade: <button className="link" onClick={() => setPage('ruin')}>Risk of ruin & drawdown</button></div>}
+          {curves && <div className="note" style={{ marginTop: 10 }}>See exact chance of ruin and drawdown depths: <button className="link" onClick={() => setPage('ruin')}>Risk of ruin &amp; drawdown →</button></div>}
         </Card>
 
-        <Card title="Concurrent exposure now" sub="per account · risk is a % of each account">
-          {live.length === 0 ? <div className="note">No accounts yet.</div> : (
-            <div className="scroll">
-              <table>
-                <thead><tr><th>Account</th><th className="num">Open trades</th><th className="num">Max (N)</th><th className="num">Open risk</th><th className="num">Budget</th><th>Status</th></tr></thead>
-                <tbody>{live.map(({ a, open, ideas, risk }) => {
-                  const overN = ideas > N, overB = risk > rec.budget * 1.0001;
-                  return (<tr key={a.id}><td>{accountLabel(a)}</td><td className={'num ' + (overN ? 'neg' : '')} title={ideas !== open.length ? `${open.length} fills` : undefined}>{ideas}</td><td className="num">{N}</td>
-                    <td className={'num ' + (overB ? 'neg' : '')}>{fPct(risk, 2)}</td><td className="num">{fPct(rec.budget, 2)}</td>
-                    <td>{overN || overB ? <span className="neg">over {overN ? 'N' : 'budget'}</span> : open.length ? <span className="pos">within limits</span> : <span className="muted">flat</span>}</td></tr>);
-                })}</tbody>
+        <div className="two">
+          <Card title="Concurrent exposure by account" sub="live % of each account vs budget">
+            {live.length === 0 ? <div className="note">No accounts yet.</div> : (
+              <div className="scroll">
+                <table>
+                  <thead><tr><th>Account</th><th className="num">Open</th><th className="num">Risk</th><th style={{ minWidth: 90 }}>Budget</th><th>Status</th></tr></thead>
+                  <tbody>{live.map(({ a, open, ideas, risk }) => {
+                    const overN = ideas > N, overB = risk > rec.budget * 1.0001;
+                    return (
+                      <tr key={a.id}>
+                        <td>{accountLabel(a)}</td>
+                        <td className={'num ' + (overN ? 'neg' : '')} title={ideas !== open.length ? `${open.length} fills` : undefined}>{ideas}/{N}</td>
+                        <td className={'num ' + (overB ? 'neg' : '')}>{fPct(risk, 2)}</td>
+                        <td><ProgressBar value={risk} max={rec.budget || 1} tone={overN || overB ? 'neg' : open.length ? 'pos' : 'muted'} /></td>
+                        <td>{overN || overB ? <span className="neg">over {overN ? 'N' : 'budget'}</span> : open.length ? <span className="pos">within limits</span> : <span className="muted">flat</span>}</td>
+                      </tr>
+                    );
+                  })}</tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+
+          <Card title="Stacked currency & idea exposure" sub="correlated directional bets open now">
+            <div className="subhead" style={{ marginTop: 0 }}>By currency leg</div>
+            {legs.length === 0 ? <div className="note">No open positions right now.</div> : (
+              <table className="mini">
+                <thead><tr><th>Exposure</th><th>From open ideas</th><th className="num">Risk</th></tr></thead>
+                <tbody>{legs.map(l => (
+                  <tr key={l.ccy + l.sign}>
+                    <td>
+                      <span className={l.items.length > 1 ? 'warn' : ''}>{l.sign > 0 ? 'long' : 'short'} {l.ccy}</span>
+                      {l.items.length > 1 && <span className="flag" style={{ marginLeft: 6 }}>×{l.items.length}</span>}
+                    </td>
+                    <td style={{ whiteSpace: 'normal' }}>{l.items.join(', ')}</td>
+                    <td className="num">{fPct(l.risk, 2)}</td>
+                  </tr>
+                ))}</tbody>
               </table>
-            </div>
-          )}
-          <div className="two" style={{ marginTop: 16 }}>
-            <div>
-              <div className="subhead">Stacked currency exposure (open decisions)</div>
-              {legs.length === 0 ? <div className="note">Nothing open.</div> : (
-                <table className="mini"><thead><tr><th>Exposure</th><th>From</th><th className="num">Risk</th></tr></thead>
-                  <tbody>{legs.map(l => (
-                    <tr key={l.ccy + l.sign}><td className={l.items.length > 1 ? 'warn' : ''}>{l.sign > 0 ? 'long' : 'short'} {l.ccy}{l.items.length > 1 ? ` ×${l.items.length}` : ''}</td>
-                      <td style={{ whiteSpace: 'normal' }}>{l.items.join(', ')}</td><td className="num">{fPct(l.risk, 2)}</td></tr>))}</tbody></table>
-              )}
-            </div>
-            <div>
-              <div className="subhead">Open trade decisions across accounts (one idea = one exposure)</div>
-              {openDecisions.length === 0 ? <div className="note">Nothing open.</div> : (
-                <table><thead><tr><th>Idea</th><th>Accounts</th><th className="num">Max risk</th></tr></thead>
-                  <tbody>{openDecisions.map(f => (
-                    <tr key={f[0].id}><td><span className={'dir ' + f[0].direction}>{f[0].direction}</span> {f[0].symbol_norm}</td>
-                      <td style={{ whiteSpace: 'normal' }}>{[...new Set(f.map(x => accountLabel(m.acctById.get(x.account_id))))].join(', ')}</td>
-                      <td className="num">{fPct(decisionRisk(f), 2)}</td></tr>))}</tbody></table>
-              )}
-            </div>
-          </div>
-        </Card>
+            )}
+            <div className="subhead">Open decisions (one idea = one exposure)</div>
+            {openDecisions.length === 0 ? <div className="note">Nothing open.</div> : (
+              <table>
+                <thead><tr><th>Idea</th><th>Accounts</th><th className="num">Max risk</th></tr></thead>
+                <tbody>{openDecisions.map(f => (
+                  <tr key={f[0].id}>
+                    <td><span className={'dir ' + f[0].direction}>{f[0].direction}</span> {f[0].symbol_norm}</td>
+                    <td style={{ whiteSpace: 'normal' }}>{[...new Set(f.map(x => accountLabel(m.acctById.get(x.account_id))))].join(', ')}</td>
+                    <td className="num">{fPct(decisionRisk(f), 2)}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            )}
+          </Card>
+        </div>
 
-        <Card title="Concurrent exposure history" sub="Kelly assumes one bet at a time">
+        <Card title="Concurrent exposure history" sub="Kelly assumes independent bets">
           <Tiles>
-            <Tile l="Most trades open at once" v={hist.peakCount} c={hist.peakCount > N ? 'neg' : 'pos'} d="on one account" />
+            <Tile l="Most open at once" v={hist.peakCount} c={hist.peakCount > N ? 'neg' : 'pos'} d="on one account" />
             <Tile l="Peak open risk" v={fPct(hist.peakRisk, 2)} c={hist.peakRisk > rec.budget ? 'neg' : ''} d="sum of actual risk, one account" />
             <Tile l="Days over N (last 90)" v={hist.overDays} c={hist.overDays ? 'neg' : ''} />
-            <Tile l="Trades taken over N" v={hist.overN ? fR(hist.overR) : '—'} c={cls(hist.overR)} d={`${plural(hist.overN, 'trade')}, average R`} />
+            <Tile l="Trades taken over N" v={hist.overN ? fR(hist.overR) : '—'} c={cls(hist.overR)} d={`${plural(hist.overN, 'trade')}, avg R`} />
           </Tiles>
           <div className="subhead">Most trades open at once per day, last 90 days — red where N was exceeded</div>
           <ChartView config={histCfg} height={190} />
         </Card>
+
+        <DetailsCard
+          title="Full sizing numbers & how Kelly applies"
+          preview={`Cautious Kelly ${fPct(rec.kLo, 1)} · 90% range ${fPct(rec.kLo, 1)}–${fPct(rec.kHi, 1)} · used across Ledger`}
+        >
+          <Tiles>
+            <Tile l="Full Kelly (point)" v={fPct(rec.kPoint, 1)} d={`90% range ${fPct(rec.kLo, 1)}–${fPct(rec.kHi, 1)}`} />
+            <Tile l="Cautious Kelly" v={fPct(rec.kLo, 1)} d="low end of 90% range" />
+            <Tile l="Recommended / trade" v={fPct(rec.perTrade, 2)} c={rec.confirmed ? 'pos' : 'mid'} d={rec.confirmed ? `half of cautious ÷ ${N}` : 'fixed test size'} />
+          </Tiles>
+          <div className="note">
+            This recommendation powers the sidebar readout, entry prompt warning, planned risk saved on new trades, Returns, Risk of ruin, account flip odds, and Ask AI. Correlated trades held together behave like one larger bet — use the stacked currency table above to avoid unknowingly doubling a bet. <Inference />
+          </div>
+        </DetailsCard>
       </div>
     </>
   );

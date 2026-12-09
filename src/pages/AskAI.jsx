@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useReducer } from 'react';
 import { api } from '../lib.js';
-import { Card, PageHead } from '../components/ui.jsx';
+import { Card, PageHead, VerdictBadge } from '../components/ui.jsx';
 import { renderMarkdown } from '../components/markdown.js';
 
 // The conversation lives at module level so it survives switching screens while an answer is running.
@@ -31,12 +31,35 @@ function toolText(t) {
   return (TOOL_LABEL[t.name] || t.name) + (parts.length ? ` (${parts.join('; ')})` : '');
 }
 
-const EXAMPLES = [
-  'How has my expectancy on H4 entries changed over the last 100 trades?',
-  'Which confirmation tags have enough data to say anything about edge?',
-  'Is my current drawdown normal for this edge?',
-  'Am I sizing to plan, and what is my recommended risk per trade now?',
-  'Do manual exits help or hurt compared with holding to plan?',
+const PROMPT_GROUPS = [
+  {
+    title: 'Edge & Setups',
+    items: [
+      'How has my expectancy on H4 entries changed over the last 100 trades?',
+      'Which confirmation tags have enough data to say anything about edge?',
+    ],
+  },
+  {
+    title: 'Execution & Rules',
+    items: [
+      'Do manual exits help or hurt compared with holding to plan?',
+      'Where did rule breaks cost me the most R recently?',
+    ],
+  },
+  {
+    title: 'Scanner & Rejections',
+    items: [
+      'Which rejected scanner alerts were the biggest missed opportunities vs good passes?',
+      'How do my taken scanner setups compare with the rejected ones?',
+    ],
+  },
+  {
+    title: 'Risk & Drawdown',
+    items: [
+      'Is my current drawdown normal for this edge?',
+      'Am I sizing to plan, and what is my recommended risk per trade now?',
+    ],
+  },
 ];
 
 async function run(kind, text) {
@@ -59,7 +82,6 @@ export default function AskAI({ m, setPage }) {
   const endRef = useRef(null);
   useEffect(() => { listen(); session.subs.add(rerender); return () => session.subs.delete(rerender); }, []);
   useEffect(() => { api.aiKeys().then(setKeys); }, [m.settings.aiProvider]);
-  // session lives outside React and re-renders this page through rerender; these values are read at each render
   useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [session.messages.length, session.live?.text, session.live?.tools.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const s = m.settings;
@@ -68,40 +90,60 @@ export default function AskAI({ m, setPage }) {
   const hasKey = keys && keys[provider];
   const send = () => { const t = q.trim(); if (!t || session.busy) return; setQ(''); run(null, t); };
   const total = session.messages.reduce((a, x) => a + (x.cost || 0), 0);
+  const providerName = provider === 'openai' ? 'OpenAI' : 'Anthropic';
 
   return (
     <>
-      <PageHead title="Ask AI" right={
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <span className="badge">{provider === 'openai' ? 'OpenAI' : 'Anthropic'} · {model}</span>
-          <button className="btn ghost small" disabled={session.busy || !session.messages.length}
-            onClick={() => { api.aiReset(session.id); session.id = newId(); session.messages = []; emit(); }}>New conversation</button>
-        </div>}>
-        Questions and reviews answered from the journal's own statistics, with sample sizes and confidence ranges. Read-only: the AI can look things up but never changes trades or settings.
+      <PageHead
+        title="Ask AI"
+        right={(
+          <div className="head-right">
+            {keys && !hasKey ? (
+              <VerdictBadge cls="mid" label={`Set up ${providerName} key`} onClick={() => setPage('settings')} />
+            ) : (
+              <VerdictBadge cls="pos" label={`${providerName} · ${model}`} />
+            )}
+            <button className="btn ghost small" disabled={session.busy || !session.messages.length}
+              onClick={() => { api.aiReset(session.id); session.id = newId(); session.messages = []; emit(); }}>New conversation</button>
+          </div>
+        )}
+      >
+        Questions and reviews answered from your journal's own numbers with sample sizes and 95% ranges. Read-only: never changes trades or settings.
       </PageHead>
 
       {keys && !hasKey ? (
         <Card><div className="empty">
           <b>Add an API key to start.</b><br />
-          The panel uses your own {provider === 'openai' ? 'OpenAI' : 'Anthropic'} API key, billed by the provider per use (light personal use is typically a few dollars a month).<br />
-          <button className="btn" style={{ marginTop: 14 }} onClick={() => setPage('settings')}>Open Settings → AI analysis</button>
-          <div className="note" style={{ marginTop: 14 }}>Prefer your Claude subscription? Turn on the Claude desktop connector in the same place and ask in the Claude app instead.</div>
+          The panel uses your own {providerName} API key, billed per use (light personal use is typically a few dollars a month).<br />
+          <button className="btn" style={{ marginTop: 14 }} onClick={() => setPage('settings')}>Open Settings → AI</button>
+          <div className="note" style={{ marginTop: 14 }}>Prefer your Claude subscription? Enable the Claude desktop connector in Settings → AI instead.</div>
         </div></Card>
       ) : (
         <div className="stack">
-          <Card>
+          <div className="card toolbar-card">
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-              <button className="btn" disabled={session.busy} onClick={() => run('weekly')}>Generate weekly review</button>
-              <button className="btn ghost" disabled={session.busy} onClick={() => run('monthly')}>Generate monthly review</button>
-              <span className="note" style={{ marginLeft: 'auto' }}>Shared: statistics and trade records{s.aiShareNotes ? ', notes' : ''}{s.aiShareScreenshots && provider === 'anthropic' ? ', screenshots' : ''}</span>
+              <button className="btn small" disabled={session.busy} onClick={() => run('weekly')}>Generate weekly review</button>
+              <button className="btn ghost small" disabled={session.busy} onClick={() => run('monthly')}>Generate monthly review</button>
             </div>
-          </Card>
+            <div className="note">
+              {m.allDecisionCount} decisions · notes {s.aiShareNotes ? 'shared' : 'off'} · screenshots {s.aiShareScreenshots && provider === 'anthropic' ? 'shared' : 'off'}
+            </div>
+          </div>
 
           <div className="chat">
             {session.messages.length === 0 && !session.busy && (
               <div className="chat-empty">
-                <div className="subhead">Try asking</div>
-                <div className="chips">{EXAMPLES.map(e => <span key={e} className="chip" onClick={() => run(null, e)}>{e}</span>)}</div>
+                <div className="subhead" style={{ marginTop: 0 }}>Start with a question</div>
+                <div className="prompt-grid">
+                  {PROMPT_GROUPS.map(g => (
+                    <div key={g.title} className="prompt-group">
+                      <div className="prompt-group-title">{g.title}</div>
+                      {g.items.map(item => (
+                        <button key={item} type="button" className="prompt-item" onClick={() => run(null, item)}>{item}</button>
+                      ))}
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
             {session.messages.map((msg, i) => msg.role === 'user' ? (
@@ -130,11 +172,11 @@ export default function AskAI({ m, setPage }) {
           </div>
 
           <div className="ask-box">
-            <textarea className="input" rows={2} value={q} placeholder="Ask about your edge, sizing, execution or equity curve…"
+            <textarea className="input" rows={2} value={q} placeholder="Ask about your edge, sizing, execution, alerts or equity curve…"
               onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || !e.shiftKey)) { e.preventDefault(); send(); } }} />
             <button className="btn" onClick={send} disabled={session.busy || !q.trim()}>Ask</button>
           </div>
-          <div className="note">Enter sends · Shift+Enter for a new line{total > 0 ? ` · this conversation ≈ $${total.toFixed(3)}` : ''} · analysis only, no trade signals</div>
+          <div className="note">Enter sends · Shift+Enter for new line{total > 0 ? ` · this chat ≈ $${total.toFixed(3)}` : ''} · analysis only, no trade signals</div>
         </div>
       )}
     </>

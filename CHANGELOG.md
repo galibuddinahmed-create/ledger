@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.22.0 — 2026-12-09
+- **Full-app UI & content upgrade across all 16 remaining pages:**
+  - **Shared design primitives:** consistent top-right `VerdictBadge` status pills, inline 95% confidence range bars (`MiniCI`), sample/budget progress bars (`ProgressBar`), collapsible `DetailsCard` drawers, compact toolbars, and tabbed cards across every page.
+  - **Four Questions (*Edge*, *Sizing*, *Execution*, *Normality*):** top KPI strips with live confidence & sample-progress bars, promoted rolling expectancy and tabbed slices on *Edge*, compact controls & stacked currency warnings on *Sizing*, side-by-side `Rules followed vs broken` and direct cost link on *Execution*, and tabbed Monte Carlo results on *Normality*.
+  - **Deeper Analysis (*Returns*, *Ruin*, *Compare*, *Costs*, *Patterns*, *Optional*, *Ask AI*):** *The short answer* moved to the top of *Ruin* (with glossary collapsible), cost/pace KPI strips at the top of *Costs* and *Returns*, tabbed families on *Patterns*, readiness progress bars on *Optional*, and grouped starter prompts on *Ask AI*.
+  - **Trades & App (*Rejected trades*, *Accounts*, *Trade review*, *Import*, *Settings*):** untagged-alerts shortcut and visual rejection-reason slice bars on *Rejected trades*, gradient balance + Equity/Drawdown toggle on *Accounts*, clickable incomplete-trades pill and daily summary strip on *Trade review*, highlight cards and MT5/CSV guides on *Import*, and a 6-tab *Settings* layout with live MT5 health status banner.
+
 ## 1.21.0 — 2026-12-09
 - **Overview dashboard redesign:**
   - **Edge verdict pill** in the top-right header (`Confirmed edge`, `Edge inconclusive`, `Negative edge`, or `Insufficient data`, with `<Certain />`).
