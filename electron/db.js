@@ -495,7 +495,7 @@ export class Store {
   }
   // Alerts the bridge still has to work out: no final result yet.
   alertsToTrack() {
-    return this.all(`SELECT a.alert_id, a.scanner, a.server, a.symbol, a.side, a.alert_utc, a.low, a.high FROM alerts a
+    return this.all(`SELECT a.alert_id, a.scanner, a.server, a.symbol, a.side, a.alert_utc, a.low, a.high, a.tf, a.candle_open_utc FROM alerts a
       LEFT JOIN alert_tracks t ON t.alert_id=a.alert_id WHERE t.status IS NULL OR t.status='tracking' ORDER BY a.alert_utc`);
   }
 

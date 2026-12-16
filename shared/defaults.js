@@ -10,7 +10,9 @@ export const DEFAULT_SETTINGS = {
   // scanner alerts (Rejected trades)
   alertsBeforeMin: 2,       // a trade opened up to this many minutes before an alert answers it
   alertsAfterMin: 30,       // ...or up to this many minutes after it
-  alertsStopBuffer: 2,      // what-if stop: points past the alert candle's low (BUY) / high (SELL)
+  alertsStopBuffer: 0,      // what-if stop: extra points past the stop wick (0 = exact wick)
+  alertsStopBars: 2,        // what-if stop: candles in swing high/low (1 = alert candle, 2 = alert + previous)
+  alertsStopSpread: true,   // what-if stop: add the instrument's live spread at entry to the stop
   alertsTarget: null,       // what-if target in stop distances; null = the typical target of Galib's own trades
   alertsAsk: true,          // ask why when a scanner alert's 30 minutes pass with no trade
   alertsWarn: true,         // notify when the scanner stops or MT5 runs an old copy of it

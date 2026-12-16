@@ -96,7 +96,11 @@ export default function Settings({ m, reload, toast, now }) {
                 <NumField value={s.alertsBeforeMin} min={0} max={60} step={1} width={90} suffix="min before" onCommit={v => save({ alertsBeforeMin: v })} /></Row>
               <Row t="...to" h="After this, an alert with no trade counts as rejected.">
                 <NumField value={s.alertsAfterMin} min={1} max={240} step={5} width={90} suffix="min after" onCommit={v => save({ alertsAfterMin: v })} /></Row>
-              <Row t="What-if stop" h="How far past the alert candle's low (buy) or high (sell) the what-if puts its stop, like yours. The MT5 bridge uses it for alerts it hasn't worked out yet.">
+              <Row t="What-if stop lookback" h="How many candles the what-if stop spans (1 = alert candle only, 2 = alert candle + previous candle). Applies to new alerts only.">
+                <NumField value={s.alertsStopBars ?? 2} min={1} max={5} step={1} width={90} suffix="candles" onCommit={v => save({ alertsStopBars: Math.max(1, Math.min(5, Math.round(v))) })} /></Row>
+              <Row t="Add spread to what-if stop" h="Adds the instrument's live spread at the entry tick past the swing low (buy) or high (sell). Applies to new alerts only.">
+                <label className="toggle"><input type="checkbox" checked={s.alertsStopSpread !== false} onChange={e => save({ alertsStopSpread: e.target.checked })} />{s.alertsStopSpread !== false ? 'On' : 'Off'}</label></Row>
+              <Row t="What-if stop buffer" h="Extra points past the swing low (buy) or high (sell), on top of any spread. The MT5 bridge uses it for new alerts.">
                 <NumField value={s.alertsStopBuffer} min={0} max={500} step={1} width={90} suffix="points" onCommit={v => save({ alertsStopBuffer: Math.round(v) })} /></Row>
               <Row t="Ask why when an alert isn't taken" h="When an alert's window above passes with no trade, a prompt asks for a reason and a screenshot (a Windows notification if Ledger is in the background).">
                 <label className="toggle"><input type="checkbox" checked={s.alertsAsk !== false} onChange={e => save({ alertsAsk: e.target.checked })} />{s.alertsAsk !== false ? 'On' : 'Off'}</label></Row>

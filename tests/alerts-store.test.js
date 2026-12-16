@@ -45,9 +45,9 @@ test('bridge hand-over: the watch list, alert_track events, a final result is ke
   fs.writeFileSync(s.file, HEAD + L1 + L2);
   s.w.poll();
   const watch = () => fs.readFileSync(path.join(s.bridgeDir, 'alert_watch.csv'), 'latin1');
-  assert.equal(watch(), 'alert_id,server,symbol,side,alert_utc_ms,low,high,buffer_points\r\n' +
-    `EURCHF-M30-202610260330,FusionMarkets-Demo,EURCHF,BUY,${Date.UTC(2026, 9, 26, 4)},0.92412,0.9245,2\r\n` +
-    `GBPCAD-M10-202610261100,FusionMarkets-Demo,GBPCAD,SELL,${Date.UTC(2026, 9, 26, 11, 10, 2)},1.87066,1.87167,2\r\n`);
+  assert.equal(watch(), 'alert_id,server,symbol,side,alert_utc_ms,low,high,buffer_points,tf,candle_open_utc_ms,stop_bars,add_spread\r\n' +
+    `EURCHF-M30-202610260330,FusionMarkets-Demo,EURCHF,BUY,${Date.UTC(2026, 9, 26, 4)},0.92412,0.9245,0,M30,${Date.UTC(2026, 9, 26, 3, 30)},2,1\r\n` +
+    `GBPCAD-M10-202610261100,FusionMarkets-Demo,GBPCAD,SELL,${Date.UTC(2026, 9, 26, 11, 10, 2)},1.87066,1.87167,0,M10,${Date.UTC(2026, 9, 26, 11, 0)},2,1\r\n`);
   const ing = new Ingestor(s.store);
   const ev = p => ing.handle({ v: 1, type: 'alert_track', account: { login: '10000001', server: 'FusionMarkets-Demo' }, position: { id: 'EURCHF-M30-202610260330', entry: 0.92451, stop: 0.9241, entry_time: 1, mfe_time: 2, until: 3, ...p } });
   ev({ status: 'tracking', mfe: 0.25, last: 0.1 });

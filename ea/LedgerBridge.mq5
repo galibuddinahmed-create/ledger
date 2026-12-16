@@ -20,11 +20,11 @@
 //+------------------------------------------------------------------+
 #property service
 #property copyright   "Ledger"
-#property version     "2.20"
+#property version     "2.30"
 #property description "Ledger trade journal bridge. Sends every trade on this account to the Ledger app."
 #property description "Read-only service: add it once under Navigator > Services; it starts with MT5."
 
-#define EA_VERSION   "2.2"
+#define EA_VERSION   "2.3"
 #define ROOT         "TradeJournal\\"
 #define TRACK_MS     250
 #define MAX_TICKS    200000
@@ -70,7 +70,11 @@ struct TAlert
    string   symbol;
    int      dir;          // +1 BUY, -1 SELL
    double   low, high;    // the alert candle
-   int      buffer;       // stop: points past the candle's low (BUY) / high (SELL)
+   int      buffer;       // stop: extra points past the stop wick
+   string   tf;           // alert timeframe (e.g. "M5") for N-candle swing stop (2.3)
+   long     candleOpenMsc;// alert candle open time in server ms (2.3)
+   int      stopBars;     // 1 = alert candle, 2 = 2-candle swing high/low (2.3)
+   bool     addSpread;    // add instrument spread at entry tick to stop (2.3)
    long     fromMsc;      // next tick to read (server ms); the alert time at first
    long     untilMsc;     // tracking limit (server ms)
    double   entry, stop;  // 0 until the first tick after the alert
@@ -371,9 +375,10 @@ void SaveState()
    for(int i = 0; i < ArraySize(g_alerts); i++)
      {
       TAlert a = g_alerts[i];
-      FileWriteString(h, StringFormat("A|%s|%s|%d|%.10g|%.10g|%d|%I64d|%I64d|%.10g|%.10g|%I64d|%.10g|%I64d|%.10g|%I64d|%.10g\n",
+      FileWriteString(h, StringFormat("A|%s|%s|%d|%.10g|%.10g|%d|%I64d|%I64d|%.10g|%.10g|%I64d|%.10g|%I64d|%.10g|%I64d|%.10g|%s|%I64d|%d|%d\n",
                       a.id, a.symbol, a.dir, a.low, a.high, a.buffer, a.fromMsc, a.untilMsc, a.entry, a.stop, a.entryMsc,
-                      a.mfe, a.mfeMsc, a.last, a.lastMsc, a.sentMfe));
+                      a.mfe, a.mfeMsc, a.last, a.lastMsc, a.sentMfe,
+                      a.tf, a.candleOpenMsc, a.stopBars, a.addSpread ? 1 : 0));
      }
    for(int i = 0; i < ArraySize(g_alertsDone); i++) FileWriteString(h, "D|" + g_alertsDone[i] + "\n");
    FileClose(h);
@@ -431,6 +436,10 @@ void LoadState()
          a.entry = StringToDouble(f[9]); a.stop = StringToDouble(f[10]); a.entryMsc = StringToInteger(f[11]);
          a.mfe = StringToDouble(f[12]); a.mfeMsc = StringToInteger(f[13]);
          a.last = StringToDouble(f[14]); a.lastMsc = StringToInteger(f[15]); a.sentMfe = StringToDouble(f[16]);
+         a.tf = (n >= 18 ? f[17] : "");
+         a.candleOpenMsc = (n >= 19 ? StringToInteger(f[18]) : 0);
+         a.stopBars = (n >= 20 ? (int)MathMax(1, MathMin(5, StringToInteger(f[19]))) : 1);
+         a.addSpread = (n >= 21 ? (StringToInteger(f[20]) != 0) : false);
          int k = ArraySize(g_alerts); ArrayResize(g_alerts, k + 1); g_alerts[k] = a;
         }
       else if(f[0] == "D")
@@ -467,6 +476,27 @@ void ReadConfig()
 //+------------------------------------------------------------------+
 // alert_watch.csv: alert_id,server,symbol,side,alert_utc_ms,low,high,buffer_points, one row per alert without a
 // final result yet. Rows for another server belong to another terminal's bridge.
+ENUM_TIMEFRAMES ParseTf(string tf)
+  {
+   StringToUpper(tf);
+   if(tf == "M1")  return PERIOD_M1;
+   if(tf == "M2")  return PERIOD_M2;
+   if(tf == "M3")  return PERIOD_M3;
+   if(tf == "M4")  return PERIOD_M4;
+   if(tf == "M5")  return PERIOD_M5;
+   if(tf == "M6")  return PERIOD_M6;
+   if(tf == "M10") return PERIOD_M10;
+   if(tf == "M12") return PERIOD_M12;
+   if(tf == "M15") return PERIOD_M15;
+   if(tf == "M20") return PERIOD_M20;
+   if(tf == "M30") return PERIOD_M30;
+   if(tf == "H1")  return PERIOD_H1;
+   if(tf == "H2")  return PERIOD_H2;
+   if(tf == "H4")  return PERIOD_H4;
+   if(tf == "D1")  return PERIOD_D1;
+   return PERIOD_CURRENT;
+  }
+
 void ReadAlertWatch()
   {
    g_lastAlertFile = GetTickCount();
@@ -481,12 +511,18 @@ void ReadAlertWatch()
       string line = FileReadString(h);
       if(header) { header = false; continue; }
       string f[];
-      if(StringSplit(line, ',', f) < 8 || f[1] != g_server) continue;
+      int nf = StringSplit(line, ',', f);
+      if(nf < 8 || f[1] != g_server) continue;
       int nl = ArraySize(listed); ArrayResize(listed, nl + 1); listed[nl] = f[0];
       if(FindAlert(f[0]) >= 0 || AlertDone(f[0])) continue;
       TAlert a;
       a.id = f[0]; a.symbol = f[2]; a.dir = (f[3] == "BUY" ? 1 : -1);
       a.low = StringToDouble(f[5]); a.high = StringToDouble(f[6]); a.buffer = (int)StringToInteger(f[7]);
+      a.tf = (nf >= 9 ? f[8] : "");
+      long coUtc = (nf >= 10 ? StringToInteger(f[9]) : 0);
+      a.candleOpenMsc = (coUtc > 0 ? FromUtcMs(coUtc) : 0);
+      a.stopBars = (nf >= 11 ? (int)MathMax(1, MathMin(5, StringToInteger(f[10]))) : 1);
+      a.addSpread = (nf >= 12 ? (StringToInteger(f[11]) != 0) : false);
       a.fromMsc = FromUtcMs(StringToInteger(f[4]));
       a.untilMsc = a.fromMsc + (long)(g_heldLimitHours * 3600000.0);
       a.entry = 0; a.stop = 0; a.entryMsc = 0; a.mfe = 0; a.mfeMsc = 0; a.last = 0; a.lastMsc = 0; a.sentMfe = 0;
@@ -541,7 +577,31 @@ void ProcessAlerts()
          if(a.entry == 0)
            {
             a.entry = (a.dir > 0 ? ask : bid);
-            a.stop = (a.dir > 0 ? a.low - a.buffer * point : a.high + a.buffer * point);
+            double stopBase = (a.dir > 0 ? a.low : a.high);
+            if(a.stopBars > 1 && a.candleOpenMsc > 0)
+              {
+               ENUM_TIMEFRAMES tfEnum = ParseTf(a.tf);
+               if(tfEnum != PERIOD_CURRENT)
+                 {
+                  int idx = iBarShift(a.symbol, tfEnum, (datetime)(a.candleOpenMsc / 1000), false);
+                  int total = iBars(a.symbol, tfEnum);
+                  if(idx >= 0 && idx + a.stopBars - 1 < total)
+                    {
+                     if(a.dir > 0)
+                       {
+                        int loIdx = iLowest(a.symbol, tfEnum, MODE_LOW, a.stopBars, idx);
+                        if(loIdx >= 0) stopBase = MathMin(stopBase, iLow(a.symbol, tfEnum, loIdx));
+                       }
+                     else
+                       {
+                        int hiIdx = iHighest(a.symbol, tfEnum, MODE_HIGH, a.stopBars, idx);
+                        if(hiIdx >= 0) stopBase = MathMax(stopBase, iHigh(a.symbol, tfEnum, hiIdx));
+                       }
+                    }
+                 }
+              }
+            double spread = (a.addSpread ? MathMax(0.0, ask - bid) : 0.0);
+            a.stop = (a.dir > 0 ? stopBase - spread - a.buffer * point : stopBase + spread + a.buffer * point);
             a.entryMsc = ticks[k].time_msc;
             if((a.dir > 0 ? a.entry - a.stop : a.stop - a.entry) <= 0) { status = "invalid"; break; }
             started = true;

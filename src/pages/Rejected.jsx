@@ -137,7 +137,7 @@ export default function Rejected({ m, now, openReview }) {
             {st.verdict === 'saving' && <>Setups you took beat the ones you rejected by <b>{fR(st.diff)}</b> per setup on the same rule (95% {rg(st.diffRange)}) <Certain />. Filtering adds R <Inference />.</>}
             {st.verdict === 'costing' && <>Setups you rejected beat the ones you took by <b>{fR(-st.diff)}</b> per setup (95% {rg(st.diffRange.map(x => -x).reverse())}) <Certain />. Filtering costs R <Inference />; inspect the reasons below.</>}
             {st.verdict === 'unclear' && <>No clear difference yet between taken and rejected setups (95% {rg(st.diffRange)}) <Certain />. On this sample, filtering neither adds nor costs R <Inference />.</>}
-            {' '}<i>By the rule</i> enters right after the alert, stop {m.settings.alertsStopBuffer} pts past the alert candle, target {ctx.T}× stop, commission included <Inference />.
+            {' '}<i>By the rule</i> enters right after the alert, stop {(m.settings.alertsStopBars ?? 2) > 1 ? `${m.settings.alertsStopBars ?? 2}-candle low/high` : 'past the alert candle'}{m.settings.alertsStopSpread !== false ? ' + spread' : ''}{m.settings.alertsStopBuffer > 0 ? ` + ${m.settings.alertsStopBuffer} pts` : ''}, target {ctx.T}× stop, commission included <Inference />.
             {pending > 0 && <> {plural(pending, 'setup')} still waiting for MT5 bridge tracking.</>}
           </div>
         </Card>

@@ -14,7 +14,7 @@ import { findTerminals } from './ea-install.js';
 
 export const scannerDirFor = (bridgeDir, scanner = SCANNERS[0]) => path.join(path.dirname(bridgeDir), scanner.folder);
 export const alertsDirFor = bridgeDir => scannerDirFor(bridgeDir, SCANNERS[0]);
-const WATCH_HEADER = 'alert_id,server,symbol,side,alert_utc_ms,low,high,buffer_points\r\n';
+const WATCH_HEADER = 'alert_id,server,symbol,side,alert_utc_ms,low,high,buffer_points,tf,candle_open_utc_ms,stop_bars,add_spread\r\n';
 const LEDGER_FILE = 'ledger.txt';
 const POLL_MS = 10000;
 
@@ -39,9 +39,11 @@ export class AlertWatchList {
   write() {
     const s = this.store.getSettings();
     const buf = Math.max(0, Math.round(Number(s.alertsStopBuffer) || 0));
+    const stopBars = Math.max(1, Math.min(5, Math.round(Number(s.alertsStopBars) || 2)));
+    const addSpread = s.alertsStopSpread !== false ? 1 : 0;
     const text = WATCH_HEADER + this.store.alertsToTrack()
       .filter(a => Number.isFinite(a.low) && Number.isFinite(a.high) && alertCounted(a, s))
-      .map(a => `${a.alert_id},${a.server},${a.symbol},${a.side},${a.alert_utc},${a.low},${a.high},${buf}\r\n`).join('');
+      .map(a => `${a.alert_id},${a.server},${a.symbol},${a.side},${a.alert_utc},${a.low},${a.high},${buf},${a.tf || ''},${Number.isFinite(a.candle_open_utc) ? a.candle_open_utc : 0},${stopBars},${addSpread}\r\n`).join('');
     if (text === this.last) return;
     try {
       fs.mkdirSync(this.bridgeDir, { recursive: true });
