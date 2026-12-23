@@ -63,7 +63,7 @@ test('the journal keeps a flip plan, and a journal from 1.18 gets the columns wi
   db.exec("ALTER TABLE account_risk DROP COLUMN bands; ALTER TABLE account_risk DROP COLUMN target; ALTER TABLE account_risk DROP COLUMN start_balance; UPDATE meta SET value='9' WHERE key='schema';");
   db.close();
   const again = new Store(dir);
-  assert.equal(again.get("SELECT value FROM meta WHERE key='schema'").value, '10');
+  assert.equal(again.get("SELECT value FROM meta WHERE key='schema'").value, '11');
   assert.deepEqual(again.listAccountRisk().map(r => [r.risk_pct, r.bands]), [[0.5, null]], 'the old plan is kept');
   again.setAccountRisk({ account_id: 1, from_time: 200, risk_pct: 9, bands: [{ from: 2000, risk_pct: 4 }, { from: 0, risk_money: 100 }], target: 20000, start_balance: 1000 });
   const flip = again.listAccountRisk().find(r => r.from_time === 200);

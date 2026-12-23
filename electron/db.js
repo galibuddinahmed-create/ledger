@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS } from '../shared/defaults.js';
 import { loadTrades, loadAccountRisk, ALERTS_SQL, ALERT_SHOTS_SQL, alertFromRow, withAlertShots } from '../shared/journal-read.js';
 import { normaliseBands } from '../shared/flip.js';
 
-const SCHEMA_VERSION = 10; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account · 7: …as a $ amount or a % · 8: alerts.scanner / band / width_x (BandReversalScanner) · 9: fx_vol_days (1.18.0), dropped again in 1.18.1 · 10: flip plans (account_risk.bands / target / start_balance)
+const SCHEMA_VERSION = 11; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account · 7: …as a $ amount or a % · 8: alerts.scanner / band / width_x (BandReversalScanner) · 9: fx_vol_days (1.18.0), dropped again in 1.18.1 · 10: flip plans (account_risk.bands / target / start_balance) · 11: coils (COIL 3+ events)
 
 export { DEFAULT_SETTINGS };
 
@@ -152,6 +152,17 @@ CREATE TABLE IF NOT EXISTS alert_screenshots(
   created_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_alert_shots ON alert_screenshots(alert_id);
+CREATE TABLE IF NOT EXISTS coils(
+  coil_key TEXT PRIMARY KEY,
+  server TEXT,
+  coil_utc INTEGER NOT NULL,
+  ccy TEXT NOT NULL,
+  side TEXT NOT NULL,
+  count INTEGER NOT NULL,
+  pairs TEXT NOT NULL,
+  created_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_coils_time ON coils(coil_utc);
 -- planned risk per trade for one account, in force from from_time (local midnight of the chosen day) until the next entry:
 -- either a % of the balance at entry (risk_pct) or a fixed amount in the account's currency (risk_money), commission included
 CREATE TABLE IF NOT EXISTS account_risk(
@@ -468,6 +479,28 @@ export class Store {
     return added;
   }
   listAlerts() { return withAlertShots(this.all(ALERTS_SQL).map(alertFromRow), this.all(ALERT_SHOTS_SQL)); }
+  upsertCoils(rows) {
+    if (!rows?.length) return 0;
+    const now = Date.now();
+    let added = 0;
+    this.tx(() => {
+      for (const c of rows) {
+        const had = this.get('SELECT 1 x FROM coils WHERE coil_key=?', [c.coil_key]);
+        const pairs = Array.isArray(c.pairs) ? c.pairs.join('|') : String(c.pairs || '');
+        this.run(`INSERT INTO coils(coil_key,server,coil_utc,ccy,side,count,pairs,created_at)
+          VALUES(?,?,?,?,?,?,?,?)
+          ON CONFLICT(coil_key) DO UPDATE SET server=excluded.server, coil_utc=excluded.coil_utc,
+            ccy=excluded.ccy, side=excluded.side, count=excluded.count, pairs=excluded.pairs`,
+          [c.coil_key, c.server || '', c.coil_utc, c.ccy, c.side, c.count, pairs, now]);
+        if (!had) added++;
+      }
+    });
+    return added;
+  }
+  listCoils() {
+    return this.all('SELECT coil_key, server, coil_utc, ccy, side, count, pairs FROM coils ORDER BY coil_utc')
+      .map(c => ({ ...c, pairs: c.pairs ? c.pairs.split('|').filter(Boolean) : [] }));
+  }
   // A screenshot for a setup is kept on its first alert (setupsOf gathers them from all its alerts).
   addAlertScreenshot(alertId, file) {
     this.run('INSERT INTO alert_screenshots(alert_id,file,created_at) VALUES(?,?,?)', [alertId, file, Date.now()]);

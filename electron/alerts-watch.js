@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseAlertsCsv, parseScannerStatus, scannerFileKind, ledgerTxt, ledgerServers, compareVersions, SCANNERS, scannerIdOf, alertCounted } from '../shared/alerts.js';
+import { parseCoilsCsv } from '../shared/coils.js';
 import { findTerminals } from './ea-install.js';
 
 export const scannerDirFor = (bridgeDir, scanner = SCANNERS[0]) => path.join(path.dirname(bridgeDir), scanner.folder);
@@ -110,7 +111,7 @@ export class AlertsWatcher {
   poll() {
     try {
       if (!this.isOn()) { this.off(); this.watchList.write(); return; }
-      let added = 0, statusChanged = false;
+      let added = 0, coilsAdded = 0, statusChanged = false;
       const names = this.list();
       for (const f of [...this.files.keys()]) if (!names.includes(f)) { this.files.delete(f); this.seen.delete(f); statusChanged = true; }
       for (const f of names) {
@@ -127,6 +128,9 @@ export class AlertsWatcher {
           const s = parseScannerStatus(text);
           if (!s) continue;                                                  // half-written: next pass
           this.statuses.set(s.server || kind.server, { ...s, server: s.server || kind.server });
+        } else if (kind.kind === 'coils') {
+          coilsAdded += this.store.upsertCoils(parseCoilsCsv(text, kind.server));
+          this.files.set(f, { ...kind, mtime: st.mtimeMs });
         } else {
           added += this.store.upsertAlerts(parseAlertsCsv(text, kind.server, { scanner: this.scanner.id }));
           this.files.set(f, { ...kind, mtime: st.mtimeMs });
@@ -137,7 +141,11 @@ export class AlertsWatcher {
       this.watchList.write();
       this.writeLedger(added > 0);
       this.watch();
-      if (added) { this.log(`${added} new ${this.scanner.name} alert(s)`); this.onChange(); }
+      if (added || coilsAdded) {
+        if (added) this.log(`${added} new ${this.scanner.name} alert(s)`);
+        if (coilsAdded) this.log(`${coilsAdded} new ${this.scanner.name} coil(s)`);
+        this.onChange();
+      }
       if (statusChanged) this.onStatus();
     } catch (e) { this.log(`${this.scanner.name}: ${e.message}`); }
   }

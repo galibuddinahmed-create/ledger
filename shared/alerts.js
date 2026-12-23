@@ -147,6 +147,8 @@ export function parseAlertsCsv(text, server = '', { toUtc = localToUtc, scanner:
 export function scannerFileKind(name, scannerId = 'ses') {
   let m = /^(.+)_alerts\.csv$/i.exec(name);
   if (m) return { kind: 'alerts', server: m[1] };
+  m = /^(.+)_coils\.csv$/i.exec(name);
+  if (m && scannerId === 'ses') return { kind: 'coils', server: m[1] };
   m = /^(.+)_scanner\.json$/i.exec(name);
   if (m) return { kind: 'status', server: m[1] };
   if (!scannerOf(scannerId).oldLog) return null;

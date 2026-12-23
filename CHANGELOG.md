@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.23.0 — 2026-12-23
+- **Auto-label COIL trades and COIL days** (schema 11):
+  - Ingests `<server>_coils.csv` written by `SmaEngulfScanner 2.07+` into a new `coils` table, keeping logged events separate from retroactive inferences.
+  - **Logged (`certain`):** solid amber `COIL <CCY±> (N)` chip when a trade matches a logged `COIL 3+` alert (same pair in the coil list, matching currency direction bias, opened within 2 min before to 30 min after the alert).
+  - **Inferred (`inference`):** dashed amber `COIL~ <CCY±> (N)` fallback for trades taken before `2.07`, triggered when 3+ distinct 6-char pairs fired SES alerts sharing that currency and direction bias within 30 min.
+  - **COIL day label:** days with at least 2 COIL trades and ≥ 50% COIL share display a `COIL day · X/Y` badge in the **By day** header, a `COIL` stat in the day summary strip, and an amber bottom marker in the calendar.
+  - Added a **`COIL (N)`** filter chip in **All trades** and COIL badges inside the trade viewer.
+
 ## 1.22.0 — 2026-12-09
 - **Full-app UI & content upgrade across all 16 remaining pages:**
   - **Shared design primitives:** consistent top-right `VerdictBadge` status pills, inline 95% confidence range bars (`MiniCI`), sample/budget progress bars (`ProgressBar`), collapsible `DetailsCard` drawers, compact toolbars, and tabbed cards across every page.

@@ -3,6 +3,7 @@ import { api, fR, fPct, fPrice, fDate, fDateTime, fTime, fDuration, fMoney, cls,
 import { Card, PageHead, Chips, ShotDrop, Lightbox, VerdictBadge } from '../components/ui.jsx';
 import { JOURNAL_TIMEFRAMES } from '../../shared/symbols.js';
 import { reviewIdeas, ideasByDay, dayKey, targetR } from '../../shared/decisions.js';
+import { coilMatchesForIdeas, coilSummaryByDay } from '../../shared/coils.js';
 import { useAlertSetups, useAlertContext, SetupTable } from '../components/Alerts.jsx';
 
 const PAGE = 50;
@@ -20,6 +21,8 @@ const ideaR = idea => (idea.status === 'open' ? 'open' : fR(idea.r));
 export default function Review({ m, reviewId, setReviewId, openEntry, openExit, openReview, toast, now }) {
   const ideas = useMemo(() => reviewIdeas(m.filtered), [m.filtered]);
   const days = useMemo(() => ideasByDay(ideas), [ideas]);
+  const coilByKey = useMemo(() => coilMatchesForIdeas(ideas, m.coils || [], m.alerts || []), [ideas, m.coils, m.alerts]);
+  const coilDays = useMemo(() => coilSummaryByDay(ideas, coilByKey), [ideas, coilByKey]);
   const diaryDays = useMemo(() => new Map(m.diary.map(d => [d.date, d])), [m.diary]);
   const fillById = useMemo(() => new Map(m.trades.map(t => [t.id, t])), [m.trades]);
   const viewed = reviewId != null ? fillById.get(reviewId) : null;
@@ -42,6 +45,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
     if (show === 'pending') r = r.filter(i => i.incomplete);
     if (show === 'open') r = r.filter(i => i.status === 'open');
     if (show === 'noctx') r = r.filter(i => i.noContext);
+    if (show === 'coil') r = r.filter(i => coilByKey.has(i.key));
     const k = sort.k;
     // empty values always last; text compared as text, numbers as numbers; ties newest first
     const cmp = (x, y) => (typeof x === 'string' || typeof y === 'string' ? String(x).localeCompare(String(y)) : x - y);
@@ -50,7 +54,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
       if (x == null || y == null) return x == null && y == null ? b.open_time - a.open_time : x == null ? 1 : -1;
       return cmp(x, y) * sort.dir || b.open_time - a.open_time;
     });
-  }, [ideas, show, sort]);
+  }, [ideas, show, sort, coilByKey]);
 
   const dayIdeas = days.get(day)?.ideas || [];
   const open = (i, list) => { setFrom(list); setReviewId(i.first.id); };
@@ -62,7 +66,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
     const list = from === 'all' ? allRows : days.get(idea.day)?.ideas || [];
     const items = list.some(i => i.key === idea.key) ? list : [idea];
     return (
-      <Viewer m={m} idea={idea} fill={viewed} list={items} from={from} toast={toast} openEntry={openEntry} openExit={openExit}
+      <Viewer m={m} idea={idea} fill={viewed} list={items} from={from} coil={coilByKey.get(idea.key)} toast={toast} openEntry={openEntry} openExit={openExit}
         go={(i, t) => setReviewId((t || i.fills.find(f => f.account_id === viewed.account_id) || i.first).id)}
         back={() => { if (from === 'day') { setDay(idea.day); setMode('day'); } setReviewId(null); }} />
     );
@@ -73,6 +77,8 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
   const stepDay = dir => { const i = dir > 0 ? known.find(d => d > day) : [...known].reverse().find(d => d < day); if (i) setDay(i); };
   const th = (k, label, num) => <th className={'sortable' + (num ? ' num' : '')} onClick={() => setSort(s => ({ k, dir: s.k === k ? -s.dir : -1 }))}>{label}{sort.k === k ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</th>;
   const dayInfo = days.get(day);
+  const dayCoil = coilDays.get(day);
+  const coilTotal = coilByKey.size;
   const incompleteN = ideas.filter(i => i.incomplete).length;
   const dayDiary = diaryDays.get(day);
 
@@ -97,12 +103,16 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
         )}
       />
       <div className="review-layout">
-        <Calendar days={days} diary={diaryDays} day={day} setDay={d => { setDay(d); setMode('day'); }} />
+        <Calendar days={days} coilDays={coilDays} diary={diaryDays} day={day} setDay={d => { setDay(d); setMode('day'); }} />
         {mode === 'day' ? (
           <Card className="day-card">
             <div className="day-head">
               <div>
-                <div className="day-title">{nice(day)}</div>
+                <div className="day-title">{nice(day)}{dayCoil?.isCoilDay && (
+                  <span className="coil-day" title={`Majority of trades on this day (${dayCoil.coilTrades}/${dayCoil.totalTrades}) matched a COIL 3+ cluster${dayCoil.loggedCount ? ` (${dayCoil.loggedCount} logged` : ''}${dayCoil.loggedCount && dayCoil.inferredCount ? ', ' : dayCoil.inferredCount ? ' (' : ''}${dayCoil.inferredCount ? `${dayCoil.inferredCount} inferred` : ''}${(dayCoil.loggedCount || dayCoil.inferredCount) ? ')' : ''}${dayCoil.topLabel ? ` · top ${dayCoil.topLabel}` : ''}`}>
+                    COIL day · {dayCoil.coilTrades}/{dayCoil.totalTrades}
+                  </span>
+                )}</div>
                 <div className="note">{dayInfo ? <>{plural(dayInfo.ideas.length, 'trade')}{dayInfo.closed ? <> · <span className={cls(dayInfo.r)}>{fR(dayInfo.r, 1)}</span></> : ''}</> : 'no trades'}</div>
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
@@ -115,6 +125,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
               <div className="day-stats">
                 <div><span>Result: </span><b className={dayInfo?.closed ? cls(dayInfo.r) : ''}>{dayInfo?.closed ? fR(dayInfo.r, 1) : '—'}</b></div>
                 <div><span>Trades: </span><b>{dayIdeas.length}</b></div>
+                {dayCoil?.coilTrades > 0 && <div><span>COIL: </span><b>{dayCoil.coilTrades}/{dayCoil.totalTrades}{dayCoil.topBias ? ` (${dayCoil.topBias})` : ''}</b></div>}
                 {daySetups.length > 0 && <div><span>Alerts: </span><b>{daySetups.filter(s => s.status === 'taken').length}/{daySetups.length} taken</b></div>}
                 {dayDiary?.rating && <div><span>Rating: </span><b>{dayDiary.rating}/5</b></div>}
               </div>
@@ -123,7 +134,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
               <>
                 <div className="scroll">
                   <table className="rows-click daytrades">
-                    <tbody>{dayIdeas.map(i => <IdeaRow key={i.key} i={i} m={m} onClick={() => open(i, 'day')} />)}</tbody>
+                    <tbody>{dayIdeas.map(i => <IdeaRow key={i.key} i={i} m={m} coil={coilByKey.get(i.key)} onClick={() => open(i, 'day')} />)}</tbody>
                   </table>
                 </div>
                 <div style={{ marginTop: 10 }}><button className="btn" onClick={() => open(dayIdeas[0], 'day')}>Review {dayIdeas.length === 1 ? 'this trade' : `these ${dayIdeas.length} trades`} ▶</button></div>
@@ -140,7 +151,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
           <Card title="All trades" sub={`${plural(allRows.length, 'trade')} · one row per idea`}>
             <div className="controls" style={{ marginBottom: 10 }}>
               <div className="seg">
-                {[['all', 'All'], ['pending', `Incomplete (${ideas.filter(i => i.incomplete).length})`], ['open', 'Open'], ['noctx', 'No context']].map(([k, l]) =>
+                {[['all', 'All'], ['coil', `COIL (${coilTotal})`], ['pending', `Incomplete (${ideas.filter(i => i.incomplete).length})`], ['open', 'Open'], ['noctx', 'No context']].map(([k, l]) =>
                   <button key={k} className={show === k ? 'on' : ''} onClick={() => { setShow(k); setPageN(1); }}>{l}</button>)}
               </div>
             </div>
@@ -155,7 +166,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
                       <td className="trunc">{i.setup || <span className="muted">—</span>}</td>
                       <td>{i.status === 'open' ? <span className="flag open">open</span> : EXIT_LABEL[i.exit_type] || '—'}</td>
                       <td className={'num ' + cls(i.r)}>{i.status === 'open' ? '' : fR(i.r)}</td>
-                      <td><Flags i={i} /></td>
+                      <td><RowBadges i={i} coil={coilByKey.get(i.key)} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -171,7 +182,20 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
 
 const Flags = ({ i }) => (i.incomplete ? <span className="flag" title="Needs confirmations / screenshot">!</span> : i.noContext ? <span className="flag ghost" title="Imported without context">imp</span> : null);
 
-function IdeaRow({ i, m, onClick }) {
+function CoilBadge({ coil }) {
+  if (!coil) return null;
+  const inferred = coil.kind === 'inferred';
+  const title = inferred
+    ? `Inferred COIL (before 2.07): ${coil.count} distinct SES alerts sharing ${coil.ccy}${coil.side} within 30m — ${coil.pairs.join(', ')}`
+    : `Logged COIL 3+ alert from SmaEngulfScanner: ${coil.pairs.join(', ')}`;
+  return <span className={'coil-chip' + (inferred ? ' inferred' : '')} title={title}>{inferred ? 'COIL~' : 'COIL'} {coil.label}</span>;
+}
+
+const RowBadges = ({ i, coil }) => (coil || i.incomplete || i.noContext)
+  ? <span className="row-badges"><CoilBadge coil={coil} /><Flags i={i} /></span>
+  : null;
+
+function IdeaRow({ i, m, coil, onClick }) {
   const shot = ideaShots(i)[0];
   return (
     <tr onClick={onClick}>
@@ -180,13 +204,13 @@ function IdeaRow({ i, m, onClick }) {
       <td className="muted trunc">{i.accounts > 1 ? `×${i.accounts} accounts` : accountLabel(m.acctById.get(i.first.account_id))}</td>
       <td className="trunc">{[i.timeframe, i.setup].filter(Boolean).join(' · ') || <span className="muted">—</span>}</td>
       <td className={'num ' + cls(i.r)}>{i.status === 'open' ? <span className="flag open">open</span> : fR(i.r)}</td>
-      <td><Flags i={i} /></td>
+      <td><RowBadges i={i} coil={coil} /></td>
     </tr>
   );
 }
 
 // ---------- trade view ----------
-function Viewer({ m, idea, fill, list, from, go, back, toast, openEntry, openExit }) {
+function Viewer({ m, idea, fill, list, from, coil, go, back, toast, openEntry, openExit }) {
   const idx = list.findIndex(i => i.key === idea.key), n = list.length;
   const top = useRef(null);
   const t = fill;
@@ -227,13 +251,13 @@ function Viewer({ m, idea, fill, list, from, go, back, toast, openEntry, openExi
           </button>
         ))}</div>
       )}
-      <Detail m={m} idea={idea} t={t} edit={edit} pick={f => go(idea, f)} toast={toast} />
+      <Detail m={m} idea={idea} t={t} coil={coil} edit={edit} pick={f => go(idea, f)} toast={toast} />
     </div>
   );
 }
 
 // Not remounted per trade, so the day's diary below stays open and keeps its typing while moving through that day.
-function Detail({ m, idea, t, edit, pick, toast }) {
+function Detail({ m, idea, t, coil, edit, pick, toast }) {
   const [d, setD] = useState(null);
   const [shot, setShot] = useState(0);
   const [zoom, setZoom] = useState(null);
@@ -317,6 +341,7 @@ function Detail({ m, idea, t, edit, pick, toast }) {
           ))}</div>
         )}
         <div className="badges">
+          <CoilBadge coil={coil} />
           {[t.market, t.timeframe, t.setup, fDate(t.open_time), t.source === 'import' ? 'imported' : 'EA', t.confidence != null ? `confidence ${t.confidence}/10` : null, t.fundamental ? 'fundamentals: ' + t.fundamental : null].filter(Boolean).map(b => <span key={b} className="badge">{b}</span>)}
           {t.tag_ids.map(id => <span key={id} className="badge" style={{ color: 'var(--gold)' }}>{m.tagName(id)}</span>)}
         </div>
@@ -434,7 +459,7 @@ function DiaryBox({ m, date, toast, rows = 7 }) {
 }
 
 // ---------- calendar ----------
-function Calendar({ days, diary, day, setDay }) {
+function Calendar({ days, coilDays, diary, day, setDay }) {
   const monthOf = s => { const d = new Date(s + 'T12:00:00'); return new Date(d.getFullYear(), d.getMonth(), 1); };
   const [month, setMonth] = useState(() => monthOf(day));
   useEffect(() => { setMonth(monthOf(day)); }, [day]);
@@ -459,13 +484,14 @@ function Calendar({ days, diary, day, setDay }) {
         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => <div key={d} className="dow">{d}</div>)}
         {cells.map((k, i) => {
           if (!k) return <div key={i} className="day blank" />;
-          const e = days.get(k), note = diary.get(k);
+          const e = days.get(k), note = diary.get(k), cd = coilDays?.get(k);
           const bg = e?.closed ? (e.r > 0 ? 'var(--pos-dim)' : e.r < 0 ? 'var(--neg-dim)' : undefined) : undefined;
           return (
-            <div key={k} className={'day has' + (day === k ? ' on' : '') + (k === today ? ' today' : '')} style={{ background: bg }} onClick={() => setDay(k)}
-              title={[e ? `${plural(e.ideas.length, 'trade')}${e.closed ? `, ${fR(e.r, 2)}` : ''}` : 'no trades', note ? `diary${note.rating ? ` ${note.rating}/5` : ''}` : ''].filter(Boolean).join(' · ')}>
+            <div key={k} className={'day has' + (day === k ? ' on' : '') + (k === today ? ' today' : '') + (cd?.isCoilDay ? ' coil-mark' : '')} style={{ background: bg }} onClick={() => setDay(k)}
+              title={[e ? `${plural(e.ideas.length, 'trade')}${e.closed ? `, ${fR(e.r, 2)}` : ''}` : 'no trades', cd?.isCoilDay ? `COIL day (${cd.coilTrades}/${cd.totalTrades}${cd.topBias ? ` · ${cd.topBias}` : ''})` : '', note ? `diary${note.rating ? ` ${note.rating}/5` : ''}` : ''].filter(Boolean).join(' · ')}>
               <span className="dn">{Number(k.slice(8))}{note && <span className="ddot" />}</span>
               {e?.closed ? <span className={'dr ' + cls(e.r)}>{sgn(e.r, 1)}</span> : e ? <span className="dr muted">{e.ideas.length}</span> : null}
+              {cd?.isCoilDay && <span className="cdot" />}
             </div>
           );
         })}
@@ -476,7 +502,7 @@ function Calendar({ days, diary, day, setDay }) {
         <div><div className="k">Diary days</div><div className="v">{monthDiary}</div></div>
       </div>
       <div className="note" style={{ marginTop: 8 }}>
-        Net R per idea · <span className="ddot" style={{ position: 'static', display: 'inline-block' }} /> = diary entry.
+        Net R per idea · <span className="ddot" style={{ position: 'static', display: 'inline-block' }} /> = diary entry · <span className="cdot" style={{ position: 'static', display: 'inline-block' }} /> = COIL day.
       </div>
     </Card>
   );
