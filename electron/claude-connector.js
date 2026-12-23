@@ -56,11 +56,20 @@ export function setConnector(enabled, entry) {
   return { ok: results.some(r => r.ok), results };
 }
 
+function sameValue(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every(k => Object.hasOwn(b, k) && sameValue(a[k], b[k]));
+}
+
 export function connectorStatus(entry) {
   return configPaths().map(file => {
     try {
       const cur = readJson(file).mcpServers?.[KEY];
-      return { file, installed: !!cur, current: !!cur && JSON.stringify(cur) === JSON.stringify(entry) };
+      return { file, installed: !!cur, current: !!cur && sameValue(cur, entry) };
     } catch { return { file, installed: false, current: false, error: 'unreadable config' }; }
   });
 }
@@ -79,7 +88,7 @@ export function keepConnector({ entry, isOn = () => true, onRepair = () => {}, d
       try {
         if (!isOn()) return;
         const e = entry();
-        if (connectorStatus(e).some(s => !s.current)) { setConnector(true, e); onRepair(); }
+        if (connectorStatus(e).some(s => !s.current) && setConnector(true, e).ok) onRepair();
       } catch { /* a half-written file: the next event or poll retries */ }
     }, delayMs);
   };

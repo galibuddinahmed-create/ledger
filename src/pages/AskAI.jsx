@@ -22,7 +22,10 @@ function listen() {
 
 const TOOL_LABEL = {
   get_summary_stats: 'summary stats', list_trades: 'trade list', get_trade: 'trade detail', get_edge_verification: 'edge verification',
-  get_variance_check: 'equity-curve check', get_sizing: 'sizing', get_consistency: 'account/market consistency', get_execution: 'execution', get_trade_screenshot: 'screenshot', get_returns: 'returns & compounding',
+  get_variance_check: 'equity-curve check', get_sizing: 'sizing', get_consistency: 'account/market consistency', get_execution: 'execution',
+  get_trade_screenshot: 'screenshot', get_returns: 'returns & compounding', get_risk_of_ruin: 'risk of ruin',
+  get_rejected_trades: 'rejected trades', get_comparison: 'comparison', get_costs: 'trading costs',
+  get_pattern_scan: 'pattern scan', get_fundamental_and_physiology: 'fundamentals & physiology', get_diary: 'diary', get_account_flip: 'account flip',
 };
 function toolText(t) {
   const f = t.input?.filters || {};
@@ -68,11 +71,16 @@ async function run(kind, text) {
   session.messages.push({ role: 'user', text: kind ? (kind === 'weekly' ? 'Weekly review' : 'Monthly review') : text, review: kind });
   session.live = { text: '', tools: [] };
   emit();
-  const r = kind ? await api.aiReview(session.id, kind) : await api.aiAsk(session.id, text);
-  session.messages.push({ role: 'assistant', text: r.text, error: r.error, tools: session.live.tools, cost: r.cost, model: r.model, servedBy: r.servedBy });
-  session.live = null;
-  session.busy = false;
-  emit();
+  try {
+    const r = kind ? await api.aiReview(session.id, kind) : await api.aiAsk(session.id, text);
+    session.messages.push({ role: 'assistant', text: r.text, error: r.error, tools: session.live.tools, cost: r.cost, model: r.model, servedBy: r.servedBy });
+  } catch (e) {
+    session.messages.push({ role: 'assistant', error: String(e?.message || e || 'Request failed.').replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), tools: session.live?.tools || [] });
+  } finally {
+    session.live = null;
+    session.busy = false;
+    emit();
+  }
 }
 
 export default function AskAI({ m, setPage }) {
@@ -155,7 +163,7 @@ export default function AskAI({ m, setPage }) {
                   : <div className="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(msg.text) }} />}
                 <div className="msg-foot">
                   {msg.servedBy ? `answered by ${msg.servedBy} (fallback) · ` : ''}{msg.cost != null ? `≈ $${msg.cost.toFixed(3)}` : ''}
-                  {msg.text && <button className="link" onClick={() => navigator.clipboard.writeText(msg.text)}>copy</button>}
+                  {msg.text && <button className="link" onClick={() => { navigator.clipboard?.writeText(msg.text).catch(() => {}); }}>copy</button>}
                 </div>
               </div>
             ))}

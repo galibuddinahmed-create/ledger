@@ -11,7 +11,11 @@ export const riskOf = t => (t.risk_total > 0 ? t.risk_total : t.risk_money);
 
 // MAE / MFE are in stop distances; this converts one to the R of the result (which includes commission), so the
 // best point reached can be compared with what the trade closed at.
-export const stopsToR = (t, v) => (v == null ? null : v * (t.risk_money > 0 && t.risk_total > 0 ? t.risk_money / t.risk_total : 1));
+export const stopsToR = (t, v) => {
+  if (v == null) return null;
+  const k = t.risk_money > 0 && t.risk_total > 0 ? t.risk_money / t.risk_total : 1;
+  return v * k - (1 - k);
+};
 
 // Sizing (the recommended risk per trade, Kelly) uses the closed decisions from settings.sizingFrom, a local date
 // (YYYY-MM-DD; empty = all), so trades from before the method settled can be left out. The same window applies

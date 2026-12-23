@@ -25,8 +25,14 @@ export function parseWallClock(s) {
   return Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0), m[7] ? +String(m[7]).padEnd(3, '0').slice(0, 3) : 0);
 }
 
+const ISO_TZ_RE = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
+
 // mode: 'nyclose' | 'utc' | 'fixed:<minutes>'
 export function serverToUtc(s, mode = 'nyclose') {
+  if (typeof s === 'string' && ISO_TZ_RE.test(s.trim())) {
+    const parsed = Date.parse(s.trim().replace(' ', 'T'));
+    if (Number.isFinite(parsed)) return parsed;
+  }
   const wall = parseWallClock(s);
   if (wall == null) return null;
   if (mode === 'utc') return wall;

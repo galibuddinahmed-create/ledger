@@ -11,7 +11,15 @@ import { normalizeSymbol, classifyMarket, timeframeFromComment } from '../shared
 const numOf = s => {
   if (s == null) return null;
   if (typeof s === 'number') return s;
-  const t = String(s).replace(/\s/g, '').replace(/[^\d.\-eE]/g, '');
+  let t = String(s).replace(/\s/g, '').replace(/[^\d.,\-eE]/g, '');
+  if (t.includes(',') && t.includes('.')) {
+    // Whichever appears last is the decimal separator; the other is thousands grouping.
+    t = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  } else if (t.includes(',')) {
+    // Single comma with non-3 trailing digits (or multiple commas? thousands) -> decimal if single and not ,ddd$
+    const parts = t.split(',');
+    t = parts.length === 2 ? parts[0] + '.' + parts[1] : t.replace(/,/g, '');
+  }
   if (t === '' || t === '-' || t === '.') return null;
   const v = Number(t);
   return Number.isFinite(v) ? v : null;

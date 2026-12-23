@@ -21,15 +21,29 @@ export default function RejectPrompt({ s, ctx, after, queued, onClose, toast }) 
   async function save() {
     if (saving) return;   // Ctrl+Enter twice must not attach the screenshots twice
     setSaving(true);
-    await api.updateAlerts(s.ids, { reason_tag_id: reason, note: note.trim() });
-    for (const f of shots) await api.addAlertShot(s.key, f);
-    toast(reason != null ? `Saved: ${ctx.tagById.get(reason)?.name}` : 'Saved without a reason');
-    onClose();
+    try {
+      await api.updateAlerts(s.ids, { reason_tag_id: reason, note: note.trim() });
+      for (const f of shots) await api.addAlertShot(s.key, f);
+      toast(reason != null ? `Saved: ${ctx.tagById.get(reason)?.name}` : 'Saved without a reason');
+      onClose();
+    } catch (e) {
+      toast('Could not save: ' + String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+    } finally {
+      setSaving(false);
+    }
   }
   async function took() {
-    await api.updateAlerts(s.ids, { override: 'taken' });
-    toast(`${s.pair} ${s.side} marked as taken`);
-    onClose();
+    if (saving) return;
+    setSaving(true);
+    try {
+      await api.updateAlerts(s.ids, { override: 'taken' });
+      toast(`${s.pair} ${s.side} marked as taken`);
+      onClose();
+    } catch (e) {
+      toast('Could not update: ' + String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+    } finally {
+      setSaving(false);
+    }
   }
 
   const reasons = ctx.reasons.filter(r => !r.archived).map(r => ({ value: r.id, label: r.name }));

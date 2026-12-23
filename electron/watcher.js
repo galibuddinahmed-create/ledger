@@ -33,6 +33,7 @@ export class BridgeWatcher {
     for (const d of [this.dir, this.inbox, this.hbDir, this.archive, this.failed]) fs.mkdirSync(d, { recursive: true });
     try {
       this.fsw = fs.watch(this.inbox, { persistent: false }, () => this.kick());
+      this.fsw.on('error', () => { try { this.fsw?.close(); } catch { /* already closed */ } this.fsw = null; });
     } catch (e) { this.log('fs.watch unavailable, polling only: ' + e.message); }
     // fs.watch can miss events on network/redirected folders; a light poll is the safety net.
     this.timer = setInterval(() => { this.kick(); this.readHeartbeats(); }, 1000);
@@ -100,7 +101,10 @@ export class BridgeWatcher {
 
   moveTo(full, dir, name) {
     try { fs.mkdirSync(dir, { recursive: true }); fs.renameSync(full, path.join(dir, name)); }
-    catch { try { fs.unlinkSync(full); } catch { /* gone already */ } }
+    catch (e) {
+      if (dir !== this.failed) { try { fs.unlinkSync(full); } catch { /* gone already */ } }
+      else this.log(`could not move failed event ${name}: ${e.message}`);
+    }
   }
 
   readHeartbeats() {

@@ -64,10 +64,16 @@ export default function EntryPrompt({ m, decisionId, queued, onClose, toast }) {
   async function save() {
     if (saving) return;
     setSaving(true);
-    await api.saveEntry({ tradeIds: fills.map(f => f.id), setupTagId: setup, tagIds: tags, timeframe: tf, notes: note.trim(),
-      fundamental: fund, confidence: conf, hr: hr === '' ? null : hr, hrv: hrv === '' ? null : hrv, screenshots: shots });
-    toast(`Saved ${first.symbol_norm} to the journal`);
-    onClose();
+    try {
+      await api.saveEntry({ tradeIds: fills.map(f => f.id), setupTagId: setup, tagIds: tags, timeframe: tf, notes: note.trim(),
+        fundamental: fund, confidence: conf, hr: hr === '' ? null : hr, hrv: hrv === '' ? null : hrv, screenshots: shots });
+      toast(`Saved ${first.symbol_norm} to the journal`);
+      onClose();
+    } catch (e) {
+      toast('Could not save: ' + String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (

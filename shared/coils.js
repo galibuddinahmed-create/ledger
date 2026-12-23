@@ -53,17 +53,19 @@ const splitPairs = raw => {
   return out;
 };
 
-// Currency biases implied by trading a 6-char pair in `direction`:
+// Currency biases implied by trading a 6-char FX/metals pair in `direction`:
 // BUY EURUSD -> EUR+ and USD-. SELL GBPJPY -> GBP- and JPY+.
+// Both base and quote must be in COIL_CCY_SET so crypto pairs (BTCUSD, ETHUSD) never pollute FX/metals clusters.
 export function currencyBiasesFor(symbol, direction) {
   const sym = normalizeSymbol(symbol);
   const dir = normDir(direction);
   if (sym.length !== 6 || !dir) return [];
-  const base = sym.slice(0, 3), quote = sym.slice(3, 3 + 3);
-  const out = [];
-  if (COIL_CCY_SET.has(base)) out.push({ ccy: base, side: dir > 0 ? '+' : '-' });
-  if (COIL_CCY_SET.has(quote)) out.push({ ccy: quote, side: dir > 0 ? '-' : '+' });
-  return out;
+  const base = sym.slice(0, 3), quote = sym.slice(3, 6);
+  if (!COIL_CCY_SET.has(base) || !COIL_CCY_SET.has(quote)) return [];
+  return [
+    { ccy: base, side: dir > 0 ? '+' : '-' },
+    { ccy: quote, side: dir > 0 ? '-' : '+' },
+  ];
 }
 
 // Parse SmaEngulfScanner's <server>_coils.csv. Half-written trailing lines are skipped until the next poll.
@@ -81,8 +83,9 @@ export function parseCoilsCsv(text, server = '') {
     const ccy = String(r.ccy || '').trim().toUpperCase();
     const side = normSide(r.side);
     const pairs = splitPairs(r.pairs);
-    const count = Number.isFinite(Number(r.count)) && Number(r.count) > 0 ? Math.round(Number(r.count)) : pairs.length;
-    if (!Number.isFinite(coil_utc) || !COIL_CCY_SET.has(ccy) || !side || !pairs.length) continue;
+    const rawCount = Number(r.count);
+    const count = Number.isFinite(rawCount) && rawCount > 0 ? Math.min(Math.round(rawCount), pairs.length) : pairs.length;
+    if (!Number.isFinite(coil_utc) || !COIL_CCY_SET.has(ccy) || !side || count < COIL_MIN_COUNT) continue;
     const srv = String(server || '').trim();
     const coil_key = `${srv}:${coil_utc}:${ccy}:${side}`;
     out.push({ coil_key, server: srv, coil_utc, ccy, side, count, pairs });
@@ -90,7 +93,7 @@ export function parseCoilsCsv(text, server = '') {
   return out;
 }
 
-const coilPairsOf = c => (Array.isArray(c?.pairs) ? c.pairs : splitPairs(c?.pairs));
+const coilPairsOf = c => (Array.isArray(c?.pairs) ? [...new Set(c.pairs.map(normalizeSymbol).filter(Boolean))] : splitPairs(c?.pairs));
 const formatLabel = (ccy, side, count) => `${ccy}${side} (${count})`;
 
 // Match one trade idea against logged COIL 3+ events (certain), falling back to a 3+ distinct-pair SES alert cluster
@@ -119,7 +122,9 @@ export function tradeCoilMatch(idea, coils = [], alerts = [], {
     if (!side || !biasKey.has(`${ccy}:${side}`)) continue;
     const pairs = coilPairsOf(c);
     if (!pairs.includes(sym)) continue;
-    const count = Number(c.count) || pairs.length;
+    const rawCount = Number(c.count);
+    const count = Number.isFinite(rawCount) && rawCount > 0 ? Math.min(Math.round(rawCount), pairs.length) : pairs.length;
+    if (count < minCount) continue;
     if (!best || count > best.count || (count === best.count && c.coil_utc > best.coil_utc)) {
       best = { kind: 'logged', ccy, side, count, pairs, coil_utc: c.coil_utc, label: formatLabel(ccy, side, count) };
     }

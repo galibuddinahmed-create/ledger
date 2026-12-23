@@ -30,11 +30,13 @@ export function flipProblem({ bands, target, start_balance }) {
   const raw = (bands || []).filter(b => b && (num(b.risk_money) != null || num(b.risk_pct) != null || num(b.from) != null));
   if (!raw.length) return 'Add at least one band';
   for (const [i, b] of raw.entries()) {
-    const m = num(b.risk_money), p = num(b.risk_pct);
+    const m = num(b.risk_money), p = num(b.risk_pct), from = num(b.from);
     if (m == null && p == null) return `Band ${i + 1} needs a risk`;
+    if (m != null && p != null) return `Band ${i + 1}: choose either a fixed amount or a %, not both`;
     if (p != null && !(p > 0 && p <= MAX_PCT)) return `Band ${i + 1}: a % between 0 and ${MAX_PCT}`;
     if (m != null && !(m > 0)) return `Band ${i + 1}: an amount above 0`;
-    if (i > 0 && !(num(b.from) > num(raw[i - 1].from ?? 0))) return `Band ${i + 1} must start above band ${i}`;
+    if (from != null && from < 0) return `Band ${i + 1}: starting balance cannot be negative`;
+    if (i > 0 && !(from > (num(raw[i - 1].from) ?? 0))) return `Band ${i + 1} must start above band ${i}`;
   }
   if (!(num(start_balance) > 0)) return 'Set the start balance';
   if (!(num(target) > num(start_balance))) return 'The target must be above the start balance';
@@ -42,7 +44,13 @@ export function flipProblem({ bands, target, start_balance }) {
 }
 
 export const isFlip = p => Array.isArray(p?.bands) && p.bands.length > 0;
-export const bandRisk = b => (b.risk_money != null ? `$${fmt(b.risk_money)}` : `${+b.risk_pct.toFixed(2)}%`);
+const CCY_SYM = { USD: '$', EUR: '€', GBP: '£', JPY: '¥', AUD: 'A$', NZD: 'NZ$', CAD: 'C$', CHF: 'CHF ' };
+export const bandRisk = (b, ccy = 'USD') => {
+  if (b.risk_money == null) return `${+b.risk_pct.toFixed(2)}%`;
+  const code = String(ccy || 'USD').toUpperCase();
+  const sym = CCY_SYM[code] ?? `${code} `;
+  return `${sym}${fmt(b.risk_money)}`;
+};
 const fmt = v => Math.round(v).toLocaleString('en-US');
 
 // The band a balance falls in: { index, of, from, to (next level or null), risk_money | risk_pct, money, pct } with the
@@ -140,7 +148,7 @@ export function flipOdds(rs, { balance, plan, perWeek, horizonWeeks = 52, edges 
           for (let k = poisson(r, lam); k > 0 && !done; k--) {
             const bi = bandOf(eq), risk = fixed[bi] > 0 ? fixed[bi] : eq * pctOf[bi];
             if (!(eq > 0) || risk > eq) { out++; done = true; break; }
-            eq += pool[(r() * n) | 0] * risk; trades++;
+            eq = Math.max(0, eq + pool[(r() * n) | 0] * risk); trades++;
             seen[bandOf(eq)] = 1;
             if (eq >= target) { reached++; reachDays.push(day); reachTrades.push(trades); done = true; }
             else if (!(eq > 0)) { out++; done = true; }

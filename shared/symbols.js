@@ -27,15 +27,28 @@ for (const [canon, names] of ALIASES) for (const n of names) ALIAS_MAP.set(n, ca
 
 const INDEX_CCY = { US30:'USD', NAS100:'USD', US500:'USD', US2000:'USD', GER40:'EUR', EU50:'EUR', FRA40:'EUR', UK100:'GBP', JP225:'JPY', AUS200:'AUD', HK50:'HKD' };
 
+const matchCrypto = s => {
+  for (const c of CRYPTO) {
+    if (!s.startsWith(c)) continue;
+    const rest = s.slice(c.length);
+    if (!rest) return c + 'USD';
+    const q = rest.match(/^(USDT|USDC|BUSD|USD|EUR|GBP|JPY|CHF|AUD|CAD|NZD|BTC|ETH)(?:CASH|SPOT|M|X|I|PRO|ECN|RAW|STD)?$/);
+    if (q) return c + (q[1] === 'USDT' || q[1] === 'USDC' || q[1] === 'BUSD' ? 'USD' : q[1]);
+  }
+  return null;
+};
+
 export function normalizeSymbol(raw) {
   if (!raw) return '';
   let s = String(raw).toUpperCase().trim();
-  // strip anything after a separator: EURUSD.r, EURUSD_i, EURUSD-ECN, EURUSD#, EURUSD+
+  // strip leading broker prefixes and anything after a separator: #EURUSD.r, EURUSD_i, EURUSD-ECN, EURUSD#, EURUSD+
+  s = s.replace(/^[._\-#+!$ ]+/, '');
   s = s.split(/[._\-#+!$ ]/)[0] || s;
   // FX and metals: two known 3-letter codes at the start win over any broker suffix (EURUSDm, EURUSDpro)
   const a = s.slice(0, 3), b = s.slice(3, 6);
   if ((CCY.has(a) || METALS.has(a)) && CCY.has(b)) return a + b;
-  for (const c of CRYPTO) if (s.startsWith(c)) return c + (s.slice(c.length).startsWith('USDT') ? 'USD' : (s.slice(c.length, c.length + 3) || 'USD'));
+  const crypto = matchCrypto(s);
+  if (crypto) return crypto;
   const alnum = s.replace(/[^A-Z0-9]/g, '');
   if (ALIAS_MAP.has(alnum)) return ALIAS_MAP.get(alnum);
   // trailing broker letters such as US30m, GER40x
@@ -51,7 +64,7 @@ export function classifyMarket(symbol, hint = '') {
   const a = s.slice(0, 3), b = s.slice(3, 6);
   if (METALS.has(a)) return 'Metals';
   if (CCY.has(a) && CCY.has(b) && s.length === 6) return 'FX';
-  if (CRYPTO.some(c => s.startsWith(c)) || h.includes('crypto')) return 'Crypto';
+  if (matchCrypto(s) || h.includes('crypto')) return 'Crypto';
   if (['USOIL','UKOIL','NATGAS'].includes(s) || /energ|oil/.test(h)) return 'Energy';
   if (INDEX_CCY[s] || /indic|index|indices/.test(h)) return 'Indices';
   if (/metal/.test(h)) return 'Metals';

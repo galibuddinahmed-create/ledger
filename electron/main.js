@@ -96,7 +96,13 @@ function createWindow() {
     }
   });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('http://localhost:5173') && !url.startsWith('file:')) e.preventDefault(); });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url.startsWith('file:')) return;
+    if (isDev) {
+      try { if (new URL(url).origin === 'http://localhost:5173') return; } catch { /* bad url */ }
+    }
+    e.preventDefault();
+  });
 }
 
 // The screen test opens the entry prompt for an open trade and the exit prompt for a closed one.
@@ -257,10 +263,11 @@ function bundledBridgeVersion() {
 let rejectStates = null;
 function checkRejected() {
   if (!store || quitting) return;
-  const s = store.getSettings();
-  let setups;
-  try { setups = setupsOf(matchAlerts(countedAlerts(store.listAlerts(), s), store.listTrades(), { before: s.alertsBeforeMin, after: s.alertsAfterMin })); }
-  catch { return; }   // the journal is closing (restore, data-folder move)
+  let s, setups;
+  try {
+    s = store.getSettings();
+    setups = setupsOf(matchAlerts(countedAlerts(store.listAlerts(), s), store.listTrades(), { before: s.alertsBeforeMin, after: s.alertsAfterMin }));
+  } catch { return; }   // the journal is closing (restore, data-folder move)
   const { next, due } = newlyRejected(rejectStates, setups);
   rejectStates = next;
   if (s.alertsAsk === false) return;

@@ -85,6 +85,7 @@ export class AiService {
       const file = path.join(this.dataDir(), 'screenshots', path.basename(out.screenshot.file));
       if (!fs.existsSync(file)) return { text: JSON.stringify({ error: 'Screenshot file is missing from the data folder.' }), isError: true };
       const ext = path.extname(file).slice(1).toLowerCase();
+      if (ext === 'bmp') return { text: JSON.stringify({ error: 'BMP screenshots cannot be sent to the AI. Re-save the screenshot as PNG or JPG.' }), isError: true };
       const media = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/png';
       return { image: { media, data: fs.readFileSync(file).toString('base64') }, text: `Screenshot (${out.screenshot.phase}) of trade ${out.trade_id}, ${out.symbol}.` };
     }

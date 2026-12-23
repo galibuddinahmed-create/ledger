@@ -24,14 +24,15 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
   const coilByKey = useMemo(() => coilMatchesForIdeas(ideas, m.coils || [], m.alerts || []), [ideas, m.coils, m.alerts]);
   const coilDays = useMemo(() => coilSummaryByDay(ideas, coilByKey), [ideas, coilByKey]);
   const diaryDays = useMemo(() => new Map(m.diary.map(d => [d.date, d])), [m.diary]);
-  const fillById = useMemo(() => new Map(m.trades.map(t => [t.id, t])), [m.trades]);
+  const allTrades = m.allTrades || m.trades;
+  const fillById = useMemo(() => new Map(allTrades.map(t => [t.id, t])), [allTrades]);
   const viewed = reviewId != null ? fillById.get(reviewId) : null;
-  // the idea being viewed, even when the filter hides it
+  // the idea being viewed, even when the filter hides it or its account is archived
   const idea = useMemo(() => {
     if (!viewed) return null;
     const k = keyOf(viewed);
-    return ideas.find(i => i.key === k) || reviewIdeas(m.trades.filter(t => keyOf(t) === k))[0];
-  }, [viewed, ideas, m.trades]);
+    return ideas.find(i => i.key === k) || reviewIdeas(allTrades.filter(t => keyOf(t) === k))[0];
+  }, [viewed, ideas, allTrades]);
 
   const [day, setDay] = useState(() => (viewed ? dayKey(viewed.open_time) : ideas.length ? ideas[ideas.length - 1].day : dayKey(Date.now())));
   const [mode, setMode] = useState('day');          // 'day' | 'all'
@@ -304,7 +305,7 @@ function Detail({ m, idea, t, coil, edit, pick, toast }) {
   const costs = [
     ['Account', `${accountLabel(acct)}${acct?.broker ? ' · ' + acct.broker : ''}`],
     ['Risk', `${fPct(t.risk_pct, 2)} actual · ${t.planned_risk_money != null ? `${money(t.planned_risk_money)} (${fPct(t.planned_risk_pct, 2)})` : fPct(t.planned_risk_pct, 2)} ${t.planned_risk_source === 'account' ? `planned for this account${t.planned_risk_band ? ` (flip band ${t.planned_risk_band.index + 1} of ${t.planned_risk_band.of}, from ${money(t.planned_risk_band.from)})` : ''}` : 'planned (recommended)'}${riskMoney}`],
-    ['Costs', `${fMoney((t.commission || 0) + (t.swap || 0) + (t.fee || 0), t.account_currency)} (comm. ${fMoney(t.commission, t.account_currency)}, swap ${fMoney(t.swap, t.account_currency)})`],
+    ['Costs', `${fMoney((t.commission || 0) + (t.swap || 0) + (t.fee || 0), t.account_currency)} (comm. ${fMoney(t.commission, t.account_currency)}, swap ${fMoney(t.swap, t.account_currency)}${t.fee ? `, fee ${fMoney(t.fee, t.account_currency)}` : ''})`],
     ['Slippage', isNum(t.slippage_pips) ? `${t.slippage_pips.toFixed(2)} pips · ${fR(t.slippage_r, 3)}` : '—'],
     ['Spread at entry', isNum(t.spread_points) ? `${t.spread_points} points` : '—'],
   ];
@@ -342,7 +343,7 @@ function Detail({ m, idea, t, coil, edit, pick, toast }) {
         )}
         <div className="badges">
           <CoilBadge coil={coil} />
-          {[t.market, t.timeframe, t.setup, fDate(t.open_time), t.source === 'import' ? 'imported' : 'EA', t.confidence != null ? `confidence ${t.confidence}/10` : null, t.fundamental ? 'fundamentals: ' + t.fundamental : null].filter(Boolean).map(b => <span key={b} className="badge">{b}</span>)}
+          {[t.market, t.timeframe, t.setup, fDate(t.open_time), t.source === 'import' ? 'imported' : 'EA', t.confidence != null ? `confidence ${t.confidence}/10` : null, t.fundamental ? 'fundamentals: ' + t.fundamental : null].filter(Boolean).map((b, i) => <span key={i} className="badge">{b}</span>)}
           {t.tag_ids.map(id => <span key={id} className="badge" style={{ color: 'var(--gold)' }}>{m.tagName(id)}</span>)}
         </div>
         {edit ? <Editor key={t.id} t={t} m={m} toast={toast} /> : (
@@ -393,12 +394,13 @@ function Editor({ t, m, toast }) {
   const opts = kind => m.tags.filter(x => x.kind === kind && (!x.archived || [t.setup_tag_id, ...t.tag_ids, ...t.rule_break_ids].includes(x.id))).map(x => ({ value: x.id, label: x.name + (x.archived ? ' (archived)' : '') }));
   const save = async () => {
     const patch = { setup_tag_id: setup, tag_ids: tags, timeframe: tf, notes, exit_notes: exitNotes, market, fundamental: fund, confidence: conf };
-    if (reviewed) patch.rule_break_ids = breaks; else patch.rules_followed = null;
+    if (reviewed) patch.rule_break_ids = breaks; else { patch.rules_followed = null; patch.rule_break_ids = []; }
     if (t.context === 'pending' && (tags.length || setup)) patch.context = 'complete';
-    if (stopEditable && String(stop).trim() !== String(t.sl_initial ?? '')) patch.sl_initial = String(stop).trim();   // checked in the main process
+    const stopChanged = stopEditable && String(stop).trim() !== String(t.sl_initial ?? '');
+    if (stopChanged) patch.sl_initial = String(stop).trim();   // checked in the main process
     try { await api.editTrade(t.id, patch); }
     catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); return; }
-    toast('Trade updated' + (t.decision_id ? ' (all fills of this decision)' : ''));
+    toast('Trade updated' + (t.decision_id ? (stopChanged ? ' (original stop: this fill only)' : ' (all fills of this decision)') : ''));
   };
   return (
     <div style={{ marginTop: 12 }}>
@@ -431,7 +433,12 @@ function DiaryBox({ m, date, toast, rows = 7 }) {
   const [rating, setRating] = useState(entry?.rating || null);
   const pending = useRef(null);    // { date, rating, notes } typed but not saved
   useEffect(() => { if (!pending.current) { setNotes(entry?.notes || ''); setRating(entry?.rating || null); } }, [entry?.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => { if (pending.current) { api.saveDiary(pending.current); toast('Diary saved'); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => {
+    const p = pending.current;
+    if (p) {
+      api.saveDiary(p).then(() => toast('Diary saved')).catch(e => toast('Could not save diary: ' + String(e?.message || e)));
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const change = (n, r) => { setNotes(n); setRating(r); pending.current = { date, rating: r, notes: n }; };
   const save = async () => {
     const e = pending.current;

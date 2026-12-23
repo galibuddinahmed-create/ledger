@@ -25,9 +25,15 @@ export default function ExitPrompt({ m, decisionId, queued, onClose, toast }) {
   async function save() {
     if (saving) return;   // a double click or Ctrl+Enter twice must not attach the screenshots twice
     setSaving(true);
-    await api.saveExit({ tradeIds: closed.map(f => f.id), exitNotes: notes.trim(), ruleBreakIds: breaks, screenshots: shots });
-    toast(breaks.length ? `Saved: ${breaks.length} rule${breaks.length > 1 ? 's' : ''} flagged as broken` : 'Saved: plan followed');
-    onClose();
+    try {
+      await api.saveExit({ tradeIds: closed.map(f => f.id), exitNotes: notes.trim(), ruleBreakIds: breaks, screenshots: shots });
+      toast(breaks.length ? `Saved: ${breaks.length} rule${breaks.length > 1 ? 's' : ''} flagged as broken` : 'Saved: plan followed');
+      onClose();
+    } catch (e) {
+      toast('Could not save: ' + String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (

@@ -53,7 +53,7 @@ export default function Ruin({ m, reload }) {
     }
     return rows.sort((a, b) => a.riskPct - b.riskPct);
   }, [p.riskPct, rec, N]);
-  const table = useLater(() => (res ? riskTable(rs, { risks: ladder.map(x => x.riskPct), ruinPct, horizon, chosen: res }) : null), [res, ladder]);
+  const table = useLater(() => (res ? riskTable(rs, { risks: ladder.map(x => x.riskPct), ruinPct, horizon, chosen: res }) : null), [res, ladder, rs, ruinPct, horizon]);
 
   const risks = useMemo(() => {
     const lo = Math.min(0.1, p.riskPct / 3), hi = Math.max(rec.kPoint * 1.5, p.riskPct * 4, 2);

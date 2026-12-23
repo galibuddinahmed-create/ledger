@@ -45,6 +45,7 @@ function callTool(name, args) {
       const file = path.join(path.dirname(DB), 'screenshots', path.basename(out.screenshot.file));
       if (!fs.existsSync(file)) return { content: [{ type: 'text', text: 'Screenshot file is missing from the data folder.' }], isError: true };
       const ext = path.extname(file).slice(1).toLowerCase();
+      if (ext === 'bmp') return { content: [{ type: 'text', text: 'BMP screenshots cannot be returned directly. Re-save the screenshot as PNG or JPG.' }], isError: true };
       const mimeType = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/png';
       return { content: [
         { type: 'image', data: fs.readFileSync(file).toString('base64'), mimeType },

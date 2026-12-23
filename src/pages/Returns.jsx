@@ -220,7 +220,7 @@ function Actual({ decs, riskPct, minN, c, m }) {
                 <Tile l={`Positive ${name}s`} v={`${sum.up} of ${sum.n}`} d={sum.n ? `${sum.upPct.toFixed(0)}% · 95% ${sum.upRange[0].toFixed(0)}–${sum.upRange[1].toFixed(0)}%` : ''} />
                 <Tile l={`Average ${name}`} v={sum.insufficient ? <span className="muted">not enough data</span> : <span className={tone(sum.mean)}>{sp(sum.mean, 2)}</span>}
                   d={sum.insufficient ? `${sum.n} of ${minN} ${name}s needed` : `95% ${sr(sum.meanRange, 2)}`} />
-                <Tile l={`Best ${name}`} v={<span className="pos">{sp(sum.best?.pct, 2)}</span>} d={sum.best ? label(sum.best, period) : ''} />
+                <Tile l={`Best ${name}`} v={<span className={tone(sum.best?.pct)}>{sp(sum.best?.pct, 2)}</span>} d={sum.best ? label(sum.best, period) : ''} />
                 <Tile l={`Worst ${name}`} v={<span className={tone(sum.worst?.pct)}>{sp(sum.worst?.pct, 2)}</span>} d={sum.worst ? label(sum.worst, period) : ''} />
               </Tiles>
               <div className="subhead">Return per {name} at {riskPct}% risk</div>

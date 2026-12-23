@@ -20,6 +20,7 @@ function nextStart(start, period) {
   if (period === 'week') d.setDate(d.getDate() + 7);
   else if (period === 'month') d.setMonth(d.getMonth() + 1);
   else d.setFullYear(d.getFullYear() + 1);
+  d.setHours(0, 0, 0, 0);
   return d.getTime();
 }
 
@@ -97,6 +98,7 @@ const resample = (r, rs) => { const n = rs.length, out = new Array(n); for (let 
 export function growthRates(rs, { riskPct, perWeek, rateWeeks = null, B = 2000, seed = 93 } = {}) {
   if (rs.length < 2 || !(perWeek > 0)) return null;
   const at = (g, rate) => {
+    if (g === -Infinity) return { perTrade: -100, week: -100, month: -100, year: -100, doubleWeeks: Infinity };
     const gw = g * rate;
     return { perTrade: Math.expm1(g) * 100, week: Math.expm1(gw) * 100, month: Math.expm1(gw * 52 / 12) * 100,
       year: Math.expm1(gw * 52) * 100, doubleWeeks: gw > 0 ? Math.LN2 / gw : Infinity };
@@ -113,7 +115,7 @@ export function growthRates(rs, { riskPct, perWeek, rateWeeks = null, B = 2000, 
   }
   const range = a => [quantile(a, 0.025), quantile(a, 0.975)];
   const ranges = Object.fromEntries(keys.map(k => [k, range(draws[k])]));
-  ranges.doubleWeeks = range(dbl.map(v => (Number.isFinite(v) ? v : 1e9))).map(v => (v >= 1e9 ? Infinity : v));
+  ranges.doubleWeeks = range(dbl);
   return { g, ...point, ranges, pGrowth: draws.year.filter(v => v > 0).length / B * 100 };
 }
 
@@ -159,7 +161,7 @@ export function projectGrowth(rs, { riskPct, perWeek, rateWeeks = null, days = 3
       return { ...h, ...asPct(qs(a)), up: Array.from(a).filter(v => v > 1).length / sims * 100 };
     }),
     pDouble: dbl.filter(Number.isFinite).length / sims * 100,
-    medianDoubleDays: quantile(dbl.map(v => (Number.isFinite(v) ? v : 1e9)), 0.5),
+    medianDoubleDays: quantile(dbl, 0.5),
     pDown10: Array.from(year).filter(v => v < 0.9).length / sims * 100,
   };
 }

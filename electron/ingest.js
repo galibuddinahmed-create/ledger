@@ -316,15 +316,24 @@ export class Ingestor {
     let t = this.store.tradeByPosition(accountId, p.id);
     if (!t) { this.onOpen(accountId, p); t = this.store.tradeByPosition(accountId, p.id); }
     const patch = {};
-    if (p.sl !== undefined) patch.sl_current = num(p.sl);
-    if (p.tp !== undefined) patch.tp_current = num(p.tp);
-    if (num(p.sl_initial) && !t.sl_initial) { patch.sl_initial = num(p.sl_initial); patch.risk_money = num(p.risk_money); }
-    if (num(p.tp_initial) && !t.tp_initial) patch.tp_initial = num(p.tp_initial);
-    if (num(p.mae_price) != null) patch.mae_price = num(p.mae_price);
-    if (num(p.mfe_price) != null) patch.mfe_price = num(p.mfe_price);
     if (p.time && (p.sl !== undefined || p.tp !== undefined)) {
       this.store.run('INSERT OR IGNORE INTO sltp_changes(trade_id,time,sl,tp) VALUES(?,?,?,?)', [t.id, num(p.time), num(p.sl), num(p.tp)]);
     }
+    if (num(p.sl_initial) && !t.sl_initial) {
+      patch.sl_initial = num(p.sl_initial);
+      if (num(p.risk_money) != null) patch.risk_money = num(p.risk_money);
+    }
+    if (num(p.tp_initial) && !t.tp_initial) patch.tp_initial = num(p.tp_initial);
+    // Out-of-order updates after a close must not overwrite final SL/TP or shrink MAE/MFE.
+    if (t.status !== 'closed') {
+      if (p.sl !== undefined) patch.sl_current = num(p.sl);
+      if (p.tp !== undefined) patch.tp_current = num(p.tp);
+    }
+    const mae = num(p.mae_price), mfe = num(p.mfe_price);
+    const short = t.direction === 'short';
+    if (mae != null && (t.mae_price == null || (short ? mae > t.mae_price : mae < t.mae_price))) patch.mae_price = mae;
+    if (mfe != null && (t.mfe_price == null || (short ? mfe < t.mfe_price : mfe > t.mfe_price))) patch.mfe_price = mfe;
+    if (!Object.keys(patch).length) return { id: t.id };
     this.store.updateTrade(t.id, { ...patch, ...derive({ ...t, ...patch }) });
     return { id: t.id };
   }
@@ -333,7 +342,7 @@ export class Ingestor {
     let t = this.store.tradeByPosition(accountId, p.id);
     if (!t) { this.onOpen(accountId, p); t = this.store.tradeByPosition(accountId, p.id); }
     if (p.deal) this.insertDeal(t.id, p.deal);
-    if (p.deal && (p.deal.entry === 'out' || p.deal.entry === 'out_by')) this.store.updateTrade(t.id, { partials: 1 });
+    if (p.deal && (p.deal.entry === 'out' || p.deal.entry === 'out_by' || p.deal.entry === 'inout')) this.store.updateTrade(t.id, { partials: 1 });
     return { id: t.id };
   }
 
@@ -373,7 +382,7 @@ export class Ingestor {
     if (f.mfe_price != null) patch.mfe_price = f.mfe_price;
     Object.assign(patch, widenByFills({ ...t, ...patch }, outs.map(d => d.price)));   // partial closes included
     if (p.volume_total) patch.volume = num(p.volume_total);
-    const scaled = this.scaledRisk(t, { ...t, ...patch }, p.deals || [], num(p.risk_money));
+    const scaled = this.scaledRisk(t, { ...t, ...patch }, p.deals || [], num(p.risk_money) ?? t.risk_money);
     if (scaled != null) patch.risk_money = scaled;
     const merged = { ...t, ...patch };
     this.store.updateTrade(t.id, { ...patch, ...derive(merged) });
@@ -449,9 +458,10 @@ export class Ingestor {
     const allowed = ['setup_tag_id', 'timeframe', 'notes', 'exit_notes', 'fundamental', 'confidence', 'hr', 'hrv', 'market', 'rules_followed', 'context'];
     if ('confidence' in patch) patch = { ...patch, confidence: confidenceScore(patch.confidence) };
     const t = this.store.trade(id);
-    if ('sl_initial' in patch) this.setOriginalStop(t, patch.sl_initial);
+    if (!t) throw new Error(`No trade with id ${id}.`);
     const ids = applyToDecision && t.decision_id ? this.store.decisionTrades(t.decision_id).map(x => x.id) : [id];
     this.store.tx(() => {
+      if ('sl_initial' in patch) this.setOriginalStop(t, patch.sl_initial);
       for (const tid of ids) {
         const p = {};
         for (const k of allowed) if (k in patch) p[k] = patch[k];

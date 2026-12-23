@@ -307,7 +307,7 @@ export function setupsOf(matched, { gap = SETUP_GAP } = {}) {
   const sorted = [...matched].sort((a, b) => a.alert_utc - b.alert_utc || String(a.alert_id).localeCompare(String(b.alert_id)));
   const open = new Map(), setups = [];
   for (const a of sorted) {
-    const k = `${scannerIdOf(a)}|${a.pair}|${a.side}`, cur = open.get(k);
+    const k = `${scannerIdOf(a)}|${normalizeSymbol(a.pair)}|${a.side}`, cur = open.get(k);
     if (cur && a.alert_utc - cur.last <= gap) { cur.alerts.push(a); cur.last = a.alert_utc; continue; }
     const s = { key: a.alert_id, scanner: scannerIdOf(a), pair: a.pair, side: a.side, dir: a.dir, first: a, alerts: [a], start: a.alert_utc, last: a.alert_utc, day: dayKey(a.alert_utc) };
     open.set(k, s); setups.push(s);

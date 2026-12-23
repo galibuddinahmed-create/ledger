@@ -19,12 +19,15 @@ export function sd(a) {
   if (a.length < 2) return NaN;
   const m = mean(a);
   let s = 0; for (const v of a) s += (v - m) ** 2;
-  return Math.sqrt(s / (a.length - 1));
+  const res = Math.sqrt(s / (a.length - 1));
+  return res <= Math.abs(m) * 1e-12 ? 0 : res;
 }
 export function quantile(arr, p) {
   if (!arr.length) return NaN;
   const s = Float64Array.from(arr).sort();
   const pos = (s.length - 1) * p, lo = Math.floor(pos), hi = Math.ceil(pos);
+  if (lo === hi || s[lo] === s[hi]) return s[lo];
+  if (!Number.isFinite(s[lo]) || !Number.isFinite(s[hi])) return s[lo] === -Infinity ? -Infinity : Infinity;
   return s[lo] + (s[hi] - s[lo]) * (pos - lo);
 }
 const sortedQ = (s, p) => { const pos = (s.length - 1) * p, lo = Math.floor(pos), hi = Math.ceil(pos); return s[lo] + (s[hi] - s[lo]) * (pos - lo); };
@@ -212,15 +215,16 @@ export function orderTests(rs, { S = 2000, seed = 61 } = {}) {
 
 // ---------- Monte Carlo ----------
 function pathMetrics(path, rets, maxDD, ddSq, maxLossRun, maxUnder) {
-  const n = rets.length, m = mean(rets), s = sd(rets) || 1e-12;
-  const down = Math.sqrt(rets.reduce((a, b) => a + Math.min(0, b) ** 2, 0) / n) || 1e-12;
+  const n = rets.length, m = mean(rets), s = sd(rets);
+  const down = Math.sqrt(rets.reduce((a, b) => a + Math.min(0, b) ** 2, 0) / n);
   const totalRet = (path[path.length - 1] / path[0] - 1) * 100;
   let mx = (path.length - 1) / 2, my = 0;
   const ys = path.map(v => Math.log(Math.max(v, 1e-9))); my = mean(ys);
   let sxy = 0, sxx = 0, syy = 0;
   for (let i = 0; i < ys.length; i++) { sxy += (i - mx) * (ys[i] - my); sxx += (i - mx) ** 2; syy += (ys[i] - my) ** 2; }
   const r2 = sxx && syy ? (sxy * sxy) / (sxx * syy) : 0;
-  return { totalRet, retDD: maxDD > 0 ? totalRet / (maxDD * 100) : Infinity, sharpe: m / s, sortino: m / down,
+  return { totalRet, retDD: maxDD > 0 ? totalRet / (maxDD * 100) : Infinity,
+    sharpe: s > 0 ? m / s : NaN, sortino: down > 0 ? m / down : (m > 0 ? Infinity : NaN),
     ulcer: Math.sqrt(ddSq / n), stability: sxy > 0 ? r2 : -r2, maxLossRun, maxUnder };
 }
 
@@ -262,7 +266,8 @@ export function monteCarlo(rs, { capital = 100000, riskPct = 0.5, trades = 150, 
     finals,
   };
   // drop full paths we no longer need to keep memory small
-  for (const x of runs) if (![out.best, out.worst, out.medianRun].includes(x)) delete x.path;
+  const keep = new Set(out.cols);
+  for (const x of runs) if (!keep.has(x)) delete x.path;
   return out;
 }
 
@@ -285,7 +290,7 @@ export function dailySeries(rs, times) {
   rs.forEach((r, i) => { if (times[i] == null) return; const k = dayOf(times[i]); map.set(k, (map.get(k) || 0) + r); });
   if (!map.size) return [];
   const keys = [...map.keys()].sort((a, b) => a - b), out = [];
-  for (let d = new Date(keys[0]); d.getTime() <= keys[keys.length - 1]; d.setDate(d.getDate() + 1)) {
+  for (let d = new Date(keys[0]); d.getTime() <= keys[keys.length - 1]; d.setDate(d.getDate() + 1), d.setHours(0, 0, 0, 0)) {
     const t = d.getTime(), wd = d.getDay();
     if (map.has(t)) out.push(map.get(t)); else if (wd !== 0 && wd !== 6) out.push(0);
   }
@@ -313,7 +318,8 @@ export function riskAdjusted(rs, { firstTime, lastTime, times, B = 3000, seed = 
     const bm = mean(samp), bs = sd(samp), bd = downsideDev(samp);
     if (bs > 0) sh.push(bm / bs);
     if (bd > 0) so.push(bm / bd);
-    if (canAnnualise) { const mdd = maxDDofR(samp); if (mdd > 0) ca.push((bm * perYear) / mdd); }
+    else if (bm > 0) so.push(Infinity);
+    if (canAnnualise) { const mdd = maxDDofR(samp); if (mdd > 0) ca.push((bm * perYear) / mdd); else if (bm > 0) ca.push(Infinity); }
   }
   const rangeOf = a => (a.length > 10 ? [quantile(a, 0.025), quantile(a, 0.975)] : [NaN, NaN]);
   const shR = rangeOf(sh), soR = rangeOf(so), cap = Math.sqrt(Math.min(n, 100));
@@ -322,13 +328,14 @@ export function riskAdjusted(rs, { firstTime, lastTime, times, B = 3000, seed = 
   let shA = NaN, soA = NaN, shAR = [NaN, NaN], soAR = [NaN, NaN];
   if (daily.length >= 20) {
     const K = Math.sqrt(252), dm = mean(daily), dsd = sd(daily), ddd = downsideDev(daily);
-    shA = dsd > 0 ? dm / dsd * K : NaN; soA = ddd > 0 ? dm / ddd * K : NaN;
+    shA = dsd > 0 ? dm / dsd * K : NaN; soA = ddd > 0 ? dm / ddd * K : (dm > 0 ? Infinity : NaN);
     const bs = [], bo = [], D = daily.length, smp = new Array(D);
     for (let b = 0; b < B; b++) {
       for (let i = 0; i < D; i++) smp[i] = daily[(r() * D) | 0];
       const m2 = mean(smp), s2 = sd(smp), d2 = downsideDev(smp);
       if (s2 > 0) bs.push(m2 / s2 * K);
       if (d2 > 0) bo.push(m2 / d2 * K);
+      else if (m2 > 0) bo.push(Infinity);
     }
     shAR = rangeOf(bs); soAR = rangeOf(bo);
   }

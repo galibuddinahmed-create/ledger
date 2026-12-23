@@ -12,6 +12,7 @@ import path from 'node:path';
 import { parseAlertsCsv, parseScannerStatus, scannerFileKind, ledgerTxt, ledgerServers, compareVersions, SCANNERS, scannerIdOf, alertCounted } from '../shared/alerts.js';
 import { parseCoilsCsv } from '../shared/coils.js';
 import { findTerminals } from './ea-install.js';
+import { readText } from './watcher.js';
 
 export const scannerDirFor = (bridgeDir, scanner = SCANNERS[0]) => path.join(path.dirname(bridgeDir), scanner.folder);
 export const alertsDirFor = bridgeDir => scannerDirFor(bridgeDir, SCANNERS[0]);
@@ -105,7 +106,9 @@ export class AlertsWatcher {
   // off); what it read before is forgotten, so turning it back on reads the folder afresh.
   off() {
     this.unwatch();
-    if (this.seen.size || this.files.size || this.statuses.size) { this.seen.clear(); this.files.clear(); this.statuses.clear(); this.onStatus(); }
+    if (this.seen.size || this.files.size || this.statuses.size || this.today) {
+      this.seen.clear(); this.files.clear(); this.statuses.clear(); this.today = 0; this.onStatus();
+    }
   }
 
   poll() {
@@ -113,7 +116,13 @@ export class AlertsWatcher {
       if (!this.isOn()) { this.off(); this.watchList.write(); return; }
       let added = 0, coilsAdded = 0, statusChanged = false;
       const names = this.list();
-      for (const f of [...this.files.keys()]) if (!names.includes(f)) { this.files.delete(f); this.seen.delete(f); statusChanged = true; }
+      for (const f of [...this.files.keys()]) {
+        if (!names.includes(f)) {
+          const prev = this.files.get(f);
+          if (prev?.kind === 'status') this.statuses.delete(prev.server);
+          this.files.delete(f); this.seen.delete(f); statusChanged = true;
+        }
+      }
       for (const f of names) {
         const kind = scannerFileKind(f, this.scanner.id);
         if (!kind) continue;
@@ -123,11 +132,14 @@ export class AlertsWatcher {
         const sig = `${st.size}:${st.mtimeMs}`;
         if (this.seen.get(f) === sig) continue;
         let text;
-        try { text = fs.readFileSync(full, 'latin1'); } catch { continue; }   // being written: next pass
+        try { text = readText(full); } catch { continue; }   // being written: next pass
         if (kind.kind === 'status') {
           const s = parseScannerStatus(text);
           if (!s) continue;                                                  // half-written: next pass
-          this.statuses.set(s.server || kind.server, { ...s, server: s.server || kind.server });
+          const srv = s.server || kind.server;
+          this.statuses.set(srv, { ...s, server: srv });
+          this.files.set(f, { kind: 'status', server: srv, mtime: st.mtimeMs });
+          statusChanged = true;
         } else if (kind.kind === 'coils') {
           coilsAdded += this.store.upsertCoils(parseCoilsCsv(text, kind.server));
           this.files.set(f, { ...kind, mtime: st.mtimeMs });

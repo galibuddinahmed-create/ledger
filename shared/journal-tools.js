@@ -30,8 +30,13 @@ function applyFilters(j, f = {}) {
   const tagIds = (kind, names) => (names || []).map(n => j.tags.find(t => t.kind === kind && lc(t.name) === lc(n))?.id ?? -1);
   const acctIds = (f.accounts || []).map(n => j.accounts.find(a => lc(a.name) === lc(n) || lc(a.login) === lc(n) || lc(`${a.broker || ''} ${a.login}`).includes(lc(n)))?.id ?? -1);
   const setupIds = tagIds('setup', f.setups), confIds = tagIds('confirmation', f.confirmations);
-  const from = f.from ? Date.parse(f.from + 'T00:00:00') : null, to = f.to ? Date.parse(f.to + 'T23:59:59') : null;
-  const clock = { sessions: (f.sessions || []).map(sessionId), hourFrom: f.hour_from ?? '', hourTo: f.hour_to ?? '' };
+  const parseDate = (s, end) => {
+    if (!s) return null;
+    const ms = Date.parse(s + (end ? 'T23:59:59.999' : 'T00:00:00'));
+    return Number.isFinite(ms) ? ms : null;
+  };
+  const from = parseDate(f.from, false), to = parseDate(f.to, true);
+  const clock = { sessions: (f.sessions || []).map(sessionId).filter(Boolean), hourFrom: f.hour_from ?? '', hourTo: f.hour_to ?? '' };
   const out = j.trades.filter(t =>
     (!acctIds.length || acctIds.includes(t.account_id)) &&
     (!f.markets?.length || f.markets.some(m => lc(m) === lc(t.market))) &&
@@ -219,7 +224,8 @@ export function runTool(journal, name, input = {}, opts = {}) {
       const rs = decs.map(d => d.r);
       const rec = sizing(sizedDecs(j).map(d => d.r), { N: S.N, testSize: S.testSize });
       const riskPct = Number(input.risk_pct) > 0 ? Number(input.risk_pct) : rec.perTrade;
-      const freq = tradeFrequency(decs, { until: filters.to ? Date.parse(filters.to + 'T23:59:59') : null });
+      const endMs = filters.to ? Date.parse(filters.to + 'T23:59:59.999') : null;
+      const freq = tradeFrequency(decs, { until: Number.isFinite(endMs) ? endMs : null });
       const givenPace = Number(input.decisions_per_week) > 0;
       const perWeek = givenPace ? Number(input.decisions_per_week) : freq.perWeek;
       const rateWeeks = givenPace ? null : freq.weeks;
@@ -264,7 +270,8 @@ export function runTool(journal, name, input = {}, opts = {}) {
       const rec = sizing(sizedDecs(j).map(d => d.r), { N: S.N, testSize: S.testSize });
       const riskPct = Number(input.risk_pct) > 0 ? Number(input.risk_pct) : rec.perTrade;
       const ruinPct = Number(input.ruin_pct) > 0 && Number(input.ruin_pct) < 100 ? Number(input.ruin_pct) : S.ruinPct;
-      const freq = tradeFrequency(decs, { until: filters.to ? Date.parse(filters.to + 'T23:59:59') : null });
+      const endMs = filters.to ? Date.parse(filters.to + 'T23:59:59.999') : null;
+      const freq = tradeFrequency(decs, { until: Number.isFinite(endMs) ? endMs : null });
       const givenH = Number(input.horizon_decisions) >= 1;
       const horizon = givenH ? Math.min(5000, Math.round(Number(input.horizon_decisions))) : defaultHorizon(freq.perWeek);
       const res = riskOfRuin(rs, { riskPct, ruinPct, horizon });
@@ -480,7 +487,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
     case 'get_execution': {
       const T = applyFilters(j, filters).filter(t => t.status === 'closed' && t.r_multiple != null);
       const wins = T.filter(t => t.r_multiple > 0), losses = T.filter(t => t.r_multiple <= 0);
-      const eff = wins.filter(t => t.mfe_r > 0).map(t => Math.min(1, t.r_multiple / stopsToR(t, t.mfe_r)) * 100);
+      const eff = wins.filter(t => t.mfe_r > 0 && stopsToR(t, t.mfe_r) > 0).map(t => Math.min(1, t.r_multiple / stopsToR(t, t.mfe_r)) * 100);
       const heat = wins.filter(t => t.mae_r != null).map(t => Math.abs(t.mae_r));
       const gave = losses.filter(t => t.mfe_r != null && t.mfe_r >= 1);
       const manual = T.filter(t => t.exit_type === 'manual'), md = manual.filter(t => t.held_r != null);
@@ -602,7 +609,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
 
     case 'get_trade_screenshot': {
       if (!opts.shareScreenshots) return { error: 'Screenshot sharing is turned off in Ledger settings.' };
-      const t = j.trades.find(x => x.id === input.trade_id);
+      const t = journal.trades.find(x => x.id === input.trade_id);
       if (!t) return { error: `No trade with id ${input.trade_id}` };
       const s = t.screenshots[input.index || 0];
       if (!s) return { error: `Trade ${t.id} has ${t.screenshots.length} screenshot(s).` };

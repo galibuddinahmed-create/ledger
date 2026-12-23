@@ -245,7 +245,7 @@ export class Store {
     this.db.exec('BEGIN IMMEDIATE');
     this._inTx = true;
     try { const r = fn(); this.db.exec('COMMIT'); return r; }
-    catch (e) { this.db.exec('ROLLBACK'); throw e; }
+    catch (e) { try { this.db.exec('ROLLBACK'); } catch { /* already rolled back by SQLite */ } throw e; }
     finally { this._inTx = false; }
   }
 
@@ -520,8 +520,10 @@ export class Store {
     const cur = this.get('SELECT status, mfe FROM alert_tracks WHERE alert_id=?', [p.id]);
     if (cur && cur.status !== 'tracking') return false;
     this.run(`INSERT INTO alert_tracks(alert_id,entry,stop,entry_time,mfe,mfe_time,last,status,stopped_time,until,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(alert_id) DO UPDATE SET entry=excluded.entry, stop=excluded.stop, entry_time=excluded.entry_time, mfe=MAX(COALESCE(mfe, -1e9), excluded.mfe),
-        mfe_time=CASE WHEN excluded.mfe >= COALESCE(mfe, -1e9) THEN excluded.mfe_time ELSE mfe_time END, last=excluded.last, status=excluded.status,
+      ON CONFLICT(alert_id) DO UPDATE SET entry=excluded.entry, stop=excluded.stop, entry_time=excluded.entry_time,
+        mfe=CASE WHEN excluded.mfe IS NULL THEN mfe ELSE MAX(COALESCE(mfe, -1e9), excluded.mfe) END,
+        mfe_time=CASE WHEN excluded.mfe IS NULL THEN mfe_time WHEN excluded.mfe >= COALESCE(mfe, -1e9) THEN excluded.mfe_time ELSE mfe_time END,
+        last=excluded.last, status=excluded.status,
         stopped_time=excluded.stopped_time, until=excluded.until, updated_at=excluded.updated_at`,
       [p.id, p.entry, p.stop, p.entry_time, p.mfe, p.mfe_time, p.last, p.status, p.stopped_time || null, p.until, Date.now()]);
     return true;

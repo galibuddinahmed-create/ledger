@@ -21,7 +21,7 @@ export default function Settings({ m, reload, toast, now }) {
   const status = eaStatus(m.terminals, now);
   const liveCount = status.filter(t => t.connected).length;
   const outdatedN = status.filter(t => t.connected && scanner.bridge && t.ea_version && compareVersions(scanner.bridge, t.ea_version) > 0).length;
-  const silentOpen = mt5.terminals.filter(x => x.silent && x.installed).length;
+  const silentOpen = mt5.terminals.filter(x => x.silent).length;
   const hasMt5Issue = outdatedN > 0 || silentOpen > 0;
   const badge = outdatedN > 0
     ? { cls: 'mid', label: `Bridge v${scanner.bridge} ready` }
@@ -391,7 +391,7 @@ function RiskPlan({ a, plans, rec, reload }) {
       <div className="h">
         Planned risk per trade: {current ? <b>{fPlan(current)}</b> : <>the recommended {fPct(rec.perTrade, 2)}</>}
         {current?.risk_money != null && a.balance > 0 && <> (about {fPct(current.risk_money / a.balance * 100, 2)} of today's balance)</>}
-        {band && <> · at today's balance band {band.index + 1} of {band.of}: {bandRisk(current.bands[band.index])}{band.risk_pct != null ? ` = ${money(band.money)}` : ` = ${fPct(band.pct, 2)}`} a trade</>}
+        {band && <> · at today's balance band {band.index + 1} of {band.of}: {bandRisk(current.bands[band.index], a.currency)}{band.risk_pct != null ? ` = ${money(band.money)}` : ` = ${fPct(band.pct, 2)}`} a trade</>}
         {plans.map(p => (
           <span key={p.id} className="plan-chip" title={p.from_time > now ? 'starts later' : 'trades opened from this day on'}>
             {fPlan(p)} from {fDate(p.from_time)}<button onClick={() => remove(p)} title="Remove">✕</button>
@@ -400,7 +400,7 @@ function RiskPlan({ a, plans, rec, reload }) {
       </div>
       {isFlip(current) && (
         <div className="flip-bands note">
-          {current.bands.map((b, i) => <span key={i}>{i ? ' · ' : ''}{i ? `from ${money(b.from)}` : `under ${money(current.bands[1]?.from ?? Infinity)}`.replace('under ∞', 'any balance')}: {bandRisk(b)}</span>)}
+          {current.bands.map((b, i) => <span key={i}>{i ? ' · ' : ''}{i ? `from ${money(b.from)}` : `under ${money(current.bands[1]?.from ?? Infinity)}`.replace('under ∞', 'any balance')}: {bandRisk(b, a.currency)}</span>)}
           {' '}→ target {money(current.target)}, started at {money(current.start_balance)}. The band follows the balance both ways: below a level, the band under it applies again.
         </div>
       )}
@@ -429,7 +429,7 @@ function FlipEditor({ a, sign, money, from, fromTime, reload, done }) {
   const [start, setStart] = useState(a.balance > 0 ? String(Math.round(a.balance)) : '');
   const [target, setTarget] = useState('');
   const set = (i, patch) => setRows(rs => rs.map((r, k) => (k === i ? { ...r, ...patch } : r)));
-  const bands = rows.filter(r => r.amount !== '' || (r.from !== '' && r.from !== '0')).map((r, i) => ({ from: i ? Number(r.from) : 0, [r.unit === 'money' ? 'risk_money' : 'risk_pct']: Number(r.amount) }));
+  const bands = rows.filter((r, i) => i === 0 || r.amount !== '' || (r.from !== '' && r.from !== '0')).map((r, i) => ({ from: i ? Number(r.from) : 0, [r.unit === 'money' ? 'risk_money' : 'risk_pct']: r.amount === '' ? null : Number(r.amount) }));
   const problem = !from ? 'Set the day it starts' : flipProblem({ bands, target: Number(target), start_balance: Number(start) });
   const save = async () => {
     if (problem) return;
@@ -460,7 +460,7 @@ function FlipEditor({ a, sign, money, from, fromTime, reload, done }) {
         <button className="btn small" disabled={!!problem} onClick={save}>Set flip plan</button>
       </div>
       <div className="note" style={{ marginTop: 4 }}>
-        {problem ? <span style={{ color: 'var(--gold)' }}>{problem}.</span> : <>From {fDate(fromTime())}: {bands.map(b => `from ${money(b.from)}: ${bandRisk(b)}`).join(' · ')}, until {money(Number(target))}.</>}
+        {problem ? <span style={{ color: 'var(--gold)' }}>{problem}.</span> : <>From {fDate(fromTime())}: {bands.map(b => `from ${money(b.from)}: ${bandRisk(b, a.currency)}`).join(' · ')}, until {money(Number(target))}.</>}
         {' '}Each band's risk is per trade, commission included like R. The band follows the balance at entry both ways; Accounts shows the flip's progress and its odds.
       </div>
     </div>

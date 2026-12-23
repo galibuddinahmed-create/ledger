@@ -85,14 +85,34 @@ export function autoBackupStatus(dataDir) {
 // The journal can't be opened: move it aside (never deleted) and put the newest copy that passes its check in its
 // place. Returns { restored: name, time, trades, aside } or { error }.
 export function restoreNewestCopy(dataDir, { now = Date.now() } = {}) {
-  const good = listAllCopies(dataDir).map(f => ({ ...f, chk: checkJournalFile(f.file) })).find(f => f.chk.ok);
+  let good = null;
+  for (const f of listAllCopies(dataDir)) {
+    const chk = checkJournalFile(f.file);
+    if (chk.ok) { good = { ...f, chk }; break; }
+  }
   if (!good) return { error: 'No automatic copy that can be read was found in the backups folder.' };
+  const live = path.join(dataDir, 'ledger.db');
+  const staged = live + '.autorestore';
+  fs.copyFileSync(good.file, staged);
   const aside = path.join(backupsDir(dataDir), `Damaged ${new Date(now).toISOString().slice(0, 16).replace('T', ' ').replace(':', '-')}`);
   fs.mkdirSync(aside, { recursive: true });
-  for (const f of ['ledger.db', 'ledger.db-wal', 'ledger.db-shm']) {
-    const from = path.join(dataDir, f);
-    if (fs.existsSync(from)) fs.renameSync(from, path.join(aside, f));
+  const moved = [];
+  try {
+    for (const f of ['ledger.db', 'ledger.db-wal', 'ledger.db-shm']) {
+      const from = path.join(dataDir, f);
+      if (fs.existsSync(from)) {
+        const to = path.join(aside, f);
+        fs.renameSync(from, to);
+        moved.push([from, to]);
+      }
+    }
+    fs.renameSync(staged, live);
+  } catch (e) {
+    for (const [from, to] of moved.reverse()) {
+      try { if (fs.existsSync(to) && !fs.existsSync(from)) fs.renameSync(to, from); } catch { /* leave copy aside */ }
+    }
+    try { fs.rmSync(staged, { force: true }); } catch { /* best effort */ }
+    throw e;
   }
-  fs.copyFileSync(good.file, path.join(dataDir, 'ledger.db'));
   return { restored: good.name, time: good.time, trades: good.chk.trades, aside };
 }

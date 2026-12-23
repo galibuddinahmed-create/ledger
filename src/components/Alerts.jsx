@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { matchAlerts, setupsOf, whatIfStops, stopsToCommR, commissionRatios, typicalTarget, isMissedReason, takenR, scannerOf } from '../../shared/alerts.js';
 import { api, fR, fDate, fTime, cls, isNum, shotUrl } from '../lib.js';
 import { ShotDrop, Lightbox } from './ui.jsx';
@@ -87,6 +87,7 @@ export function SetupTable({ setups, m, ctx, openReview, day = false, showScanne
 
 function SetupDetails({ s, ctx }) {
   const [note, setNote] = useState(s.note);
+  useEffect(() => { setNote(s.note); }, [s.note]);
   const tr = s.track;
   return (
     <div className="setup-details">

@@ -13,7 +13,7 @@ export default function Execution({ m, setPage }) {
 
   const x = useMemo(() => {
     const wins = T.filter(t => t.r_multiple > 0), losses = T.filter(t => t.r_multiple <= 0);
-    const effW = wins.filter(t => t.mfe_r > 0);
+    const effW = wins.filter(t => t.mfe_r > 0 && stopsToR(t, t.mfe_r) > 0);
     const eff = effW.map(t => Math.min(1, t.r_multiple / stopsToR(t, t.mfe_r)) * 100);
     const heatW = wins.filter(t => t.mae_r != null).map(t => Math.abs(t.mae_r));
     const gave = losses.filter(t => t.mfe_r != null && t.mfe_r >= 1);
@@ -115,7 +115,7 @@ export default function Execution({ m, setPage }) {
             {x.eff.length > 0 && <>Winners captured on average <b>{fPct(x.effMean, 0)}</b> of their best point (n={x.eff.length}) <Certain />. </>}
             {x.gave.length > 0 && <><b>{x.gave.length}</b> trades reached +1 stop in profit and still closed red, giving back <b>{fR(x.gaveBack, 1)}</b> total. </>}
             {isNum(x.heat90) && <>90% of winners stayed within <b>{x.heat90.toFixed(2)}× stop</b> of adverse excursion before working <Inference />. </>}
-            {x.manualDone.length > 0 && <>On {plural(x.manualDone.length, 'manual exit')} you averaged <b>{fR(x.manualR)}</b> vs <b>{fR(x.heldR)}</b> held to plan ({x.diffMean >= 0 ? 'added' : 'cost'} <b>{fR(Math.abs(x.diffMean))}</b>/exit{x.manualDone.length < minN ? <> — under {minN}, treat as <Inference /></> : ''}).</>}
+            {x.manualDone.length > 0 && <>On {plural(x.manualDone.length, 'manual exit')} you averaged <b>{fR(x.manualR)}</b> vs <b>{fR(x.heldR)}</b> held to plan ({x.diffMean >= 0 ? 'added' : 'cost'} <b>{Math.abs(x.diffMean).toFixed(2)}R</b>/exit{x.manualDone.length < minN ? <> — under {minN}, treat as <Inference /></> : ''}).</>}
           </div>
         </Card>
 
@@ -144,7 +144,7 @@ export default function Execution({ m, setPage }) {
                 </div>
               </div>
               <div className="implic" style={{ fontSize: 12.5 }}>
-                {isNum(disciplineCost) ? <>Breaking rules cost about <b>{fR(disciplineCost, 1)}</b> over this period compared with following them {fewBreaks ? <><Inference /> — {x.brk.length} rule-break trades is below the minimum sample of {minN}.</> : <Certain />}</> : 'Flag rule breaks in the exit prompt to see what they cost.'}
+                {isNum(disciplineCost) ? <>Breaking rules {disciplineCost >= 0 ? 'cost' : 'saved'} about <b>{Math.abs(disciplineCost).toFixed(1)}R</b> over this period compared with following them {fewBreaks ? <><Inference /> — {x.brk.length} rule-break trades is below the minimum sample of {minN}.</> : <Certain />}</> : 'Flag rule breaks in the exit prompt to see what they cost.'}
               </div>
             </Card>
           </div>

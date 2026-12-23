@@ -18,7 +18,7 @@ export default function Normality({ m, reload }) {
   const [mcTab, setMcTab] = useState('paths');
   const run = p => setMcRes(monteCarlo(rs, p));
   useEffect(() => { setMc(p => ({ ...p, riskPct: +m.rec.perTrade.toFixed(2) })); }, [m.rec.perTrade]);
-  useEffect(() => { run({ ...mc, riskPct: +m.rec.perTrade.toFixed(2) }); }, [rs, m.rec.perTrade]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (rs.length >= 20) run({ ...mc, riskPct: +m.rec.perTrade.toFixed(2) }); }, [rs, m.rec.perTrade]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fanCfg = useMemo(() => {
     if (!norm) return null;

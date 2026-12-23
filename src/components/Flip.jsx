@@ -25,15 +25,17 @@ const moneyOf = ccy => v => (isNum(v) ? fMoney(v, ccy).replace('+', '').replace(
 
 function Tracker({ plan, prog, a, c }) {
   const money = moneyOf(a.currency);
-  const b = prog.band, bandText = band => `${bandRisk(plan.bands[band.index])}${band.risk_pct != null ? ` = ${money(band.money)}` : ` = ${fPct(band.pct, 2)}`}`;
+  const b = prog.band, bandText = band => `${bandRisk(plan.bands[band.index], a.currency)}${band.risk_pct != null ? ` = ${money(band.money)}` : ` = ${fPct(band.pct, 2)}`}`;
   const cfg = useMemo(() => {
     const pts = prog.path, labels = pts.map((p, i) => (i ? new Date(p.time).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : 'Start'));
-    const top = Math.max(...pts.map(p => p.balance), prog.now) * 1.15, low = Math.min(...pts.map(p => p.balance)) * 0.85;
+    const hi = Math.max(...pts.map(p => p.balance), prog.now), lo = Math.min(...pts.map(p => p.balance));
+    const pad = Math.max(1, (hi - lo) * 0.15);
+    const top = hi + pad, low = lo - pad;
     const flat = (v, extra) => ({ data: pts.map(() => v), pointRadius: 0, borderWidth: 1, borderDash: [4, 4], ...extra });
     const levels = plan.bands.slice(1).filter(x => x.from > low && x.from < top);
     return { type: 'line', data: { labels, datasets: [
       { label: 'Balance', data: pts.map(p => p.balance), borderColor: c.gold, backgroundColor: c.gold + '22', fill: 'start', pointRadius: pts.length < 40 ? 2 : 0, borderWidth: 2, tension: 0.15 },
-      ...levels.map(x => flat(x.from, { label: `${bandRisk(x)} from ${money(x.from)}`, borderColor: c.blue })),
+      ...levels.map(x => flat(x.from, { label: `${bandRisk(x, a.currency)} from ${money(x.from)}`, borderColor: c.blue })),
       ...(plan.target < top * 1.5 ? [flat(plan.target, { label: `Target ${money(plan.target)}`, borderColor: c.pos, borderDash: [] })] : []),
     ] }, options: { interaction: { mode: 'index', intersect: false },
       plugins: { legend: legend(c), tooltip: { callbacks: { label: k => `${k.dataset.label}: ${money(k.parsed.y)}` } } },
@@ -47,8 +49,8 @@ function Tracker({ plan, prog, a, c }) {
       </div>
       <Tiles>
         <Tile l="Band now" v={`${b.index + 1} of ${b.of}`} d={`${bandText(b)} a trade`} />
-        <Tile l="Next switch" v={prog.next ? money(prog.next.level) : '—'} d={prog.next ? `${bandRisk(plan.bands[prog.next.band.index])} · ${money(prog.next.toGo)} to go` : 'the last band'} />
-        <Tile l="Back down at" v={prog.below ? money(prog.below.level) : '—'} d={prog.below ? `below it: ${bandRisk(plan.bands[prog.below.band.index])}` : 'the first band'} />
+        <Tile l="Next switch" v={prog.next ? money(prog.next.level) : '—'} d={prog.next ? `${bandRisk(plan.bands[prog.next.band.index], a.currency)} · ${money(prog.next.toGo)} to go` : 'the last band'} />
+        <Tile l="Back down at" v={prog.below ? money(prog.below.level) : '—'} d={prog.below ? `below it: ${bandRisk(plan.bands[prog.below.band.index], a.currency)}` : 'the first band'} />
         <Tile l="Since the start" v={<span className={cls(prog.netPnl)}>{fMoney(prog.netPnl, a.currency)}</span>} d={`${plural(prog.decisions, 'decision')} · ${fR(prog.netR, 1)}${isNum(prog.winRate) ? ` · ${fPct(prog.winRate, 0)} won` : ''}`} />
       </Tiles>
       <ChartView config={cfg} height={240} />
@@ -67,11 +69,12 @@ function Odds({ m, plan, prog, a, c }) {
   const [pace, setPace] = useState(null);
   const [weeks, setWeeks] = useState(52);
   const perWeek = pace > 0 ? pace : freq.perWeek;
-  // about 3,000 runs: worked out again only when the balance moves by a whole unit, the decisions change in number, or the inputs change
-  const bal = Math.round(prog.now), nRs = m.allRs.length;
+  // about 3,000 runs: worked out again only when the balance moves by a whole unit, the decisions change, or the inputs change
+  const bal = Math.round(prog.now);
+  const rsKey = `${m.allRs.length}:${m.allRs.reduce((h, v) => ((h * 31 + Math.round(v * 1000)) | 0), 0)}`;
   const planKey = `${plan.from_time}|${plan.target}|${JSON.stringify(plan.bands)}`;
   const o = useMemo(() => flipOdds(m.allRs, { balance: bal, plan, perWeek, horizonWeeks: weeks, minN: m.settings.minSample }),
-    [nRs, bal, planKey, perWeek, weeks, m.settings.minSample]); // eslint-disable-line react-hooks/exhaustive-deps -- m.allRs is rebuilt on every refresh; its length says when it changed
+    [rsKey, bal, planKey, perWeek, weeks, m.settings.minSample]); // eslint-disable-line react-hooks/exhaustive-deps -- rsKey tracks m.allRs contents
   const cfg = useMemo(() => {
     if (!o?.fan.length) return null;
     const pts = [{ week: 0, p10: o.start, p25: o.start, p50: o.start, p75: o.start, p90: o.start }, ...o.fan];
@@ -105,7 +108,7 @@ function Odds({ m, plan, prog, a, c }) {
           </Tiles>
           {cfg && <ChartView config={cfg} height={240} />}
           <div className="note" style={{ marginTop: 8 }}>
-            Share of runs that reached each band: {o.bandsReached.map(x => `${bandRisk(plan.bands[x.index])}${x.index ? ` from ${money(x.from)}` : ''}: ${fPct(x.pct, 0)}`).join(' · ')}. <Inference />
+            Share of runs that reached each band: {o.bandsReached.map(x => `${bandRisk(plan.bands[x.index], a.currency)}${x.index ? ` from ${money(x.from)}` : ''}: ${fPct(x.pct, 0)}`).join(' · ')}. <Inference />
           </div>
           <div className="note" style={{ marginTop: 6 }}>
             How: {o.runs.toLocaleString()} runs. Each first draws a plausible edge (your decisions resampled), then takes trades one at a time at {perWeek.toFixed(1)} a week, each risking its band's amount at the balance then

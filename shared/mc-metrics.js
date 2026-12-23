@@ -64,7 +64,8 @@ export function summarizeMetric(values, spec, { trades } = {}) {
 // ends, inside the metric's natural limits (R² within ±1, counts and falls from 0, time underwater up to the run).
 export function metricDomain(s, spec, { trades } = {}) {
   const bounds = s.zones.map(z => z.to).filter(Number.isFinite);
-  let lo = Math.min(s.min, ...bounds), hi = Math.max(s.max, ...bounds);
+  const pts = [s.min, s.max, ...bounds].filter(Number.isFinite);
+  let lo = pts.length ? Math.min(...pts) : 0, hi = pts.length ? Math.max(...pts) : 1;
   if (!(hi > lo)) hi = lo + 1;
   const pad = (hi - lo) * 0.04;
   lo -= pad; hi += pad;

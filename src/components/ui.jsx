@@ -298,7 +298,9 @@ export function Lightbox({ src, onClose }) {
 }
 
 export function Toast({ text, onDone }) {
-  useEffect(() => { const t = setTimeout(onDone, 3200); return () => clearTimeout(t); }, [text, onDone]);
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+  useEffect(() => { const t = setTimeout(() => doneRef.current?.(), 3200); return () => clearTimeout(t); }, [text]);
   return <div className="toast">{text}</div>;
 }
 

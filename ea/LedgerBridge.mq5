@@ -20,11 +20,11 @@
 //+------------------------------------------------------------------+
 #property service
 #property copyright   "Ledger"
-#property version     "2.30"
+#property version     "2.31"
 #property description "Ledger trade journal bridge. Sends every trade on this account to the Ledger app."
 #property description "Read-only service: add it once under Navigator > Services; it starts with MT5."
 
-#define EA_VERSION   "2.3"
+#define EA_VERSION   "2.31"
 #define ROOT         "TradeJournal\\"
 #define TRACK_MS     250
 #define MAX_TICKS    200000
@@ -84,6 +84,7 @@ struct TAlert
    double   last;         // move at the last tick read, in stop distances
    long     lastMsc;
    double   sentMfe;      // mfe in the last event sent
+   int      waitBars;     // runtime-only: passes waited for higher/alert timeframe bar sync
   };
 
 TPos     g_pos[];
@@ -161,11 +162,12 @@ int OffsetSecAt(long serverMsc)
   }
 
 long ToUtcMs(long serverMsc) { return serverMsc - (long)OffsetSecAt(serverMsc) * 1000; }
-// UTC -> server time, with the offset that applied then (the inverse of ToUtcMs)
+// UTC -> server time, with the offset that applied then (the inverse of ToUtcMs; 2-step for DST boundary)
 long FromUtcMs(long utcMsc)
   {
-   long guess = utcMsc + (long)ServerOffsetSec() * 1000;
-   return utcMsc + (long)OffsetSecAt(guess) * 1000;
+   long off1 = (long)OffsetSecAt(utcMsc + (long)ServerOffsetSec() * 1000) * 1000;
+   long off2 = (long)OffsetSecAt(utcMsc + off1) * 1000;
+   return utcMsc + off2;
   }
 long NowUtcMs() { return (long)TimeGMT() * 1000; }
 long NowServerMs() { return (long)TimeTradeServer() * 1000; }
@@ -330,7 +332,7 @@ string GuardName() { return "LedgerBridge.svc." + JL(g_login); }
 bool HoldGuard()
   {
    string gv = GuardName(), gt = gv + ".t";
-   double now = (double)TimeLocal();
+   double now = (double)TimeGMT();
    if(GlobalVariableCheck(gv) && GlobalVariableGet(gv) != g_token &&
       GlobalVariableCheck(gt) && now - GlobalVariableGet(gt) < GUARD_SEC) return false;
    if(!GlobalVariableCheck(gv)) GlobalVariableTemp(gv);
@@ -440,6 +442,7 @@ void LoadState()
          a.candleOpenMsc = (n >= 19 ? StringToInteger(f[18]) : 0);
          a.stopBars = (n >= 20 ? (int)MathMax(1, MathMin(5, StringToInteger(f[19]))) : 1);
          a.addSpread = (n >= 21 ? (StringToInteger(f[20]) != 0) : false);
+         a.waitBars = 0;
          int k = ArraySize(g_alerts); ArrayResize(g_alerts, k + 1); g_alerts[k] = a;
         }
       else if(f[0] == "D")
@@ -525,7 +528,7 @@ void ReadAlertWatch()
       a.addSpread = (nf >= 12 ? (StringToInteger(f[11]) != 0) : false);
       a.fromMsc = FromUtcMs(StringToInteger(f[4]));
       a.untilMsc = a.fromMsc + (long)(g_heldLimitHours * 3600000.0);
-      a.entry = 0; a.stop = 0; a.entryMsc = 0; a.mfe = 0; a.mfeMsc = 0; a.last = 0; a.lastMsc = 0; a.sentMfe = 0;
+      a.entry = 0; a.stop = 0; a.entryMsc = 0; a.mfe = 0; a.mfeMsc = 0; a.last = 0; a.lastMsc = 0; a.sentMfe = 0; a.waitBars = 0;
       if(a.low <= 0 || a.high <= 0 || a.fromMsc <= 0) continue;
       SymbolSelect(a.symbol, true);
       int k = ArraySize(g_alerts); ArrayResize(g_alerts, k + 1); g_alerts[k] = a;
@@ -570,21 +573,30 @@ void ProcessAlerts()
       string status = "";
       long stopped = 0;
       bool started = false;
+      bool waitingBars = false;
       for(int k = 0; k < n && status == ""; k++)
         {
          double bid = ticks[k].bid, ask = ticks[k].ask;
          if(bid <= 0 || ask <= 0) continue;
          if(a.entry == 0)
            {
-            a.entry = (a.dir > 0 ? ask : bid);
             double stopBase = (a.dir > 0 ? a.low : a.high);
             if(a.stopBars > 1 && a.candleOpenMsc > 0)
               {
                ENUM_TIMEFRAMES tfEnum = ParseTf(a.tf);
                if(tfEnum != PERIOD_CURRENT)
                  {
-                  int idx = iBarShift(a.symbol, tfEnum, (datetime)(a.candleOpenMsc / 1000), false);
+                  bool synced = (bool)SeriesInfoInteger(a.symbol, tfEnum, SERIES_SYNCHRONIZED);
                   int total = iBars(a.symbol, tfEnum);
+                  if((!synced || total < a.stopBars) && a.waitBars < 6)
+                    {
+                     double warm[];
+                     CopyLow(a.symbol, tfEnum, (datetime)(a.candleOpenMsc / 1000), a.stopBars, warm);
+                     a.waitBars++;
+                     waitingBars = true;
+                     break;
+                    }
+                  int idx = iBarShift(a.symbol, tfEnum, (datetime)(a.candleOpenMsc / 1000), false);
                   if(idx >= 0 && idx + a.stopBars - 1 < total)
                     {
                      if(a.dir > 0)
@@ -600,6 +612,7 @@ void ProcessAlerts()
                     }
                  }
               }
+            a.entry = (a.dir > 0 ? ask : bid);
             double spread = (a.addSpread ? MathMax(0.0, ask - bid) : 0.0);
             a.stop = (a.dir > 0 ? stopBase - spread - a.buffer * point : stopBase + spread + a.buffer * point);
             a.entryMsc = ticks[k].time_msc;
@@ -613,10 +626,10 @@ void ProcessAlerts()
          if(a.dir > 0 ? bid <= a.stop : ask >= a.stop) { status = "stop"; stopped = ticks[k].time_msc; break; }
          if(move > a.mfe) { a.mfe = move; a.mfeMsc = ticks[k].time_msc; }
         }
-      if(n > 0 && status == "") a.fromMsc = ticks[n - 1].time_msc + 1;
-      else if(n == 0 && status == "" && to < nowSrv) a.fromMsc = to + 1;               // no ticks in this stretch
+      if(!waitingBars && n > 0 && status == "") a.fromMsc = ticks[n - 1].time_msc + 1;
+      else if(!waitingBars && n == 0 && status == "" && to < nowSrv) a.fromMsc = to + 1;               // no ticks in this stretch
       // the limit counts only once every tick up to it has been read
-      if(status == "" && n >= 0 && to >= a.untilMsc && nowSrv >= a.untilMsc) status = (a.entry > 0 ? "timeout" : "invalid");
+      if(!waitingBars && status == "" && n >= 0 && to >= a.untilMsc && nowSrv >= a.untilMsc) status = (a.entry > 0 ? "timeout" : "invalid");
       if(status != "")
         {
          SendAlertTrack(a, status, stopped, a.lastMsc > 0 ? a.lastMsc : a.entryMsc);
@@ -801,7 +814,7 @@ int ReportPartials(TPos &p)
      {
       ulong t = HistoryDealGetTicket(i);
       long e = HistoryDealGetInteger(t, DEAL_ENTRY);
-      if(e != DEAL_ENTRY_OUT && e != DEAL_ENTRY_OUT_BY) continue;
+      if(e != DEAL_ENTRY_OUT && e != DEAL_ENTRY_OUT_BY && e != DEAL_ENTRY_INOUT) continue;
       outs++;
       if(outs > p.outDeals)
          SendEvent("deal", "{\"id\":" + JS(JL(p.id)) + "," + SymbolJson(p.symbol) +
@@ -940,7 +953,12 @@ void Reconcile()
            }
          if(g_pos[k].tpInit <= 0 && tp > 0) g_pos[k].tpInit = tp;
         }
-      if(vol > g_pos[k].volume + 1e-8) { g_pos[k].volume = vol; g_pos[k].entry = entry; changed = true; }
+      if(vol > g_pos[k].volume + 1e-8)
+        {
+         g_pos[k].volume = vol; g_pos[k].entry = entry;
+         if(g_pos[k].slInit > 0) g_pos[k].riskMoney = RiskMoney(g_pos[k].symbol, g_pos[k].dir, vol, entry, g_pos[k].slInit);
+         changed = true;
+        }
       else if(vol < g_pos[k].volume - 1e-8)
         {
          g_pos[k].volume = vol;
