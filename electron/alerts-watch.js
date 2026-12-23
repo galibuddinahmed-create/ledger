@@ -11,11 +11,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseAlertsCsv, parseScannerStatus, scannerFileKind, ledgerTxt, ledgerServers, compareVersions, SCANNERS, scannerIdOf, alertCounted } from '../shared/alerts.js';
 import { parseCoilsCsv } from '../shared/coils.js';
+import { parseCalendarJson } from '../shared/events.js';
 import { findTerminals } from './ea-install.js';
 import { readText } from './watcher.js';
 
 export const scannerDirFor = (bridgeDir, scanner = SCANNERS[0]) => path.join(path.dirname(bridgeDir), scanner.folder);
 export const alertsDirFor = bridgeDir => scannerDirFor(bridgeDir, SCANNERS[0]);
+export const calendarDirFor = (bridgeDir, settings) => (settings?.calendarDir && String(settings.calendarDir).trim()) || path.join(path.dirname(bridgeDir), 'SesCompanion');
 const WATCH_HEADER = 'alert_id,server,symbol,side,alert_utc_ms,low,high,buffer_points,tf,candle_open_utc_ms,stop_bars,add_spread\r\n';
 const LEDGER_FILE = 'ledger.txt';
 const POLL_MS = 10000;
@@ -198,5 +200,75 @@ export class AlertsWatcher {
       fs.renameSync(tmp, path.join(this.dir, LEDGER_FILE));
       this.lastLedger = now;
     } catch { /* the scanner has it open: next pass */ }
+  }
+}
+
+// Economic calendar watcher: reads SesCompanion's calendar-ledger.json (format v1) into the events table.
+export class CalendarWatcher {
+  constructor({ dir, store, onChange = () => {}, log = () => {}, fileName = 'calendar-ledger.json' }) {
+    this.dir = dir;
+    this.store = store;
+    this.onChange = onChange;
+    this.log = log;
+    this.fileName = fileName;
+    this.sig = null;
+    this.watcher = null;
+    this.timer = null;
+    this.soon = null;
+  }
+
+  start() {
+    this.poll();
+    this.timer = setInterval(() => this.poll(), POLL_MS);
+  }
+
+  stop() {
+    clearInterval(this.timer);
+    clearTimeout(this.soon);
+    this.unwatch();
+  }
+
+  setDir(dir) {
+    if (dir === this.dir) return;
+    this.dir = dir;
+    this.sig = null;
+    this.unwatch();
+    this.poll();
+  }
+
+  unwatch() {
+    try { this.watcher?.close(); } catch { /* gone */ }
+    this.watcher = null;
+  }
+
+  watch() {
+    if (this.watcher) return;
+    try {
+      this.watcher = fs.watch(this.dir, { persistent: false }, (_ev, name) => {
+        if (name && name.toLowerCase() !== this.fileName.toLowerCase()) return;
+        clearTimeout(this.soon);
+        this.soon = setTimeout(() => this.poll(), 300);
+      });
+      this.watcher.on('error', () => this.unwatch());
+    } catch { this.watcher = null; }
+  }
+
+  poll() {
+    try {
+      this.watch();
+      const full = path.join(this.dir, this.fileName);
+      let st;
+      try { st = fs.statSync(full); } catch { return; }
+      const sig = `${st.size}:${st.mtimeMs}`;
+      if (this.sig === sig) return;
+      let text;
+      try { text = readText(full); } catch { return; }
+      const parsed = parseCalendarJson(text);
+      if (!parsed) return;
+      const range = Number.isFinite(parsed.from_utc) && Number.isFinite(parsed.to_utc) ? [parsed.from_utc, parsed.to_utc] : null;
+      const changed = this.store.upsertEvents(parsed.events, range);
+      this.sig = sig;
+      if (changed) { this.log(`${changed} calendar event(s) updated`); this.onChange(); }
+    } catch (e) { this.log(`calendar: ${e.message}`); }
   }
 }

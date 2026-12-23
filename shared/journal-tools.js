@@ -8,6 +8,8 @@ import { SESSION_IDS, SESSION_LABEL, SESSION_HELP, sessionId, passesClock } from
 import { COMPARE_MODES, compareBy, headToHead } from './compare.js';
 import { exposureLegs } from './symbols.js';
 import { flipPlanNow, flipProgress, flipOdds, bandRisk } from './flip.js';
+import { coilMatchesForIdeas } from './coils.js';
+import { regimeLabelsForIdeas } from './regime.js';
 import { costSummary, sharedPairs, sameIdeas, byStopSize, bySymbol } from './costs.js';
 import { countedTrades, isArchived } from './journal-read.js';
 import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowth, accountPeriodReturns } from './growth.js';
@@ -170,6 +172,11 @@ export function runTool(journal, name, input = {}, opts = {}) {
       const decs = buildDecisions(ft);
       const rs = decs.map(d => d.r);
       const ctx = decs.filter(d => d.context === 'complete');
+      const coils = coilMatchesForIdeas(decs, j.coils || [], j.alerts || []);
+      const regs = regimeLabelsForIdeas(decs, { events: j.events || [], alerts: j.alerts || [], coverage: j.calendarCoverage });
+      const coilKey = d => { const c = coils.get(d.key); return c?.kind === 'logged' ? 'COIL (logged)' : c?.kind === 'inferred' ? null : 'Non-COIL'; };
+      const cbKey = d => { const v = regs.get(d.key)?.cbWeek; return v === true ? 'CB week' : v === false ? 'Non-CB week' : 'unknown'; };
+      const burstKey = d => (regs.get(d.key)?.alertBurst?.active ? 'Burst' : 'Normal');
       return {
         filters: describeFilter(filters), counted_by: 'trade decision',
         ...summaryOf(rs, minN),
@@ -181,7 +188,13 @@ export function runTool(journal, name, input = {}, opts = {}) {
         by_instrument: sliceOut(slices(decs, d => d.symbol, d => d.r, { minN }), minN),
         by_account_fills: sliceOut(slices(ft, t => t.account_id, t => t.r_multiple, { minN }), minN, k => acctName(j, k)),
         by_market: sliceOut(slices(decs, d => d.market, d => d.r, { minN }), minN),
-        multiple_comparisons_warning: 'With many slices some will differ by chance alone. Treat a slice as different only if its 95% range is clearly separated and n is at least min_sample.',
+        by_coil: sliceOut(slices(decs, coilKey, d => d.r, { minN }), minN),
+        by_event_proximity: sliceOut(slices(decs, d => regs.get(d.key)?.eventProximity || 'unknown', d => d.r, { minN }), minN),
+        by_cb_week: sliceOut(slices(decs, cbKey, d => d.r, { minN }), minN),
+        by_alert_burst: sliceOut(slices(decs, burstKey, d => d.r, { minN }), minN),
+        by_pdh_room: sliceOut(slices(decs, d => regs.get(d.key)?.pdhRoomBucket || 'unknown', d => d.r, { minN }), minN),
+        by_decision_latency: sliceOut(slices(decs, d => regs.get(d.key)?.decisionLatencyBucket || 'unknown', d => d.r, { minN }), minN),
+        multiple_comparisons_warning: 'With many slices some will differ by chance alone. Treat a slice as different only if its 95% range is clearly separated and n is at least min_sample. The auto-label set (coil, event proximity, CB week, alert burst, PDH room, latency) is pre-registered.',
       };
     }
 

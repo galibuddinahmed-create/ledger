@@ -9,7 +9,7 @@ import { runAutoBackup, autoBackupStatus, backupsDir, restoreNewestCopy } from '
 import { openLog, captureConsole } from './log.js';
 import { captureAllPages, smokeTest, fakeAi } from './dev-aids.js';
 import { BridgeWatcher, defaultBridgeDir } from './watcher.js';
-import { AlertsWatcher, AlertWatchList, scannerDirFor } from './alerts-watch.js';
+import { AlertsWatcher, AlertWatchList, CalendarWatcher, scannerDirFor, calendarDirFor } from './alerts-watch.js';
 import { readImportFile, importPositions } from './importer.js';
 import { findTerminals, installBridge } from './ea-install.js';
 import { runningTerminals, terminalStatus, GRACE_MS } from './mt5-watch.js';
@@ -45,7 +45,7 @@ console.log(`[app] Ledger ${app.getVersion()} starting${app.isPackaged ? '' : ' 
 process.on('uncaughtException', e => console.error('[app] unexpected error', e));
 process.on('unhandledRejection', e => console.error('[app] unexpected error (promise)', e));
 
-let store, ingestor, watcher, alertsWatchers = [], win, tray, ai, quitting = false;
+let store, ingestor, watcher, alertsWatchers = [], calendarWatcher, win, tray, ai, quitting = false;
 const resourcePath = (...p) => (app.isPackaged ? path.join(process.resourcesPath, ...p) : path.join(__dirname, '..', ...p));
 const iconPath = () => (app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '..', 'build', 'icon.png'));
 
@@ -310,10 +310,11 @@ function saveScreenshot(buffer, ext = 'png') {
 function registerIpc() {
   const h = (ch, fn) => ipcMain.handle(ch, async (_e, ...args) => fn(...args));
 
-  h('app:info', () => ({ version: app.getVersion(), dataDir: store.dataDir, bridgeDir: watcher.dir, packaged: app.isPackaged }));
+  h('app:info', () => ({ version: app.getVersion(), dataDir: store.dataDir, bridgeDir: watcher.dir, calendarDir: calendarDirFor(watcher.dir, store.getSettings()), packaged: app.isPackaged }));
   h('data:all', () => ({
     trades: store.listTrades(), accounts: store.listAccounts(), tags: store.listTags(), settings: store.getSettings(),
-    terminals: store.listTerminals(), diary: store.listDiary(), alerts: store.listAlerts(), coils: store.listCoils(), accountRisk: store.listAccountRisk(), now: Date.now(),
+    terminals: store.listTerminals(), diary: store.listDiary(), alerts: store.listAlerts(), coils: store.listCoils(),
+    events: store.listEvents(), calendarCoverage: store.calendarCoverage(), accountRisk: store.listAccountRisk(), now: Date.now(),
   }));
   h('alerts:update', (ids, patch) => { store.updateAlerts(ids, patch); notifyChange(); return true; });
   h('alerts:shot', ({ alertId, file }) => { store.addAlertScreenshot(alertId, file); notifyChange(); return true; });
@@ -331,6 +332,7 @@ function registerIpc() {
   h('settings:set', patch => {
     const s = store.setSettings(patch); ingestor.invalidate(); applyLoginItem(s); pushEaConfig(); notifyChange(); checkAwake();
     if ('scannerOff' in patch) { for (const w of alertsWatchers) w.poll(); checkScanner(); }   // a scanner turned on or off
+    if ('calendarDir' in patch && calendarWatcher) calendarWatcher.setDir(calendarDirFor(watcher.dir, s));
     return s;
   });
   h('tags:save', t => { const r = store.saveTag(t); notifyChange(); return r; });
@@ -392,6 +394,7 @@ function registerIpc() {
     await createBackupZip(store, safety, { appVersion: app.getVersion() });
     watcher.stop();
     for (const w of alertsWatchers) w.stop();
+    calendarWatcher?.stop();
     store.close();
     let failed = null;
     try { swapInJournal(store.dataDir, dbFile, screenshotsDir); } catch (e) { failed = e; }
@@ -554,6 +557,8 @@ app.whenReady().then(() => {
   alertsWatchers = SCANNERS.map(sc => new AlertsWatcher({ scanner: sc, dir: scannerDirFor(watcher.dir, sc), bridgeDir: watcher.dir, store,
     version: app.getVersion(), watchList, isOn: () => scannerOn(sc.id, store.getSettings()), onChange: notifyChange, onStatus: () => checkScanner(), log: alertLog }));
   for (const w of alertsWatchers) w.start();
+  calendarWatcher = new CalendarWatcher({ dir: calendarDirFor(watcher.dir, store.getSettings()), store, onChange: notifyChange, log: alertLog });
+  calendarWatcher.start();
   ai = new AiService({
     getJournal: () => loadJournal(store.db), extras: id => loadTradeExtras(store.db, id),
     dataDir: () => store.dataDir, getKey,
@@ -578,5 +583,5 @@ app.whenReady().then(() => {
   setTimeout(() => { autoBackup(); setInterval(autoBackup, 3600000); }, 10000);
 });
 
-app.on('before-quit', () => { quitting = true; keepAwake.set(false); watcher?.stop(); for (const w of alertsWatchers) w.stop(); store?.close(); });
+app.on('before-quit', () => { quitting = true; keepAwake.set(false); watcher?.stop(); for (const w of alertsWatchers) w.stop(); calendarWatcher?.stop(); store?.close(); });
 app.on('window-all-closed', () => { /* stay in the tray */ });

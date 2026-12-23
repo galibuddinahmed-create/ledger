@@ -87,6 +87,24 @@ export function loadJournal(db) {
     settings: loadSettings(db),
     diary: (() => { try { return db.prepare('SELECT * FROM diary ORDER BY date').all(); } catch { return []; } })(),
     alerts: loadAlerts(db),
+    coils: (() => {
+      try {
+        return db.prepare('SELECT coil_key, server, coil_utc, ccy, side, count, pairs FROM coils ORDER BY coil_utc').all()
+          .map(c => ({ ...c, pairs: c.pairs ? c.pairs.split('|').filter(Boolean) : [] }));
+      } catch { return []; }
+    })(),
+    events: (() => {
+      try {
+        return db.prepare('SELECT event_key, server, event_utc, ccy, country, name, imp, mode, actual, forecast, previous, revised FROM events ORDER BY event_utc').all();
+      } catch { return []; }
+    })(),
+    calendarCoverage: (() => {
+      try {
+        const r = db.prepare("SELECT value FROM meta WHERE key='calendar_coverage'").get();
+        const arr = r?.value ? JSON.parse(r.value) : [];
+        return Array.isArray(arr) ? arr : [];
+      } catch { return []; }
+    })(),
   };
 }
 

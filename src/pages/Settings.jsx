@@ -106,6 +106,14 @@ export default function Settings({ m, reload, toast, now }) {
                 <label className="toggle"><input type="checkbox" checked={s.alertsAsk !== false} onChange={e => save({ alertsAsk: e.target.checked })} />{s.alertsAsk !== false ? 'On' : 'Off'}</label></Row>
               <Row t="Warn when a scanner stops" h="A Windows notification (at most once an hour) when a scanner that is on stops reporting while MT5 is open, or MT5 is still running an older copy of it.">
                 <label className="toggle"><input type="checkbox" checked={s.alertsWarn !== false} onChange={e => save({ alertsWarn: e.target.checked })} />{s.alertsWarn !== false ? 'On' : 'Off'}</label></Row>
+              <Row t="Economic calendar folder" h="Where SesCompanion writes calendar-ledger.json for news/regime labels (event proximity, CB weeks, holidays). Leave blank for the default Common\Files\SesCompanion folder.">
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input key={s.calendarDir || ''} className="input" type="text" style={{ width: 260 }} defaultValue={s.calendarDir || ''} placeholder={info?.calendarDir || 'Common\\Files\\SesCompanion'}
+                    onBlur={e => { const v = e.target.value.trim(); if (v !== (s.calendarDir || '')) save({ calendarDir: v }); }}
+                    onKeyDown={e => { if (e.key === 'Enter') e.target.blur(); }} />
+                  {s.calendarDir && <button className="btn ghost small" onClick={() => save({ calendarDir: '' })}>Reset</button>}
+                </div>
+              </Row>
               <ScannerLink sc={scanner} />
             </Card>
           </>

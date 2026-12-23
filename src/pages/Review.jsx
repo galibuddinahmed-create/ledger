@@ -4,6 +4,7 @@ import { Card, PageHead, Chips, ShotDrop, Lightbox, VerdictBadge } from '../comp
 import { JOURNAL_TIMEFRAMES } from '../../shared/symbols.js';
 import { reviewIdeas, ideasByDay, dayKey, targetR } from '../../shared/decisions.js';
 import { coilMatchesForIdeas, coilSummaryByDay } from '../../shared/coils.js';
+import { regimeLabelsForIdeas, buildRegimeIndex, regimeDayInfo } from '../../shared/regime.js';
 import { useAlertSetups, useAlertContext, SetupTable } from '../components/Alerts.jsx';
 
 const PAGE = 50;
@@ -23,6 +24,8 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
   const days = useMemo(() => ideasByDay(ideas), [ideas]);
   const coilByKey = useMemo(() => coilMatchesForIdeas(ideas, m.coils || [], m.alerts || []), [ideas, m.coils, m.alerts]);
   const coilDays = useMemo(() => coilSummaryByDay(ideas, coilByKey), [ideas, coilByKey]);
+  const regimeIdx = useMemo(() => buildRegimeIndex(m.events || [], m.alerts || []), [m.events, m.alerts]);
+  const regimeByKey = useMemo(() => regimeLabelsForIdeas(ideas, { events: m.events || [], alerts: m.alerts || [], coverage: m.calendarCoverage }), [ideas, m.events, m.alerts, m.calendarCoverage]);
   const diaryDays = useMemo(() => new Map(m.diary.map(d => [d.date, d])), [m.diary]);
   const allTrades = m.allTrades || m.trades;
   const fillById = useMemo(() => new Map(allTrades.map(t => [t.id, t])), [allTrades]);
@@ -47,6 +50,10 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
     if (show === 'open') r = r.filter(i => i.status === 'open');
     if (show === 'noctx') r = r.filter(i => i.noContext);
     if (show === 'coil') r = r.filter(i => coilByKey.has(i.key));
+    if (show === 'pre-event') r = r.filter(i => regimeByKey.get(i.key)?.eventProximity === 'pre-event');
+    if (show === 'cb') r = r.filter(i => regimeByKey.get(i.key)?.cbWeek === true);
+    if (show === 'burst') r = r.filter(i => regimeByKey.get(i.key)?.alertBurst?.active);
+    if (show === 'holiday') r = r.filter(i => regimeByKey.get(i.key)?.holiday === true);
     const k = sort.k;
     // empty values always last; text compared as text, numbers as numbers; ties newest first
     const cmp = (x, y) => (typeof x === 'string' || typeof y === 'string' ? String(x).localeCompare(String(y)) : x - y);
@@ -55,7 +62,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
       if (x == null || y == null) return x == null && y == null ? b.open_time - a.open_time : x == null ? 1 : -1;
       return cmp(x, y) * sort.dir || b.open_time - a.open_time;
     });
-  }, [ideas, show, sort, coilByKey]);
+  }, [ideas, show, sort, coilByKey, regimeByKey]);
 
   const dayIdeas = days.get(day)?.ideas || [];
   const open = (i, list) => { setFrom(list); setReviewId(i.first.id); };
@@ -67,7 +74,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
     const list = from === 'all' ? allRows : days.get(idea.day)?.ideas || [];
     const items = list.some(i => i.key === idea.key) ? list : [idea];
     return (
-      <Viewer m={m} idea={idea} fill={viewed} list={items} from={from} coil={coilByKey.get(idea.key)} toast={toast} openEntry={openEntry} openExit={openExit}
+      <Viewer m={m} idea={idea} fill={viewed} list={items} from={from} coil={coilByKey.get(idea.key)} regime={regimeByKey.get(idea.key)} toast={toast} openEntry={openEntry} openExit={openExit}
         go={(i, t) => setReviewId((t || i.fills.find(f => f.account_id === viewed.account_id) || i.first).id)}
         back={() => { if (from === 'day') { setDay(idea.day); setMode('day'); } setReviewId(null); }} />
     );
@@ -79,7 +86,12 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
   const th = (k, label, num) => <th className={'sortable' + (num ? ' num' : '')} onClick={() => setSort(s => ({ k, dir: s.k === k ? -s.dir : -1 }))}>{label}{sort.k === k ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</th>;
   const dayInfo = days.get(day);
   const dayCoil = coilDays.get(day);
+  const dayRegime = regimeDayInfo(day, m.events || [], m.calendarCoverage, regimeIdx);
   const coilTotal = coilByKey.size;
+  const preN = [...regimeByKey.values()].filter(x => x.eventProximity === 'pre-event').length;
+  const cbN = [...regimeByKey.values()].filter(x => x.cbWeek === true).length;
+  const burstN = [...regimeByKey.values()].filter(x => x.alertBurst?.active).length;
+  const holN = [...regimeByKey.values()].filter(x => x.holiday === true).length;
   const incompleteN = ideas.filter(i => i.incomplete).length;
   const dayDiary = diaryDays.get(day);
 
@@ -104,7 +116,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
         )}
       />
       <div className="review-layout">
-        <Calendar days={days} coilDays={coilDays} diary={diaryDays} day={day} setDay={d => { setDay(d); setMode('day'); }} />
+        <Calendar days={days} coilDays={coilDays} regimeIdx={regimeIdx} events={m.events || []} coverage={m.calendarCoverage} diary={diaryDays} day={day} setDay={d => { setDay(d); setMode('day'); }} />
         {mode === 'day' ? (
           <Card className="day-card">
             <div className="day-head">
@@ -113,7 +125,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
                   <span className="coil-day" title={`Majority of trades on this day (${dayCoil.coilTrades}/${dayCoil.totalTrades}) matched a COIL 3+ cluster${dayCoil.loggedCount ? ` (${dayCoil.loggedCount} logged` : ''}${dayCoil.loggedCount && dayCoil.inferredCount ? ', ' : dayCoil.inferredCount ? ' (' : ''}${dayCoil.inferredCount ? `${dayCoil.inferredCount} inferred` : ''}${(dayCoil.loggedCount || dayCoil.inferredCount) ? ')' : ''}${dayCoil.topLabel ? ` · top ${dayCoil.topLabel}` : ''}`}>
                     COIL day · {dayCoil.coilTrades}/{dayCoil.totalTrades}
                   </span>
-                )}</div>
+                )}{dayRegime.cbWeek && <span className="reg-chip cb" style={{ marginLeft: 6 }} title={`${dayRegime.cbWeekCount} central-bank rate decisions this London week`}>CB week</span>}{dayRegime.holiday && <span className="reg-chip hol" style={{ marginLeft: 6 }} title={dayRegime.holidayName || 'UK/US holiday'}>holiday</span>}</div>
                 <div className="note">{dayInfo ? <>{plural(dayInfo.ideas.length, 'trade')}{dayInfo.closed ? <> · <span className={cls(dayInfo.r)}>{fR(dayInfo.r, 1)}</span></> : ''}</> : 'no trades'}</div>
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
@@ -135,7 +147,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
               <>
                 <div className="scroll">
                   <table className="rows-click daytrades">
-                    <tbody>{dayIdeas.map(i => <IdeaRow key={i.key} i={i} m={m} coil={coilByKey.get(i.key)} onClick={() => open(i, 'day')} />)}</tbody>
+                    <tbody>{dayIdeas.map(i => <IdeaRow key={i.key} i={i} m={m} coil={coilByKey.get(i.key)} regime={regimeByKey.get(i.key)} onClick={() => open(i, 'day')} />)}</tbody>
                   </table>
                 </div>
                 <div style={{ marginTop: 10 }}><button className="btn" onClick={() => open(dayIdeas[0], 'day')}>Review {dayIdeas.length === 1 ? 'this trade' : `these ${dayIdeas.length} trades`} ▶</button></div>
@@ -152,7 +164,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
           <Card title="All trades" sub={`${plural(allRows.length, 'trade')} · one row per idea`}>
             <div className="controls" style={{ marginBottom: 10 }}>
               <div className="seg">
-                {[['all', 'All'], ['coil', `COIL (${coilTotal})`], ['pending', `Incomplete (${ideas.filter(i => i.incomplete).length})`], ['open', 'Open'], ['noctx', 'No context']].map(([k, l]) =>
+                {[['all', 'All'], ['coil', `COIL (${coilTotal})`], ...(preN ? [['pre-event', `Pre-event (${preN})`]] : []), ...(cbN ? [['cb', `CB week (${cbN})`]] : []), ...(burstN ? [['burst', `Burst (${burstN})`]] : []), ...(holN ? [['holiday', `Holiday (${holN})`]] : []), ['pending', `Incomplete (${ideas.filter(i => i.incomplete).length})`], ['open', 'Open'], ['noctx', 'No context']].map(([k, l]) =>
                   <button key={k} className={show === k ? 'on' : ''} onClick={() => { setShow(k); setPageN(1); }}>{l}</button>)}
               </div>
             </div>
@@ -167,7 +179,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
                       <td className="trunc">{i.setup || <span className="muted">—</span>}</td>
                       <td>{i.status === 'open' ? <span className="flag open">open</span> : EXIT_LABEL[i.exit_type] || '—'}</td>
                       <td className={'num ' + cls(i.r)}>{i.status === 'open' ? '' : fR(i.r)}</td>
-                      <td><RowBadges i={i} coil={coilByKey.get(i.key)} /></td>
+                      <td><RowBadges i={i} coil={coilByKey.get(i.key)} regime={regimeByKey.get(i.key)} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -192,11 +204,22 @@ function CoilBadge({ coil }) {
   return <span className={'coil-chip' + (inferred ? ' inferred' : '')} title={title}>{inferred ? 'COIL~' : 'COIL'} {coil.label}</span>;
 }
 
-const RowBadges = ({ i, coil }) => (coil || i.incomplete || i.noContext)
-  ? <span className="row-badges"><CoilBadge coil={coil} /><Flags i={i} /></span>
+function RegimeBadges({ regime }) {
+  if (!regime) return null;
+  const chips = [];
+  if (regime.eventProximity === 'pre-event') chips.push(<span key="pre" className="reg-chip event" title={`High-impact event ${Math.round(regime.eventDeltaMin)}m after entry: ${regime.eventName}`}>pre-event</span>);
+  else if (regime.eventProximity === 'post-event') chips.push(<span key="post" className="reg-chip" title={`High-impact event ${Math.round(-regime.eventDeltaMin)}m before entry: ${regime.eventName}`}>post-event</span>);
+  if (regime.cbWeek === true) chips.push(<span key="cb" className="reg-chip cb" title={`${regime.cbWeekCount} central-bank rate decisions in this London week`}>CB week</span>);
+  if (regime.alertBurst?.active) chips.push(<span key="burst" className="reg-chip burst" title={`${regime.alertBurst.recent} SES alerts in prior 60m after ${regime.alertBurst.quiet} in prior 2h`}>burst</span>);
+  if (regime.holiday === true) chips.push(<span key="hol" className="reg-chip hol" title={regime.holidayName || 'UK/US market holiday'}>holiday</span>);
+  return chips.length ? <>{chips}</> : null;
+}
+
+const RowBadges = ({ i, coil, regime }) => (coil || regime?.eventProximity === 'pre-event' || regime?.eventProximity === 'post-event' || regime?.cbWeek || regime?.alertBurst?.active || regime?.holiday || i.incomplete || i.noContext)
+  ? <span className="row-badges"><CoilBadge coil={coil} /><RegimeBadges regime={regime} /><Flags i={i} /></span>
   : null;
 
-function IdeaRow({ i, m, coil, onClick }) {
+function IdeaRow({ i, m, coil, regime, onClick }) {
   const shot = ideaShots(i)[0];
   return (
     <tr onClick={onClick}>
@@ -205,13 +228,13 @@ function IdeaRow({ i, m, coil, onClick }) {
       <td className="muted trunc">{i.accounts > 1 ? `×${i.accounts} accounts` : accountLabel(m.acctById.get(i.first.account_id))}</td>
       <td className="trunc">{[i.timeframe, i.setup].filter(Boolean).join(' · ') || <span className="muted">—</span>}</td>
       <td className={'num ' + cls(i.r)}>{i.status === 'open' ? <span className="flag open">open</span> : fR(i.r)}</td>
-      <td><RowBadges i={i} coil={coil} /></td>
+      <td><RowBadges i={i} coil={coil} regime={regime} /></td>
     </tr>
   );
 }
 
 // ---------- trade view ----------
-function Viewer({ m, idea, fill, list, from, coil, go, back, toast, openEntry, openExit }) {
+function Viewer({ m, idea, fill, list, from, coil, regime, go, back, toast, openEntry, openExit }) {
   const idx = list.findIndex(i => i.key === idea.key), n = list.length;
   const top = useRef(null);
   const t = fill;
@@ -252,13 +275,13 @@ function Viewer({ m, idea, fill, list, from, coil, go, back, toast, openEntry, o
           </button>
         ))}</div>
       )}
-      <Detail m={m} idea={idea} t={t} coil={coil} edit={edit} pick={f => go(idea, f)} toast={toast} />
+      <Detail m={m} idea={idea} t={t} coil={coil} regime={regime} edit={edit} pick={f => go(idea, f)} toast={toast} />
     </div>
   );
 }
 
 // Not remounted per trade, so the day's diary below stays open and keeps its typing while moving through that day.
-function Detail({ m, idea, t, coil, edit, pick, toast }) {
+function Detail({ m, idea, t, coil, regime, edit, pick, toast }) {
   const [d, setD] = useState(null);
   const [shot, setShot] = useState(0);
   const [zoom, setZoom] = useState(null);
@@ -343,7 +366,8 @@ function Detail({ m, idea, t, coil, edit, pick, toast }) {
         )}
         <div className="badges">
           <CoilBadge coil={coil} />
-          {[t.market, t.timeframe, t.setup, fDate(t.open_time), t.source === 'import' ? 'imported' : 'EA', t.confidence != null ? `confidence ${t.confidence}/10` : null, t.fundamental ? 'fundamentals: ' + t.fundamental : null].filter(Boolean).map((b, i) => <span key={i} className="badge">{b}</span>)}
+          <RegimeBadges regime={regime} />
+          {[t.market, t.timeframe, t.setup, fDate(t.open_time), t.source === 'import' ? 'imported' : 'EA', t.confidence != null ? `confidence ${t.confidence}/10` : null, t.fundamental ? 'fundamentals: ' + t.fundamental : null, regime?.pdhRoomR != null ? `PDH room ${regime.pdhRoomR.toFixed(1)}R` : null, regime?.decisionLatencyMin != null ? `latency ${regime.decisionLatencyMin.toFixed(1)}m` : null, regime?.csmAligned != null ? (regime.csmAligned ? 'CSM aligned' : 'CSM against') : null].filter(Boolean).map((b, i) => <span key={i} className="badge">{b}</span>)}
           {t.tag_ids.map(id => <span key={id} className="badge" style={{ color: 'var(--gold)' }}>{m.tagName(id)}</span>)}
         </div>
         {edit ? <Editor key={t.id} t={t} m={m} toast={toast} /> : (
@@ -466,7 +490,7 @@ function DiaryBox({ m, date, toast, rows = 7 }) {
 }
 
 // ---------- calendar ----------
-function Calendar({ days, coilDays, diary, day, setDay }) {
+function Calendar({ days, coilDays, regimeIdx, events, coverage, diary, day, setDay }) {
   const monthOf = s => { const d = new Date(s + 'T12:00:00'); return new Date(d.getFullYear(), d.getMonth(), 1); };
   const [month, setMonth] = useState(() => monthOf(day));
   useEffect(() => { setMonth(monthOf(day)); }, [day]);
@@ -491,14 +515,15 @@ function Calendar({ days, coilDays, diary, day, setDay }) {
         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => <div key={d} className="dow">{d}</div>)}
         {cells.map((k, i) => {
           if (!k) return <div key={i} className="day blank" />;
-          const e = days.get(k), note = diary.get(k), cd = coilDays?.get(k);
+          const e = days.get(k), note = diary.get(k), cd = coilDays?.get(k), rg = regimeDayInfo(k, events, coverage, regimeIdx);
           const bg = e?.closed ? (e.r > 0 ? 'var(--pos-dim)' : e.r < 0 ? 'var(--neg-dim)' : undefined) : undefined;
           return (
-            <div key={k} className={'day has' + (day === k ? ' on' : '') + (k === today ? ' today' : '') + (cd?.isCoilDay ? ' coil-mark' : '')} style={{ background: bg }} onClick={() => setDay(k)}
-              title={[e ? `${plural(e.ideas.length, 'trade')}${e.closed ? `, ${fR(e.r, 2)}` : ''}` : 'no trades', cd?.isCoilDay ? `COIL day (${cd.coilTrades}/${cd.totalTrades}${cd.topBias ? ` · ${cd.topBias}` : ''})` : '', note ? `diary${note.rating ? ` ${note.rating}/5` : ''}` : ''].filter(Boolean).join(' · ')}>
-              <span className="dn">{Number(k.slice(8))}{note && <span className="ddot" />}</span>
+            <div key={k} className={'day has' + (day === k ? ' on' : '') + (k === today ? ' today' : '') + (cd?.isCoilDay ? ' coil-mark' : '') + (rg.cbWeek ? ' cb-mark' : '')} style={{ background: bg }} onClick={() => setDay(k)}
+              title={[e ? `${plural(e.ideas.length, 'trade')}${e.closed ? `, ${fR(e.r, 2)}` : ''}` : 'no trades', cd?.isCoilDay ? `COIL day (${cd.coilTrades}/${cd.totalTrades}${cd.topBias ? ` · ${cd.topBias}` : ''})` : '', rg.cbWeek ? `CB week (${rg.cbWeekCount})` : '', rg.holiday ? `Holiday: ${rg.holidayName || 'UK/US'}` : '', note ? `diary${note.rating ? ` ${note.rating}/5` : ''}` : ''].filter(Boolean).join(' · ')}>
+              <span className="dn">{Number(k.slice(8))}{note && <span className="ddot" />}{rg.holiday && <span className="hdot" />}</span>
               {e?.closed ? <span className={'dr ' + cls(e.r)}>{sgn(e.r, 1)}</span> : e ? <span className="dr muted">{e.ideas.length}</span> : null}
               {cd?.isCoilDay && <span className="cdot" />}
+              {rg.cbWeek && <span className="rdot" />}
             </div>
           );
         })}
@@ -509,7 +534,7 @@ function Calendar({ days, coilDays, diary, day, setDay }) {
         <div><div className="k">Diary days</div><div className="v">{monthDiary}</div></div>
       </div>
       <div className="note" style={{ marginTop: 8 }}>
-        Net R per idea · <span className="ddot" style={{ position: 'static', display: 'inline-block' }} /> = diary entry · <span className="cdot" style={{ position: 'static', display: 'inline-block' }} /> = COIL day.
+        Net R per idea · <span className="ddot" style={{ position: 'static', display: 'inline-block' }} /> = diary · <span className="cdot" style={{ position: 'static', display: 'inline-block' }} /> = COIL · <span className="rdot" style={{ position: 'static', display: 'inline-block' }} /> = CB week · <span className="hdot" style={{ position: 'static', display: 'inline-block' }} /> = holiday.
       </div>
     </Card>
   );

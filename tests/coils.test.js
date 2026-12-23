@@ -9,6 +9,7 @@ import {
   tradeCoilMatch,
   coilMatchesForIdeas,
   coilSummaryByDay,
+  coilDeadlineUtc,
 } from '../shared/coils.js';
 import { scannerFileKind } from '../shared/alerts.js';
 import { Store } from '../electron/db.js';
@@ -131,4 +132,43 @@ test('Store upserts and lists coils idempotently', () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('COIL logged window uses next candle close strictly after coil_utc (M5/M12, exact deadline & pre-coil excluded)', () => {
+  // M5 alert opened at 09:00, closed at 09:05, coil event logged at 09:05:04 -> deadline 09:10:00
+  const m5Open = utc(23, 9, 0);
+  const coilM5 = utc(23, 9, 5, 4);
+  assert.equal(coilDeadlineUtc(coilM5, 'M5', m5Open), utc(23, 9, 10));
+
+  // M12 alert opened at 09:12, coil event logged at 09:24:05 -> deadline 09:36:00
+  const m12Open = utc(23, 9, 12);
+  const coilM12 = utc(23, 9, 24, 5);
+  assert.equal(coilDeadlineUtc(coilM12, 'M12', m12Open), utc(23, 9, 36));
+
+  const coils = parseCoilsCsv([
+    'coil_utc,ccy,side,count,pairs',
+    '2026-12-23 09:05:04,USD,-,3,EURUSD|GBPUSD|AUDUSD',
+    '2026-12-23 09:24:05,EUR,+,3,EURUSD|EURJPY|EURGBP',
+  ].join('\n'), 'Demo');
+
+  const alerts = [
+    { alert_id: 'a1', scanner: 'ses', pair: 'EURUSD', side: 'BUY', tf: 'M5', alert_utc: utc(23, 9, 5, 2), candle_open_utc: m5Open },
+    { alert_id: 'a2', scanner: 'ses', pair: 'EURJPY', side: 'BUY', tf: 'M12', alert_utc: utc(23, 9, 24, 2), candle_open_utc: m12Open },
+  ];
+
+  // Entry before coil (-1s) -> excluded (no -2m allowance for logged coils)
+  assert.equal(tradeCoilMatch({ key: 'pre', symbol_norm: 'EURUSD', direction: 'long', open_time: coilM5 - 1000 }, coils, alerts), null);
+  // Entry right at coil -> included
+  const atCoil = tradeCoilMatch({ key: 'at', symbol_norm: 'EURUSD', direction: 'long', open_time: coilM5 }, coils, alerts);
+  assert.equal(atCoil?.kind, 'logged');
+  assert.equal(atCoil?.deadline_utc, utc(23, 9, 10));
+  assert.equal(atCoil?.deadline_source, 'alert');
+  // Entry 1ms before deadline -> included
+  assert.equal(tradeCoilMatch({ key: 'just-in', symbol_norm: 'EURUSD', direction: 'long', open_time: utc(23, 9, 10) - 1 }, coils, alerts)?.kind, 'logged');
+  // Entry exactly at deadline -> excluded
+  assert.equal(tradeCoilMatch({ key: 'dl', symbol_norm: 'EURUSD', direction: 'long', open_time: utc(23, 9, 10) }, coils, alerts), null);
+
+  // M12 checks
+  assert.equal(tradeCoilMatch({ key: 'm12-in', symbol_norm: 'EURJPY', direction: 'long', open_time: utc(23, 9, 35, 59) }, coils, alerts)?.kind, 'logged');
+  assert.equal(tradeCoilMatch({ key: 'm12-dl', symbol_norm: 'EURJPY', direction: 'long', open_time: utc(23, 9, 36) }, coils, alerts), null);
 });

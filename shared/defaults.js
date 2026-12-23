@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS = {
   alertsTarget: null,       // what-if target in stop distances; null = the typical target of Galib's own trades
   alertsAsk: true,          // ask why when a scanner alert's 30 minutes pass with no trade
   alertsWarn: true,         // notify when the scanner stops or MT5 runs an old copy of it
+  calendarDir: '',          // SesCompanion folder for calendar-ledger.json; '' = sibling of bridge folder (Common\Files\SesCompanion)
   archivedInStats: true,    // archived accounts' trades still count in the statistics (Settings → Accounts)
   heldLimitHours: 168,      // post-exit tracking limit for held-to-plan results (7 days; higher-timeframe trades)
   startWithWindows: true,

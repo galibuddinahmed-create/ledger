@@ -105,7 +105,7 @@ function oldLogRows(head, lines, server, toUtc, scanner) {
       pair, symbol: r.symbol || pair, tf: r.tf, side,
       trigger: r.trigger || '', close: num(r.close), high: num(r.high), low: num(r.low), close_pct: num(r.close_pct),
       sma: num(r.sma), ema: num(r.ema), stoch: num(r.stoch), pp: num(r.pp), band: null, width_x: null,
-      csm: num(r.csm), fmm: num(r.fmm), list_mode: r.list_mode || '',
+      csm: num(r.csm), fmm: num(r.fmm), list_mode: r.list_mode || '', pdh_room_r: null,
     });
   }
   return out;
@@ -135,6 +135,7 @@ export function parseAlertsCsv(text, server = '', { toUtc = localToUtc, scanner:
       trigger: r.trigger || '', close: num(r.close), high: num(r.high), low: num(r.low), close_pct: num(r.close_pct),
       sma: num(r.sma), ema: num(r.ema), stoch: num(r.stoch), pp: num(r.pp), band: num(r.band), width_x: num(r.width_x),
       csm: num(r.csm), fmm: num(r.fmm), list_mode: r.list_mode || '',
+      pdh_room_r: head.includes('pdh_room_r') ? num(r.pdh_room_r) : (scanner.id === 'ses' && head.length === 20 && cells.length >= 21 ? num(cells[20]) : null),
     });
   }
   return out;

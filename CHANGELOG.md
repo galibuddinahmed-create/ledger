@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.24.0 — 2026-12-23
+- **Auto-labeling spec (schema 12):** mechanical read-time labels with zero manual tagging (frozen definitions: `2026-12-23`):
+  - **COIL window fix (`shared/coils.js`):** logged COIL trades now require `coil_utc <= open_time < deadline`, where `deadline` is the first candle close boundary of the matched SES alert's signal timeframe strictly after `coil_utc` (aligned via `candle_open_utc`; no `-2m` pre-alert allowance). Inferred pre-2.07 fallback remains separate (`kind: 'inferred'`).
+  - **MT5 economic calendar (`events` table + `shared/events.js` + `CalendarWatcher`):** ingests `calendar-ledger.json` written by `SesCompanion 1.22+` (all 10 SES currencies, `-35/+14` days + one-time `InpLedgerBackfillDays` seed). Configurable folder in **Settings → Scanner alerts**. Idempotent upsert by `event_key`; updates actuals when released; tracks explicit coverage windows so uncovered dates return `unknown` (never `clear`).
+  - **Regime & context labels (`shared/regime.js`):** derives `eventProximity` (`pre-event` 0–30m before, `post-event` 0–60m after, `clear`, `unknown`), `eventName`, `cbWeek` (≥3 central-bank rate decisions in London Mon–Sun week), `holiday` (calendar all-day UK/US holidays with fallback table), `alertBurst` (≥5 SES alerts in 60m after ≤1 in prior 2h), `alertsTodayBefore`, `csmAligned`, `decisionLatencyBucket`, `stochBucket`, `closePctBucket`, and `pdhRoomBucket` (from new nullable `alerts.pdh_room_r`, logged by `SmaEngulfScanner 2.09+`; legacy 20-column headers with appended 21st column are supported).
+  - **UI & AI tools:** muted regime badges, filters, and CB-week/holiday calendar markers in **Trade review & diary**; **Regime & labels** slice tab in **Edge** (COIL slice counts logged events only, keeping `minN` guards); `get_edge_verification` exposes `by_coil`, `by_event_proximity`, `by_cb_week`, `by_alert_burst`, `by_pdh_room`, and `by_decision_latency`.
+  - **Tests:** added `tests/events.test.js`, `tests/regime.test.js`, real public `tests/fixtures/calendar-ledger.json`, and extended `tests/coils.test.js` with M5/M12 deadline boundary checks.
+  - Note: Phase 2 (correlated open risk snapshot in `LedgerBridge`) is intentionally deferred per the spec's rollout order.
+
 ## 1.23.1 — 2026-12-23
 - **Bug-fix release across analytics, backend, UI, and MT5 bridge (`LedgerBridge 2.31`):**
   - **Backup & restore safety:** `swapInJournal()` and `restoreNewestCopy()` move `ledger.db`, `-wal`, and `-shm` aside before swapping and restore them on failure; `inspectDb()` runs `PRAGMA quick_check`; backup temp files are always cleaned up; zip allowlist rejects `screenshots/.` and `screenshots/..`.

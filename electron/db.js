@@ -5,8 +5,9 @@ import path from 'node:path';
 import { DEFAULT_SETTINGS } from '../shared/defaults.js';
 import { loadTrades, loadAccountRisk, ALERTS_SQL, ALERT_SHOTS_SQL, alertFromRow, withAlertShots } from '../shared/journal-read.js';
 import { normaliseBands } from '../shared/flip.js';
+import { mergeCoverage } from '../shared/events.js';
 
-const SCHEMA_VERSION = 11; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account · 7: …as a $ amount or a % · 8: alerts.scanner / band / width_x (BandReversalScanner) · 9: fx_vol_days (1.18.0), dropped again in 1.18.1 · 10: flip plans (account_risk.bands / target / start_balance) · 11: coils (COIL 3+ events)
+const SCHEMA_VERSION = 12; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account · 7: …as a $ amount or a % · 8: alerts.scanner / band / width_x (BandReversalScanner) · 9: fx_vol_days (1.18.0), dropped again in 1.18.1 · 10: flip plans (account_risk.bands / target / start_balance) · 11: coils (COIL 3+ events) · 12: events (MT5 calendar) + alerts.pdh_room_r
 
 export { DEFAULT_SETTINGS };
 
@@ -136,6 +137,7 @@ CREATE TABLE IF NOT EXISTS alerts(
   server TEXT, alert_utc INTEGER NOT NULL, candle_open_utc INTEGER,
   pair TEXT NOT NULL, symbol TEXT, tf TEXT, side TEXT NOT NULL, trigger TEXT,
   close REAL, high REAL, low REAL, close_pct REAL, sma REAL, ema REAL, stoch REAL, pp REAL, band REAL, width_x REAL, csm REAL, fmm REAL, list_mode TEXT,
+  pdh_room_r REAL,
   override TEXT, reason_tag_id INTEGER, note TEXT,
   created_at INTEGER, updated_at INTEGER
 );
@@ -163,6 +165,23 @@ CREATE TABLE IF NOT EXISTS coils(
   created_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_coils_time ON coils(coil_utc);
+CREATE TABLE IF NOT EXISTS events(
+  event_key TEXT PRIMARY KEY,
+  server TEXT,
+  event_utc INTEGER NOT NULL,
+  ccy TEXT NOT NULL,
+  country TEXT,
+  name TEXT NOT NULL,
+  imp INTEGER NOT NULL,
+  mode INTEGER NOT NULL,
+  actual TEXT,
+  forecast TEXT,
+  previous TEXT,
+  revised TEXT,
+  created_at INTEGER,
+  updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_events_time ON events(event_utc);
 -- planned risk per trade for one account, in force from from_time (local midnight of the chosen day) until the next entry:
 -- either a % of the balance at entry (risk_pct) or a fixed amount in the account's currency (risk_money), commission included
 CREATE TABLE IF NOT EXISTS account_risk(
@@ -262,6 +281,7 @@ export class Store {
     if (!alertCols.has('scanner')) this.db.exec("ALTER TABLE alerts ADD COLUMN scanner TEXT NOT NULL DEFAULT 'ses'");
     if (!alertCols.has('band')) this.db.exec('ALTER TABLE alerts ADD COLUMN band REAL');
     if (!alertCols.has('width_x')) this.db.exec('ALTER TABLE alerts ADD COLUMN width_x REAL');
+    if (!alertCols.has('pdh_room_r')) this.db.exec('ALTER TABLE alerts ADD COLUMN pdh_room_r REAL');
     // 7: a plan can be a fixed amount; schema 6 had risk_pct NOT NULL, so the (small) table is rebuilt with its rows
     const riskCols = new Set(this.db.prepare('PRAGMA table_info(account_risk)').all().map(c => c.name));
     if (!riskCols.has('risk_money')) this.tx(() => this.db.exec(`ALTER TABLE account_risk RENAME TO account_risk_6;
@@ -465,14 +485,15 @@ export class Store {
     this.tx(() => {
       for (const a of rows) {
         const had = this.get('SELECT 1 x FROM alerts WHERE alert_id=?', [a.alert_id]);
-        this.run(`INSERT INTO alerts(alert_id,scanner,server,alert_utc,candle_open_utc,pair,symbol,tf,side,trigger,close,high,low,close_pct,sma,ema,stoch,pp,band,width_x,csm,fmm,list_mode,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        this.run(`INSERT INTO alerts(alert_id,scanner,server,alert_utc,candle_open_utc,pair,symbol,tf,side,trigger,close,high,low,close_pct,sma,ema,stoch,pp,band,width_x,csm,fmm,list_mode,pdh_room_r,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
           ON CONFLICT(alert_id) DO UPDATE SET scanner=excluded.scanner, server=excluded.server, alert_utc=excluded.alert_utc, candle_open_utc=excluded.candle_open_utc,
             pair=excluded.pair, symbol=excluded.symbol, tf=excluded.tf, side=excluded.side, trigger=excluded.trigger, close=excluded.close,
             high=excluded.high, low=excluded.low, close_pct=excluded.close_pct, sma=excluded.sma, ema=excluded.ema, stoch=excluded.stoch,
-            pp=excluded.pp, band=excluded.band, width_x=excluded.width_x, csm=excluded.csm, fmm=excluded.fmm, list_mode=excluded.list_mode`,
+            pp=excluded.pp, band=excluded.band, width_x=excluded.width_x, csm=excluded.csm, fmm=excluded.fmm, list_mode=excluded.list_mode,
+            pdh_room_r=COALESCE(excluded.pdh_room_r, pdh_room_r)`,
           [a.alert_id, a.scanner || 'ses', a.server, a.alert_utc, a.candle_open_utc, a.pair, a.symbol, a.tf, a.side, a.trigger, a.close, a.high, a.low, a.close_pct,
-            a.sma ?? null, a.ema ?? null, a.stoch, a.pp ?? null, a.band ?? null, a.width_x ?? null, a.csm, a.fmm, a.list_mode, now, now]);
+            a.sma ?? null, a.ema ?? null, a.stoch, a.pp ?? null, a.band ?? null, a.width_x ?? null, a.csm, a.fmm, a.list_mode, a.pdh_room_r ?? null, now, now]);
         if (!had) added++;
       }
     });
@@ -500,6 +521,38 @@ export class Store {
   listCoils() {
     return this.all('SELECT coil_key, server, coil_utc, ccy, side, count, pairs FROM coils ORDER BY coil_utc')
       .map(c => ({ ...c, pairs: c.pairs ? c.pairs.split('|').filter(Boolean) : [] }));
+  }
+  upsertEvents(rows, coverageRange = null) {
+    const now = Date.now();
+    let changed = 0;
+    this.tx(() => {
+      for (const e of rows || []) {
+        const cur = this.get('SELECT actual, forecast, previous, revised, name, imp, mode, country FROM events WHERE event_key=?', [e.event_key]);
+        if (cur && cur.actual === (e.actual ?? '') && cur.forecast === (e.forecast ?? '') &&
+            cur.previous === (e.previous ?? '') && cur.revised === (e.revised ?? '') &&
+            cur.name === (e.name ?? '') && cur.imp === e.imp && cur.mode === e.mode && cur.country === (e.country ?? '')) continue;
+        this.run(`INSERT INTO events(event_key,server,event_utc,ccy,country,name,imp,mode,actual,forecast,previous,revised,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(event_key) DO UPDATE SET server=excluded.server, event_utc=excluded.event_utc, ccy=excluded.ccy,
+            country=excluded.country, name=excluded.name, imp=excluded.imp, mode=excluded.mode,
+            actual=excluded.actual, forecast=excluded.forecast, previous=excluded.previous, revised=excluded.revised, updated_at=excluded.updated_at`,
+          [e.event_key, e.server || '', e.event_utc, e.ccy, e.country || '', e.name || '', e.imp, e.mode ?? 0,
+            e.actual ?? '', e.forecast ?? '', e.previous ?? '', e.revised ?? '', now, now]);
+        changed++;
+      }
+      if (Array.isArray(coverageRange) && Number.isFinite(coverageRange[0]) && Number.isFinite(coverageRange[1])) {
+        const merged = mergeCoverage(this.calendarCoverage(), coverageRange);
+        this.run("INSERT OR REPLACE INTO meta(key,value) VALUES('calendar_coverage',?)", [JSON.stringify(merged)]);
+      }
+    });
+    return changed;
+  }
+  listEvents() {
+    return this.all('SELECT event_key, server, event_utc, ccy, country, name, imp, mode, actual, forecast, previous, revised FROM events ORDER BY event_utc');
+  }
+  calendarCoverage() {
+    const r = this.get("SELECT value FROM meta WHERE key='calendar_coverage'");
+    try { const arr = r?.value ? JSON.parse(r.value) : []; return Array.isArray(arr) ? arr : []; } catch { return []; }
   }
   // A screenshot for a setup is kept on its first alert (setupsOf gathers them from all its alerts).
   addAlertScreenshot(alertId, file) {

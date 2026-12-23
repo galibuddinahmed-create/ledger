@@ -102,7 +102,8 @@ export function buildModel(data, filter) {
   const prevRs = decisionOutcomes(sized.filter(t => (t.close_time || t.open_time) < monthAgo)).map(d => d.r);
   const prevRec = cachedSizing(prevRs, { N: settings.N, testSize: settings.testSize });
   return {
-    ...data, trades, allTrades: data.trades, alerts, allAlerts: data.alerts || [], coils: data.coils || [], filter, tagById, acctById, filtered,
+    ...data, trades, allTrades: data.trades, alerts, allAlerts: data.alerts || [], coils: data.coils || [],
+    events: data.events || [], calendarCoverage: data.calendarCoverage || [], filter, tagById, acctById, filtered,
     liveAccounts: accounts.filter(a => !isArchived(a)), archivedAccounts: accounts.filter(isArchived), closed, withR, decisions, rs, rec, prevRec, allRs, sizedDecs,
     sizedFrom: sizingFromMs(settings), allDecisionCount: sizingFromMs(settings) == null ? sizedDecs.length : decisionOutcomes(closedAll).length,
     open: trades.filter(t => t.status === 'open'),

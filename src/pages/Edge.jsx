@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { summarize, slices, rolling, rollingSeries } from '../../shared/stats.js';
+import { coilMatchesForIdeas } from '../../shared/coils.js';
+import { regimeLabelsForIdeas } from '../../shared/regime.js';
 import { fR, fPct, fNum, fRange, cls, accountLabel, isNum } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, Slices, ChartView, useColors, Certain, Inference, VerdictBadge, MiniCI, ProgressBar, DetailsCard } from '../components/ui.jsx';
 import { equityConfig, drawdownConfig, distConfig, lineVsConfig } from '../components/charts.js';
@@ -19,14 +21,36 @@ export default function Edge({ m }) {
   const s = useMemo(() => summarize(m.rs), [m.rs]);
   const ctx = useMemo(() => m.decisions.filter(d => d.context === 'complete'), [m.decisions]);
   const noCtx = m.decisions.length - ctx.length;
-  const sl = useMemo(() => ({
-    setup: slices(ctx, d => d.setup, d => d.r, { minN }),
-    tf: slices(ctx, d => d.timeframe, d => d.r, { minN }),
-    tag: slices(ctx, d => d.tag_ids, d => d.r, { minN }),
-    pair: slices(m.decisions, d => d.symbol, d => d.r, { minN }),
-    account: slices(m.decisions.flatMap(d => d.fills.map(f => ({ k: f.account_id, r: f.r_multiple }))), x => x.k, x => x.r, { minN }),
-    market: slices(m.decisions, d => d.market, d => d.r, { minN }),
-  }), [ctx, m.decisions, minN]);
+  const sl = useMemo(() => {
+    const decs = m.decisions;
+    const coils = coilMatchesForIdeas(decs, m.coils || [], m.alerts || []);
+    const regs = regimeLabelsForIdeas(decs, { events: m.events || [], alerts: m.alerts || [], coverage: m.calendarCoverage });
+    const coilKey = d => {
+      const c = coils.get(d.key);
+      if (c?.kind === 'logged') return 'COIL (logged)';
+      if (c?.kind === 'inferred') return null; // keep inferred separate from logged slice
+      return 'Non-COIL';
+    };
+    const cbKey = d => { const v = regs.get(d.key)?.cbWeek; return v === true ? 'CB week' : v === false ? 'Non-CB week' : 'unknown'; };
+    const burstKey = d => (regs.get(d.key)?.alertBurst?.active ? 'Burst' : 'Normal');
+    const csmKey = d => { const v = regs.get(d.key)?.csmAligned; return v === true ? 'Aligned' : v === false ? 'Against' : 'unknown'; };
+    return {
+      setup: slices(ctx, d => d.setup, d => d.r, { minN }),
+      tf: slices(ctx, d => d.timeframe, d => d.r, { minN }),
+      tag: slices(ctx, d => d.tag_ids, d => d.r, { minN }),
+      pair: slices(decs, d => d.symbol, d => d.r, { minN }),
+      account: slices(decs.flatMap(d => d.fills.map(f => ({ k: f.account_id, r: f.r_multiple }))), x => x.k, x => x.r, { minN }),
+      market: slices(decs, d => d.market, d => d.r, { minN }),
+      coil: slices(decs, coilKey, d => d.r, { minN }),
+      eventProximity: slices(decs, d => regs.get(d.key)?.eventProximity || 'unknown', d => d.r, { minN }),
+      cbWeek: slices(decs, cbKey, d => d.r, { minN }),
+      alertBurst: slices(decs, burstKey, d => d.r, { minN }),
+      pdhRoom: slices(decs, d => regs.get(d.key)?.pdhRoomBucket || 'unknown', d => d.r, { minN }),
+      latency: slices(decs, d => regs.get(d.key)?.decisionLatencyBucket || 'unknown', d => d.r, { minN }),
+      alertsToday: slices(decs, d => regs.get(d.key)?.alertsTodayBucket || 'unknown', d => d.r, { minN }),
+      csmAligned: slices(decs, csmKey, d => d.r, { minN }),
+    };
+  }, [ctx, m.decisions, m.coils, m.alerts, m.events, m.calendarCoverage, minN]);
   const roll = useMemo(() => rolling(m.rs), [m.rs]);
   const rollCfg = useMemo(() => {
     if (m.rs.length < 30) return null;
@@ -56,11 +80,13 @@ export default function Edge({ m }) {
   const label = { setup: r => r.key, tf: r => r.key, tag: r => m.tagName(r.key), pair: r => r.key, account: r => accountLabel(m.acctById.get(r.key)), market: r => r.key };
   const breakEven = isNum(s.payoff) ? 100 / (1 + s.payoff) : NaN;
   const targetSample = isFinite(s.needed) ? Math.max(minN, s.needed) : minN;
+  const regimeCount = sl.coil.length + sl.eventProximity.length + sl.cbWeek.length + sl.alertBurst.length + sl.pdhRoom.length + sl.latency.length;
   const sliceTabs = [
     ['core', 'Setup & TF', sl.setup.length + sl.tf.length],
+    ['regime', 'Regime & labels', regimeCount],
     ['tags', 'Tags & Pairs', sl.tag.length + sl.pair.length],
     ['context', 'Accounts & Markets', sl.account.length + sl.market.length],
-    ['all', 'All slices', sl.setup.length + sl.tf.length + sl.tag.length + sl.pair.length + sl.account.length + sl.market.length],
+    ['all', 'All slices', sl.setup.length + sl.tf.length + sl.tag.length + sl.pair.length + sl.account.length + sl.market.length + regimeCount],
   ];
 
   return (
@@ -145,6 +171,26 @@ export default function Edge({ m }) {
               <div><div className="subhead">By setup</div><Slices rows={sl.setup} minN={minN} label={label.setup} /></div>
               <div><div className="subhead">By entry timeframe</div><Slices rows={sl.tf} minN={minN} label={label.tf} /></div>
             </div>
+          )}
+          {(sliceTab === 'regime' || sliceTab === 'all') && (
+            <>
+              <div className="two">
+                <div><div className="subhead">By COIL (logged only)</div><Slices rows={sl.coil} minN={minN} label={r => r.key} /></div>
+                <div><div className="subhead">By event proximity</div><Slices rows={sl.eventProximity} minN={minN} label={r => r.key} /></div>
+              </div>
+              <div className="two">
+                <div><div className="subhead">By CB week</div><Slices rows={sl.cbWeek} minN={minN} label={r => r.key} /></div>
+                <div><div className="subhead">By alert burst</div><Slices rows={sl.alertBurst} minN={minN} label={r => r.key} /></div>
+              </div>
+              <div className="two">
+                <div><div className="subhead">By yesterday H/L room (R)</div><Slices rows={sl.pdhRoom} minN={minN} label={r => r.key} /></div>
+                <div><div className="subhead">By decision latency (min)</div><Slices rows={sl.latency} minN={minN} label={r => r.key} /></div>
+              </div>
+              <div className="two">
+                <div><div className="subhead">By SES alerts earlier today</div><Slices rows={sl.alertsToday} minN={minN} label={r => r.key} /></div>
+                <div><div className="subhead">By CSM alignment</div><Slices rows={sl.csmAligned} minN={minN} label={r => r.key} /></div>
+              </div>
+            </>
           )}
           {(sliceTab === 'tags' || sliceTab === 'all') && (
             <>

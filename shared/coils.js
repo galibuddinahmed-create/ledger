@@ -1,16 +1,40 @@
-// COIL 3+ detection and trade/day labeling. Pure functions shared by the UI, ingestion, and tests.
+// Frozen COIL definition (owner, 2026-12-23 — do not change after January sample starts):
 //   logged   (certain)   : written directly by SmaEngulfScanner 2.07+ to <server>_coils.csv when 3+ distinct pairs
 //                          sharing a currency & direction bias are simultaneously in CELL_TOUCH.
+//                          A logged COIL trade is entered at coil_utc <= open_time < deadline, where deadline is the
+//                          first candle close boundary of the matched alert's signal timeframe strictly after coil_utc
+//                          (aligned via candle_open_utc + tf length; no -2m pre-alert allowance).
 //   inferred (inference) : retroactive fallback when 3+ distinct SES alerts sharing the same currency & direction bias
 //                          fired within a 30-minute window around the trade's entry (for history before 2.07).
+//                          Logged and inferred are kept distinct via match.kind.
 import { normalizeSymbol } from './symbols.js';
 import { MATCH_BEFORE_MIN, MATCH_AFTER_MIN } from './alerts.js';
 
+export const COIL_DEFINITION_FROZEN = '2026-12-23';
 export const COIL_CURRENCIES = ['USD', 'EUR', 'GBP', 'JPY', 'AUD', 'NZD', 'CAD', 'CHF', 'SGD', 'XAU', 'XAG', 'MXN'];
 const COIL_CCY_SET = new Set(COIL_CURRENCIES);
 export const COIL_MIN_COUNT = 3;
 export const COIL_DAY_MIN_TRADES = 2;
 export const COIL_DAY_MIN_SHARE = 0.5;
+export const COIL_LOGGED_FALLBACK_MS = 30 * 60000;   // used only when no signal timeframe is known
+
+const TF_UNIT_MS = { M: 60000, H: 3600000, D: 86400000, W: 7 * 86400000 };
+export function tfLengthMs(tf) {
+  const m = /^([MHDW])(\d+)$/i.exec(String(tf || '').trim());
+  if (!m) return NaN;
+  const n = Number(m[2]);
+  return n > 0 ? n * TF_UNIT_MS[m[1].toUpperCase()] : NaN;
+}
+
+// First candle close boundary of `tf` strictly after `coilUtc`.
+// When `anchorOpenUtc` (the alert's candle_open_utc) is given, boundaries stay aligned to the server's candle grid.
+export function coilDeadlineUtc(coilUtc, tf, anchorOpenUtc = null) {
+  const len = tfLengthMs(tf);
+  if (!Number.isFinite(coilUtc) || !Number.isFinite(len)) return NaN;
+  const base = Number.isFinite(anchorOpenUtc) && anchorOpenUtc > 0 ? anchorOpenUtc : 0;
+  const k = Math.floor((coilUtc - base) / len) + 1;
+  return base + k * len;
+}
 
 const utcMs = s => {
   const m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)(?::(\d\d))?/.exec(String(s || '').trim());
@@ -96,12 +120,38 @@ export function parseCoilsCsv(text, server = '') {
 const coilPairsOf = c => (Array.isArray(c?.pairs) ? [...new Set(c.pairs.map(normalizeSymbol).filter(Boolean))] : splitPairs(c?.pairs));
 const formatLabel = (ccy, side, count) => `${ccy}${side} (${count})`;
 
+// Find the closest SES alert answering this trade idea (same normalised symbol & direction within match window).
+export function matchedSesAlertForIdea(idea, alerts = [], { beforeMin = MATCH_BEFORE_MIN, afterMin = MATCH_AFTER_MIN } = {}) {
+  const sym = normalizeSymbol(idea?.symbol_norm || idea?.symbol || '');
+  const dir = normDir(idea?.direction);
+  const open = idea?.open_time;
+  if (!sym || !dir || !Number.isFinite(open)) return null;
+  const beforeMs = beforeMin * 60000;
+  const afterMs = afterMin * 60000;
+  let best = null, bestDist = Infinity;
+  for (const a of alerts || []) {
+    if (a?.scanner && a.scanner !== 'ses') continue;
+    if (!Number.isFinite(a?.alert_utc)) continue;
+    if (normalizeSymbol(a.pair || a.symbol || '') !== sym) continue;
+    if (normDir(a.side) !== dir) continue;
+    if (open < a.alert_utc - beforeMs || open > a.alert_utc + afterMs) continue;
+    const dist = Math.abs(open - a.alert_utc);
+    if (dist < bestDist || (dist === bestDist && a.alert_utc > best.alert_utc)) {
+      best = a;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
 // Match one trade idea against logged COIL 3+ events (certain), falling back to a 3+ distinct-pair SES alert cluster
 // in the same 30-min window (inference) so historical trades before v2.07 are still labeled.
+// Logged rule (section 3): coil_utc <= open_time < next candle close on the signal timeframe strictly after coil_utc.
 export function tradeCoilMatch(idea, coils = [], alerts = [], {
   beforeMin = MATCH_BEFORE_MIN,
   afterMin = MATCH_AFTER_MIN,
   minCount = COIL_MIN_COUNT,
+  matchedAlert = undefined,
 } = {}) {
   const sym = normalizeSymbol(idea?.symbol_norm || idea?.symbol || '');
   const open = idea?.open_time;
@@ -111,12 +161,19 @@ export function tradeCoilMatch(idea, coils = [], alerts = [], {
   const biasKey = new Set(biases.map(b => `${b.ccy}:${b.side}`));
   const beforeMs = beforeMin * 60000;
   const afterMs = afterMin * 60000;
+  const alert = matchedAlert === undefined ? matchedSesAlertForIdea(idea, alerts, { beforeMin, afterMin }) : matchedAlert;
+  const tf = alert?.tf || idea?.timeframe || '';
+  const anchor = alert?.tf && Number.isFinite(alert?.candle_open_utc) && alert.candle_open_utc > 0 ? alert.candle_open_utc : null;
 
   // 1. Exact logged COIL 3+ event from SmaEngulfScanner 2.07+
+  // Entry must satisfy coil_utc <= open_time < deadline (no -2m pre-alert allowance).
   let best = null;
   for (const c of coils || []) {
     if (!Number.isFinite(c?.coil_utc)) continue;
-    if (open < c.coil_utc - beforeMs || open > c.coil_utc + afterMs) continue;
+    if (open < c.coil_utc) continue;
+    const dl = coilDeadlineUtc(c.coil_utc, tf, anchor);
+    const deadline = Number.isFinite(dl) ? dl : c.coil_utc + COIL_LOGGED_FALLBACK_MS;
+    if (open >= deadline) continue;
     const side = normSide(c.side);
     const ccy = String(c.ccy || '').toUpperCase();
     if (!side || !biasKey.has(`${ccy}:${side}`)) continue;
@@ -126,7 +183,11 @@ export function tradeCoilMatch(idea, coils = [], alerts = [], {
     const count = Number.isFinite(rawCount) && rawCount > 0 ? Math.min(Math.round(rawCount), pairs.length) : pairs.length;
     if (count < minCount) continue;
     if (!best || count > best.count || (count === best.count && c.coil_utc > best.coil_utc)) {
-      best = { kind: 'logged', ccy, side, count, pairs, coil_utc: c.coil_utc, label: formatLabel(ccy, side, count) };
+      best = {
+        kind: 'logged', ccy, side, count, pairs, coil_utc: c.coil_utc, deadline_utc: deadline, tf: tf || null,
+        deadline_source: Number.isFinite(dl) ? (anchor != null ? 'alert' : 'tf') : 'fallback_30m',
+        label: formatLabel(ccy, side, count),
+      };
     }
   }
   if (best) return best;
