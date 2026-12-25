@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { api, fPct, fPrice, fTime, fMoney, accountLabel, CONFIDENCE_OPTIONS } from '../lib.js';
+import { api, fPct, fPrice, fTime, fMoney, accountLabel } from '../lib.js';
 import { Chips, ShotDrop } from '../components/ui.jsx';
 import { JOURNAL_TIMEFRAMES, timeframeFromComment } from '../../shared/symbols.js';
 import { ideasByAccount } from '../../shared/decisions.js';
@@ -14,11 +14,6 @@ export default function EntryPrompt({ m, decisionId, queued, onClose, toast }) {
   const [tf, setTf] = useState(first?.timeframe ?? null);
   const [note, setNote] = useState(first?.notes ?? '');
   const [shots, setShots] = useState([]);
-  const [more, setMore] = useState(false);
-  const [fund, setFund] = useState(first?.fundamental ?? null);
-  const [conf, setConf] = useState(first?.confidence ?? null);
-  const [hr, setHr] = useState(first?.hr ?? '');
-  const [hrv, setHrv] = useState(first?.hrv ?? '');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -65,8 +60,7 @@ export default function EntryPrompt({ m, decisionId, queued, onClose, toast }) {
     if (saving) return;
     setSaving(true);
     try {
-      await api.saveEntry({ tradeIds: fills.map(f => f.id), setupTagId: setup, tagIds: tags, timeframe: tf, notes: note.trim(),
-        fundamental: fund, confidence: conf, hr: hr === '' ? null : hr, hrv: hrv === '' ? null : hrv, screenshots: shots }, true);
+      await api.saveEntry({ tradeIds: fills.map(f => f.id), setupTagId: setup, tagIds: tags, timeframe: tf, notes: note.trim(), screenshots: shots }, true);
       toast(`Saved ${first.symbol_norm} to the journal`);
       onClose();
     } catch (e) {
@@ -101,21 +95,9 @@ export default function EntryPrompt({ m, decisionId, queued, onClose, toast }) {
         <div className="sect"><div className="subhead">Setup</div><Chips options={setupOpts} value={setup} onChange={setSetup} multi={false} /></div>
         <div className="sect"><div className="subhead">Setup timeframe{tfSource}</div>
           <Chips options={tfList.map(x => ({ value: x, label: x }))} value={tf} onChange={setTf} multi={false} /></div>
-        <div className="sect"><div className="subhead">Confidence · 1 = low, 10 = high</div>
-          <Chips options={CONFIDENCE_OPTIONS} value={conf} onChange={setConf} multi={false} /></div>
         <div className="sect"><div className="subhead">Screenshot</div><ShotDrop files={shots} onChange={setShots} /></div>
         <div className="sect"><div className="subhead">Note (optional)</div>
           <textarea className="input" rows={2} value={note} onChange={e => setNote(e.target.value)} placeholder="Quick thesis: what you're seeing right now…" /></div>
-        {more ? (
-          <div className="sect">
-            <div className="subhead">Fundamental alignment (optional)</div>
-            <Chips multi={false} value={fund} onChange={setFund} options={[{ value: 'aligned', label: 'Aligned' }, { value: 'neutral', label: 'Neutral' }, { value: 'against', label: 'Against' }]} />
-            <div className="controls" style={{ marginTop: 12, marginBottom: 0 }}>
-              <div className="field"><label>HR (bpm)</label><input type="number" value={hr} onChange={e => setHr(e.target.value)} /></div>
-              <div className="field"><label>HRV (ms)</label><input type="number" value={hrv} onChange={e => setHrv(e.target.value)} /></div>
-            </div>
-          </div>
-        ) : <button className="link" style={{ paddingLeft: 0 }} onClick={() => setMore(true)}>+ fundamental alignment, HR / HRV</button>}
 
         <div className="modal-actions">
           <span className="note"><span className="kbd">Ctrl</span> + <span className="kbd">Enter</span> saves</span>

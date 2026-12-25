@@ -25,7 +25,7 @@ const TOOL_LABEL = {
   get_variance_check: 'equity-curve check', get_sizing: 'sizing', get_consistency: 'account/market consistency', get_execution: 'execution',
   get_trade_screenshot: 'screenshot', get_returns: 'returns & compounding', get_risk_of_ruin: 'risk of ruin',
   get_rejected_trades: 'rejected trades', get_comparison: 'comparison', get_costs: 'trading costs',
-  get_pattern_scan: 'pattern scan', get_fundamental_and_physiology: 'fundamentals & physiology', get_diary: 'diary', get_account_flip: 'account flip',
+  get_pattern_scan: 'pattern scan', get_diary: 'diary', get_account_flip: 'account flip',
 };
 function toolText(t) {
   const f = t.input?.filters || {};

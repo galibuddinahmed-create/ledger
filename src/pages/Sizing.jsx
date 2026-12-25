@@ -3,7 +3,7 @@ import { growthPerTrade, medianDD, mean } from '../../shared/stats.js';
 import { exposureLegs } from '../../shared/symbols.js';
 import { decisionRisk, concurrency } from '../../shared/decisions.js';
 import { fR, fPct, fDate, cls, accountLabel, plural, isNum, api } from '../lib.js';
-import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain, VerdictBadge, ProgressBar, DetailsCard } from '../components/ui.jsx';
+import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, VerdictBadge, VerdictBanner, ProgressBar, DetailsCard } from '../components/ui.jsx';
 
 export default function Sizing({ m, reload, setPage }) {
   const c = useColors();
@@ -25,13 +25,13 @@ export default function Sizing({ m, reload, setPage }) {
     const v = (x, col, lbl, dash) => ({ label: lbl, data: [{ x, y: bottom }, { x, y: top }], borderColor: col, borderWidth: 1.5, borderDash: dash, pointRadius: 0, showLine: true });
     return { type: 'scatter', data: { datasets: [
       { label, data: pts, borderColor: c.text, borderWidth: 2, pointRadius: 0, showLine: true },
-      v(rec.perTrade, c.gold, 'Your risk per trade', [5, 4]),
-      ...(rec.kPoint > 0 ? [v(rec.kPoint, c.neg, 'Full Kelly', [2, 3])] : []),
+      v(rec.perTrade, c.gold, 'Your safe size', [5, 4]),
+      ...(rec.kPoint > 0 ? [v(rec.kPoint, c.neg, 'Too risky (full Kelly)', [2, 3])] : []),
     ] }, options: { plugins: { legend: legend(c), tooltip: { callbacks: { label: x => `${x.dataset.label}: risk ${x.parsed.x.toFixed(2)}% → ${x.parsed.y.toFixed(1)}%` } } },
       scales: { x: axis(c, { type: 'linear', title: 'Risk per trade (%)', grid: { display: false } }), y: axis(c, { title: yTitle, min: bottom }) } } };
   };
   const gCfg = useMemo(() => curves && chart(curves.g, 'Expected growth', '% per 100 trades'), [curves, c]); // eslint-disable-line react-hooks/exhaustive-deps -- curves already follows rec
-  const dCfg = useMemo(() => curves && chart(curves.d, 'Median max drawdown', '% per 100 trades'), [curves, c]); // eslint-disable-line react-hooks/exhaustive-deps -- curves already follows rec
+  const dCfg = useMemo(() => curves && chart(curves.d, 'Typical worst dip', '% per 100 trades'), [curves, c]); // eslint-disable-line react-hooks/exhaustive-deps -- curves already follows rec
 
   const summary = useMemo(() => {
     if (rs.length < 5 || !rec.confirmed) return null;
@@ -138,48 +138,64 @@ export default function Sizing({ m, reload, setPage }) {
           </div>
         </div>
 
+        <VerdictBanner
+          tone={anyOver ? 'neg' : rec.confirmed ? 'pos' : 'mid'}
+          title={anyOver
+            ? `Open exposure is over your ${fPct(rec.budget, 2)} safety budget`
+            : rec.confirmed
+              ? `Safe risk: ${fPct(rec.perTrade, 2)} per trade (up to ${N} trades open at once)`
+              : `Use test size (${fPct(rec.perTrade, 2)} per trade) until your edge is confirmed`}
+          tag={rec.confirmed ? 'inference' : 'certain'}
+        >
+          {rec.confirmed ? (
+            <>
+              Risking <b>{fPct(rec.perTrade, 2)}</b> per trade keeps your total risk under <b>{fPct(rec.budget, 2)}</b> even with all {N} slots open
+              {summary ? <>, capturing about <b>{summary.share1.toFixed(0)}%</b> of maximum growth with about half the rollercoaster (typical worst dip around <b>−{summary.dd1.toFixed(1)}%</b> per 100 trades)</> : ''}.
+              {measured && measured.avg > rec.perTrade * 1.1 && <> Your recent trades averaged <b>{fPct(measured.avg, 2)}</b>, which is above this target.</>}
+              {' '}<button className="link" style={{ padding: 0 }} onClick={() => setPage('ruin')}>Test exact ruin odds →</button>
+            </>
+          ) : (
+            <>
+              Because your edge isn't proven yet across {plural(rs.length, 'decision')}, Ledger uses a small fixed <b>test size of {fPct(rec.perTrade, 2)}</b> per trade to protect your capital while you gather data.
+              {' '}<button className="link" style={{ padding: 0 }} onClick={() => setPage('ruin')}>See risk of ruin →</button>
+            </>
+          )}
+        </VerdictBanner>
+
         <div className="hero-kpis cols-4">
           <div className="kpi kpi-accent">
-            <div className="l">Risk per trade</div>
+            <div className="l">Safe risk per trade</div>
             <div className={'v ' + (rec.confirmed ? 'pos' : 'mid')}>{fPct(rec.perTrade, 2)}</div>
             <div className="d">
-              {rec.confirmed ? `budget ÷ ${N}` : 'test size (edge unconfirmed)'}
+              {rec.confirmed ? `total budget ÷ ${N} slots` : 'test size (edge unconfirmed)'}
               {isNum(change) ? ` · ${(change >= 0 ? '+' : '−') + Math.abs(change).toFixed(2)} pts vs last mo` : ''}
             </div>
           </div>
           <div className="kpi">
-            <div className="l">Total risk budget</div>
+            <div className="l">Max total risk ({N} slots)</div>
             <div className="v">{fPct(rec.budget, 2)}</div>
             <div className="d">
-              {rec.confirmed ? `half of cautious ${fPct(rec.kLo, 1)} · full ${fPct(rec.kPoint, 1)}` : `test size × ${N} slots · full Kelly ${fPct(rec.kPoint, 1)}`}
+              {rec.confirmed ? `half of cautious limit ${fPct(rec.kLo, 1)}` : `test size × ${N} slots`}
             </div>
           </div>
           <div className="kpi">
-            <div className="l">Live open exposure</div>
+            <div className="l">Open right now</div>
             <div className={'v ' + (anyOver ? 'neg' : openDecisions.length ? 'pos' : '')}>{fPct(maxOpenRisk, 2)}</div>
             <ProgressBar value={maxOpenRisk} max={rec.budget || 1} tone={anyOver ? 'neg' : 'pos'} />
-            <div className="d">{plural(openDecisions.length, 'open decision')} · peak account vs {fPct(rec.budget, 2)}</div>
+            <div className="d">{plural(openDecisions.length, 'open trade')} · peak account vs {fPct(rec.budget, 2)}</div>
           </div>
           <div className="kpi">
-            <div className="l">Measured risk (recent)</div>
+            <div className="l">Actual risk taken</div>
             <div className={'v ' + (measured && measured.avg > rec.perTrade * 1.1 ? 'neg' : '')}>{measured ? fPct(measured.avg, 2) : '—'}</div>
-            <div className="d">{measured ? `avg of last ${measured.n} EA trades · n=${rs.length} sized` : `from EA trades · n=${rs.length} sized`}</div>
+            <div className="d">{measured ? `avg of last ${measured.n} EA trades · ${rs.length} sized` : `from EA trades · ${rs.length} sized`}</div>
           </div>
         </div>
 
-        {!rec.confirmed && (
-          <Card>
-            <div className="implic" style={{ marginTop: 0, paddingTop: 0, borderTop: 'none' }}>
-              The low end of your Kelly range is zero because the edge isn't confirmed yet on {plural(rs.length, 'decision')}. Kelly can't size a bet that might have no edge, so Ledger recommends a fixed <b>test size of {fPct(rec.perTrade, 2)}</b> per trade <Certain />. The curves below show what each risk level would produce <i>if</i> the current average held <Inference />.
-            </div>
-          </Card>
-        )}
-
-        <Card title="Growth vs drawdown" sub="bootstrapped from your R outcomes, trades taken one at a time">
+        <Card title="Growth vs bumpy ride" sub="how much bigger risk grows your account — and how much deeper the dips get">
           {curves ? (
             <div className="two">
-              <div className="card inset"><div className="subhead">Expected growth per 100 trades (%)</div><ChartView config={gCfg} height={250} /></div>
-              <div className="card inset"><div className="subhead">Median max drawdown per 100 trades (%)</div><ChartView config={dCfg} height={250} /></div>
+              <div className="card inset"><div className="subhead">Expected growth (per 100 trades)</div><ChartView config={gCfg} height={250} /></div>
+              <div className="card inset"><div className="subhead">Typical worst dip (per 100 trades)</div><ChartView config={dCfg} height={250} /></div>
             </div>
           ) : <Empty>Needs at least 5 closed decisions with R.</Empty>}
           {summary && (

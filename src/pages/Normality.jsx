@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { recentVsExpected, orderTests, monteCarlo } from '../../shared/stats.js';
 import { fR, fPct, api, cls } from '../lib.js';
-import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain, VerdictBadge } from '../components/ui.jsx';
+import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain, VerdictBadge, VerdictBanner } from '../components/ui.jsx';
 import { McMetrics, McLegend } from '../components/McMetrics.jsx';
 
 const money = n => '$' + Math.round(n).toLocaleString('en-US');
@@ -24,14 +24,14 @@ export default function Normality({ m, reload }) {
     if (!norm) return null;
     const ds = (data, extra) => ({ data, pointRadius: 0, borderWidth: 0, tension: 0.15, ...extra });
     return { type: 'line', data: { labels: norm.actual.map((_, i) => i), datasets: [
-      ds(norm.p5, { label: 'p5', fill: false }), ds(norm.p95, { label: '90% range', fill: '-1', backgroundColor: c.gold + '24' }),
-      ds(norm.p25, { label: 'p25', fill: false }), ds(norm.p75, { label: '50% range', fill: '-1', backgroundColor: c.gold + '44' }),
-      ds(norm.p50, { label: 'Expected (median)', borderColor: c.gold, borderWidth: 1.5, borderDash: [5, 4] }),
-      { label: 'Your recent decisions', data: norm.actual, borderColor: c.text, borderWidth: 2.2, pointRadius: 0, tension: 0 },
+      ds(norm.p5, { label: 'p5', fill: false }), ds(norm.p95, { label: 'Normal luck range (90%)', fill: '-1', backgroundColor: c.gold + '24' }),
+      ds(norm.p25, { label: 'p25', fill: false }), ds(norm.p75, { label: 'Typical zone (middle 50%)', fill: '-1', backgroundColor: c.gold + '44' }),
+      ds(norm.p50, { label: 'Expected path', borderColor: c.gold, borderWidth: 1.5, borderDash: [5, 4] }),
+      { label: 'Your actual trades', data: norm.actual, borderColor: c.text, borderWidth: 2.2, pointRadius: 0, tension: 0 },
     ] }, options: { interaction: { mode: 'index', intersect: false },
       plugins: { legend: { ...legend(c), labels: { ...legend(c).labels, filter: i => !['p5', 'p25'].includes(i.text) } },
         tooltip: { filter: i => !['p5', 'p25'].includes(i.dataset.label), callbacks: { label: k => `${k.dataset.label}: ${fR(k.parsed.y, 1)}` } } },
-      scales: { x: axis(c, { title: 'Decisions into the recent window', grid: { display: false } }), y: axis(c, { title: 'Cumulative R' }) } } };
+      scales: { x: axis(c, { title: 'Trades in the recent window', grid: { display: false } }), y: axis(c, { title: 'Cumulative R' }) } } };
   }, [norm, c]);
 
   const mcEqCfg = useMemo(() => {
@@ -70,33 +70,53 @@ export default function Normality({ m, reload }) {
     ['Longest losing streak', r => r.maxLossRun + ' trades'], ['Longest time underwater', r => r.maxUnder + ' trades'],
   ] : [];
 
+  const clusterWarn = ord && (ord.ddPct > 95 || ord.stPct > 95);
+  const bannerTone = norm?.verdict === 'below' || clusterWarn ? 'neg' : norm?.verdict === 'above' ? 'mid' : norm ? 'pos' : 'muted';
+  const bannerTitle = norm?.verdict === 'below'
+    ? `Your last ${K} trades are below normal luck — worth checking`
+    : clusterWarn
+      ? 'Losses are bunching together more than usual'
+      : norm?.verdict === 'above'
+        ? `Running unusually hot over your last ${K} trades — stay disciplined`
+        : norm
+          ? 'Everything looks normal for your edge'
+          : `Need ${K + 20} trades for the recent-streak check`;
+
   return (
     <>
       <PageHead title="Is my equity curve normal?" right={<VerdictBadge cls={recLab[1]} label={recLab[0]} tag="certain" />}>
-        Recent results are tested against what earlier trades predict so they can't vouch for themselves. Drawdowns and streaks are tested against 2,000 reshuffled histories.
+        Are your recent results normal luck, or has something actually changed? We compare your last {K} trades against what your earlier history predicts, and check whether losing streaks are bunching up.
       </PageHead>
 
       <div className="stack">
+        <VerdictBanner tone={bannerTone} title={bannerTitle} tag="certain">
+          {norm?.verdict === 'below' && <>Your last {K} trades returned <b>{fR(norm.actual[K], 1)}</b>, below the normal range ({fR(norm.p5[K], 1)} to {fR(norm.p95[K], 1)}). Check execution, costs, or whether market conditions shifted.</>}
+          {norm?.verdict === 'above' && <>Your last {K} trades returned <b>{fR(norm.actual[K], 1)}</b>, beating 95% of normal expectations. Hot streaks usually cool off, so resist raising your risk size.</>}
+          {norm?.verdict === 'normal' && !clusterWarn && <>Your last {K} trades (<b>{fR(norm.actual[K], 1)}</b>), your worst dip (<b>{ord ? fR(-ord.maxDD, 1) : '—'}</b>), and your longest losing streak (<b>{ord?.maxLoss ?? '—'}</b>) are all normal luck for your method — no need to tweak anything.</>}
+          {norm?.verdict === 'normal' && clusterWarn && <>Your last {K} trades are inside the normal band, but your drawdowns or losing streaks are tighter than 95% of random shuffles — watch for tilting or trading choppy conditions.</>}
+          {!norm && <>Drawdown and streak checks below are already active on your {rs.length} trades. The recent-window chart unlocks at {K + 20} trades.</>}
+        </VerdictBanner>
+
         <div className="hero-kpis cols-4">
           <div className="kpi kpi-accent">
-            <div className="l">Last {K} decisions</div>
+            <div className="l">Last {K} trades</div>
             <div className={'v ' + (norm ? cls(norm.actual[K]) : 'muted')}>{norm ? fR(norm.actual[K], 1) : `${rs.length}/${K + 20}`}</div>
-            <div className="d">{norm ? `${norm.pct.toFixed(0)}th pct · exp ${fR(norm.p5[K], 1)} to ${fR(norm.p95[K], 1)}` : `needs ${K + 20} decisions`}</div>
+            <div className="d">{norm ? `normal range ${fR(norm.p5[K], 1)} to ${fR(norm.p95[K], 1)}` : `needs ${K + 20} trades`}</div>
           </div>
           <div className="kpi">
-            <div className="l">Current drawdown</div>
+            <div className="l">Current dip</div>
             <div className={'v ' + (ord?.curDD > 0 ? 'neg' : 'pos')}>{ord ? fR(-ord.curDD, 1) : '—'}</div>
-            <div className="d">{ord ? `${ord.curPct.toFixed(0)}th percentile of max DDs` : ''}</div>
+            <div className="d">{ord ? (ord.curDD > 0 ? `deeper than ${ord.curPct.toFixed(0)}% of typical dips` : 'at equity high') : ''}</div>
           </div>
           <div className="kpi">
-            <div className="l">Max drawdown seen</div>
+            <div className="l">Worst dip seen</div>
             <div className={'v ' + (ord && lab(ord.ddPct)[1] === 'neg' ? 'neg' : '')}>{ord ? fR(-ord.maxDD, 1) : '—'}</div>
-            <div className="d">{ord ? `${ord.ddPct.toFixed(0)}th pct · exp ${ord.dd5.toFixed(1)}–${ord.dd95.toFixed(1)}R` : ''}</div>
+            <div className="d">{ord ? `${lab(ord.ddPct)[0]} · normal ${ord.dd5.toFixed(1)}–${ord.dd95.toFixed(1)}R` : ''}</div>
           </div>
           <div className="kpi">
             <div className="l">Longest losing streak</div>
             <div className={'v ' + (ord && lab(ord.stPct)[1] === 'neg' ? 'neg' : '')}>{ord ? `${ord.maxLoss}` : '—'}</div>
-            <div className="d">{ord ? `${lab(ord.stPct)[0]} · exp ${ord.st5.toFixed(0)}–${ord.st95.toFixed(0)} · n=${rs.length}` : ''}</div>
+            <div className="d">{ord ? `${lab(ord.stPct)[0]} · normal ${ord.st5.toFixed(0)}–${ord.st95.toFixed(0)} · ${rs.length} trades` : ''}</div>
           </div>
         </div>
 
@@ -141,41 +161,51 @@ export default function Normality({ m, reload }) {
         )}
 
         <Card
-          title="Range of future outcomes (Monte Carlo)"
+          title={`Future simulator (next ${mc.trades} trades)`}
           sub={(
             <div className="tab-bar">
-              {[['paths', 'Paths & Summary'], ['metrics', 'Metric Ranges (9)'], ['samples', '5 Sample Runs']].map(([k, lbl]) => (
+              {[['paths', 'Summary & Paths'], ['metrics', 'Detailed Ranges (9)'], ['samples', '5 Example Runs']].map(([k, lbl]) => (
                 <button key={k} className={'tab-btn' + (mcTab === k ? ' on' : '')} onClick={() => setMcTab(k)}>{lbl}</button>
               ))}
             </div>
           )}
         >
           <div className="controls">
-            <NumField label="Starting capital ($)" value={mc.capital} step={1000} min={100} width={115} onCommit={v => setMc(p => ({ ...p, capital: v }))} />
+            <NumField label="Starting balance ($)" value={mc.capital} step={1000} min={100} width={115} onCommit={v => setMc(p => ({ ...p, capital: v }))} />
             <NumField label="Risk / trade (%)" value={mc.riskPct} step={0.05} min={0.01} width={85} onCommit={v => setMc(p => ({ ...p, riskPct: v }))} />
-            <NumField label="Trades / run" value={mc.trades} step={10} min={10} max={2000} width={85} onCommit={v => setMc(p => ({ ...p, trades: Math.round(v) }))} />
+            <NumField label="Next trades" value={mc.trades} step={10} min={10} max={2000} width={85} onCommit={v => setMc(p => ({ ...p, trades: Math.round(v) }))} />
             <NumField label="Simulations" value={mc.sims} step={100} min={100} max={5000} width={85} onCommit={v => setMc(p => ({ ...p, sims: Math.round(v) }))} />
-            <button className="btn small" onClick={() => run(mc)}>Run simulation</button>
+            <button className="btn small" onClick={() => run(mc)}>Run simulator</button>
           </div>
 
           {mcRes && mcTab === 'paths' && (
             <>
-              <div className="grid2">
-                <div className="card inset"><div className="subhead">40 sample paths · <span className="pos">best</span>, <span className="mid">median</span>, <span className="neg">worst</span> of {mcRes.sims} runs</div><ChartView config={mcEqCfg} height={290} /></div>
-                <div className="card inset">
-                  <div className="kv" style={{ gridTemplateColumns: '1fr auto', rowGap: 11 }}>
-                    <div className="k">Probability of profit</div><div className={mcRes.probProfit >= 50 ? 'pos' : 'neg'}>{fPct(mcRes.probProfit)}</div>
-                    <div className="k">Median final capital</div><div>{money(mcRes.median)}</div>
-                    <div className="k">5th – 95th percentile</div><div>{money(mcRes.p5)} – {money(mcRes.p95)}</div>
-                    <div className="k">Best / worst run</div><div>{money(mcRes.best.final)} / {money(mcRes.worst.final)}</div>
-                    <div className="k">Median max drawdown</div><div>{fPct(mcRes.ddMedian * 100)}</div>
-                    <div className="k">95th pct max drawdown</div><div>{fPct(mcRes.dd95 * 100)}</div>
-                    <div className="k">Worst max drawdown</div><div className="neg">{fPct(mcRes.ddWorst * 100)}</div>
-                  </div>
+              <div className="hero-kpis cols-4" style={{ marginBottom: 14 }}>
+                <div className="kpi kpi-accent">
+                  <div className="l">Chance of ending up</div>
+                  <div className={'v ' + (mcRes.probProfit >= 60 ? 'pos' : mcRes.probProfit >= 45 ? 'mid' : 'neg')}>{fPct(mcRes.probProfit, 0)}</div>
+                  <div className="d">of {mcRes.sims.toLocaleString('en-US')} simulated futures</div>
+                </div>
+                <div className="kpi">
+                  <div className="l">Typical ending balance</div>
+                  <div className={'v ' + (mcRes.median >= mcRes.capital ? 'pos' : 'neg')}>{money(mcRes.median)}</div>
+                  <div className="d">{((mcRes.median / mcRes.capital - 1) * 100 >= 0 ? '+' : '−') + Math.abs((mcRes.median / mcRes.capital - 1) * 100).toFixed(1)}% vs {money(mcRes.capital)}</div>
+                </div>
+                <div className="kpi">
+                  <div className="l">Rough to good luck</div>
+                  <div className="v" style={{ fontSize: 18 }}>{money(mcRes.p5)} – {money(mcRes.p95)}</div>
+                  <div className="d">middle 90% of futures</div>
+                </div>
+                <div className="kpi">
+                  <div className="l">Typical worst dip</div>
+                  <div className="v neg">−{fPct(mcRes.ddMedian * 100)}</div>
+                  <div className="d">1-in-20 rough dip: −{fPct(mcRes.dd95 * 100)}</div>
                 </div>
               </div>
-              <div className="subhead">Final capital distribution</div>
-              <ChartView config={mcDistCfg} height={175} />
+              <div className="grid2">
+                <div className="card inset"><div className="subhead">40 sample futures · <span className="pos">best</span>, <span className="mid">typical</span>, <span className="neg">worst</span> of {mcRes.sims}</div><ChartView config={mcEqCfg} height={270} /></div>
+                <div className="card inset"><div className="subhead">Where balances ended up (green = profit, red = loss)</div><ChartView config={mcDistCfg} height={270} /></div>
+              </div>
             </>
           )}
 

@@ -89,9 +89,9 @@ export default function Patterns({ m }) {
 
         {(famTab === 'time' || famTab === 'all') && (
           <>
-            <Card title="Time of day" sub={mode === 'session' ? "market sessions, each on its own city's clock" : 'your local time'}>
+            <Card title="Time of day" sub="your local time">
               <div className="seg" style={{ marginBottom: 12 }}>
-                {[['hour2', '2-hour blocks'], ['session', 'Sessions'], ['hour', 'Hourly']].map(([v, l]) => <button key={v} className={mode === v ? 'on' : ''} onClick={() => setMode(v)}>{l}</button>)}
+                {[['hour2', '2-hour blocks'], ['hour', 'Hourly']].map(([v, l]) => <button key={v} className={mode === v ? 'on' : ''} onClick={() => setMode(v)}>{l}</button>)}
               </div>
               <PatternRows family={a.timeOfDay} />
               <div style={{ marginTop: 10 }}><FamilySummary family={a.timeOfDay} minN={minN} /></div>

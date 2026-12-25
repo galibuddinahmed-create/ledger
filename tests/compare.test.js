@@ -1,39 +1,20 @@
-// Compare page, session / hour / last-N filters and quick date ranges (1.11.0).
+// Best times & days (Compare), local-hour / last-N filters and quick date ranges.
 process.env.TZ = 'Asia/Dubai';   // the owner's clock; local-time checks below assume it
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sessionOf, sessionTimes, inHours, passesClock, clockFilterText, sessionId, datePreset, presetOf } from '../shared/sessions.js';
-import { compareBy, headToHead } from '../shared/compare.js';
+import { HOUR_PRESETS, inHours, passesClock, clockFilterText, datePreset, presetOf } from '../shared/sessions.js';
+import { compareBy, headToHead, dayHourMatrix } from '../shared/compare.js';
 import { keepLastDecisions } from '../shared/decisions.js';
 import { Store } from '../electron/db.js';
 import { Ingestor } from '../electron/ingest.js';
 import { runTool } from '../shared/journal-tools.js';
 import { loadJournal } from '../shared/journal-read.js';
 
-test('sessions follow London and New York daylight saving', () => {
-  assert.equal(sessionOf(Date.UTC(2026, 0, 5, 12)), 'london', 'January 12:00 UTC: New York is still at 07:00');
-  assert.equal(sessionOf(Date.UTC(2026, 6, 6, 12)), 'overlap', 'July 12:00 UTC: New York 08:00 EDT, London 13:00 BST');
-  assert.equal(sessionOf(Date.UTC(2026, 2, 16, 12)), 'overlap', 'mid-March: the US has moved its clocks, the UK not yet');
-  assert.equal(sessionOf(Date.UTC(2026, 0, 5, 21, 30)), 'newyork');
-  assert.equal(sessionOf(Date.UTC(2026, 0, 5, 3)), 'asia');
-  assert.equal(sessionOf(Date.UTC(2026, 0, 5, 23)), 'late');
-  assert.equal(sessionId('NY'), 'newyork');
-  assert.equal(sessionId('London-NY overlap'), 'overlap');
-  assert.equal(sessionId('nowhere'), null);
-});
-
-test('session hours on this computer\'s clock', () => {
-  const at = t => Object.fromEntries(sessionTimes(t).map(x => [x.id, `${x.from}–${x.to}`]));
-  assert.deepEqual(at(new Date(2026, 9, 29, 12).getTime()),
-    { asia: '04:00–12:00', london: '12:00–16:00', overlap: '16:00–21:00', newyork: '21:00–01:00', late: '01:00–04:00' });
-  assert.deepEqual(at(new Date(2026, 0, 15, 12).getTime()),
-    { asia: '04:00–12:00', london: '12:00–17:00', overlap: '17:00–21:00', newyork: '21:00–02:00', late: '02:00–04:00' });
-});
-
-test('hour and session filters', () => {
+test('local-clock hour filters and quick windows', () => {
+  assert.ok(HOUR_PRESETS.length >= 4);
   const h = hr => new Date(2026, 0, 5, hr, 10).getTime();
   assert.equal(inHours(h(23), 22, 2), true, 'wraps past midnight');
   assert.equal(inHours(h(1), 22, 2), true);
@@ -42,14 +23,14 @@ test('hour and session filters', () => {
   assert.equal(inHours(h(13), 9, 13), false, 'the end hour is not included');
   assert.equal(inHours(h(11), null, 12), true);
   assert.equal(inHours(h(5), 7, 7), true, 'same hour both ends = no limit');
-  const london = Date.UTC(2026, 0, 5, 10);   // 14:10 in Dubai
-  assert.equal(passesClock(london, { sessions: ['london'], hourFrom: '', hourTo: '' }), true);
-  assert.equal(passesClock(london, { sessions: ['asia', 'newyork'], hourFrom: '', hourTo: '' }), false);
-  assert.equal(passesClock(london, { sessions: [], hourFrom: '15', hourTo: '' }), false);
-  assert.equal(passesClock(london, { sessions: [], hourFrom: '0', hourTo: '15' }), true, 'midnight is "0", not empty');
-  assert.equal(clockFilterText({ sessions: ['london', 'overlap'], hourFrom: '9', hourTo: '13' }), 'London +1 · 09:00–13:00');
-  assert.equal(clockFilterText({ sessions: [], hourFrom: '22', hourTo: '' }), '22:00–24:00');
-  assert.equal(clockFilterText({ sessions: [], hourFrom: '', hourTo: '' }), '');
+
+  const at14 = Date.UTC(2026, 0, 5, 10);   // 14:00 in Dubai
+  assert.equal(passesClock(at14, { hourFrom: '12', hourTo: '16' }), true);
+  assert.equal(passesClock(at14, { hourFrom: '15', hourTo: '' }), false);
+  assert.equal(passesClock(at14, { hourFrom: '0', hourTo: '15' }), true, 'midnight is "0", not empty');
+  assert.equal(clockFilterText({ hourFrom: '9', hourTo: '13' }), '09:00–13:00');
+  assert.equal(clockFilterText({ hourFrom: '22', hourTo: '' }), '22:00–24:00');
+  assert.equal(clockFilterText({ hourFrom: '', hourTo: '' }), '');
 });
 
 test('last N decisions keeps every fill of a decision and all open trades', () => {
@@ -78,7 +59,7 @@ test('quick date ranges', () => {
   assert.equal(presetOf('', '', thu), '');
 });
 
-// 60 London decisions around +1R, 60 New York around −1R, 6 in Asia
+// 60 trades at 14:00 local (+1R), 60 at 23:00 local (−1R), 6 at 07:00 local
 function sampleDecisions() {
   const out = [], day = 86400000, wob = i => (i % 3 - 1) * 0.5;
   for (let i = 0; i < 60; i++) {
@@ -89,35 +70,42 @@ function sampleDecisions() {
   return out.sort((a, b) => a.open_time - b.open_time);
 }
 
-test('compare by session: every session listed, verdicts only with enough data', () => {
-  const c = compareBy(sampleDecisions(), 'session', { minN: 30 });
-  assert.deepEqual(c.rows.map(r => r.key), ['asia', 'london', 'overlap', 'newyork', 'late']);
+test('compare by 2-hour block, hourly, day of week, and Day x Time heatmap', () => {
+  const decs = sampleDecisions();
+  const c = compareBy(decs, 'hour2', { minN: 30 });
+  assert.deepEqual(c.rows.map(r => r.key), ['06–08', '14–16', '22–24']);
   const by = Object.fromEntries(c.rows.map(r => [r.key, r]));
-  assert.equal(by.london.n, 60);
-  assert.equal(by.overlap.n, 0);
-  assert.equal(by.asia.enough, false);
-  assert.equal(by.asia.verdict, 'insufficient');
-  assert.equal(by.london.vsRest, 'better');
-  assert.equal(by.newyork.vsRest, 'worse');
-  assert.ok(Math.abs(by.london.exp - 1) < 1e-9);
-  assert.ok(by.london.expLo < 1 && by.london.expHi > 1);
-  assert.equal(by.newyork.winRate, 0);
+  assert.equal(by['14–16'].n, 60);
+  assert.equal(by['06–08'].enough, false);
+  assert.equal(by['06–08'].verdict, 'insufficient');
+  assert.equal(by['14–16'].vsRest, 'better');
+  assert.equal(by['22–24'].vsRest, 'worse');
+  assert.ok(Math.abs(by['14–16'].exp - 1) < 1e-9);
+  assert.ok(by['14–16'].expLo < 1 && by['14–16'].expHi > 1);
+  assert.equal(by['22–24'].winRate, 0);
   assert.equal(c.tested, 2);
   assert.equal(c.total, 126);
   const share = c.rows.reduce((s, r) => s + (r.share || 0), 0);
   assert.ok(Math.abs(share - 100) < 1e-9);
 
-  const h = headToHead(sampleDecisions(), 'session', 'london', 'newyork', { minN: 30 });
+  const h = headToHead(decs, 'hour2', '14–16', '22–24', { minN: 30 });
   assert.equal(h.verdict, 'a');
   assert.ok(Math.abs(h.diff - 2) < 1e-9);
-  assert.equal(headToHead(sampleDecisions(), 'session', 'asia', 'london', { minN: 30 }).verdict, 'insufficient');
+  assert.equal(headToHead(decs, 'hour2', '06–08', '14–16', { minN: 30 }).verdict, 'insufficient');
 
-  const hours = compareBy(sampleDecisions(), 'hour', { minN: 30 });
+  const hours = compareBy(decs, 'hour', { minN: 30 });
   assert.deepEqual(hours.rows.map(r => r.key), ['07:00', '14:00', '23:00'], 'hourly lists only hours with trades, on the local clock');
-  assert.deepEqual(compareBy(sampleDecisions(), 'day').rows.slice(0, 5).map(r => r.key), ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
+  assert.deepEqual(compareBy(decs, 'day').rows.slice(0, 5).map(r => r.key), ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
+
+  const hm = dayHourMatrix(decs);
+  assert.deepEqual(hm.blocks, ['06–08', '14–16', '22–24']);
+  assert.ok(hm.days.includes('Mon') && hm.days.includes('Fri'));
+  assert.equal(Object.values(hm.cells).reduce((s, x) => s + x.n, 0), 126);
+  const mon14 = hm.cells['Mon|14–16'];
+  assert.ok(mon14 && mon14.n > 0 && mon14.exp > 0);
 });
 
-test('get_comparison and the clock filters in the AI tools', () => {
+test('get_comparison and local-hour filters in the AI tools', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ledger-cmp-'));
   const store = new Store(dir), ing = new Ingestor(store);
   const T0 = Date.UTC(2026, 6, 1, 1);
@@ -133,25 +121,19 @@ test('get_comparison and the clock filters in the AI tools', () => {
   const j = loadJournal(store.db);
   const c = runTool(j, 'get_comparison', {});
   assert.equal(c.decisions, 48);
-  assert.equal(c.groups.length, 5);
+  assert.equal(c.by, '2-hour blocks');
   assert.equal(c.groups.reduce((s, g) => s + g.n, 0), 48);
-  assert.ok(c.groups.every(g => g.insufficient), 'no session has 30 decisions');
+  assert.ok(c.groups.every(g => /^\d\d–\d\d$/.test(g.group)));
+  assert.ok(c.groups.every(g => g.insufficient), 'no 2-hour block has 30 decisions');
   assert.equal(c.groups[0].differs_from_rest, 'insufficient data');
-  const london = c.groups.find(g => g.group === 'London');
-  assert.equal(runTool(j, 'get_summary_stats', { filters: { sessions: ['London'] } }).decisions, london.n);
-  const onlyLondon = runTool(j, 'get_comparison', { filters: { sessions: ['london'] } });
-  assert.deepEqual(onlyLondon.groups.filter(g => g.n > 0).map(g => g.group), ['London']);
 
   const manual = j.trades.filter(t => { const h = new Date(t.open_time).getHours(); return h >= 9 && h < 17; }).length;
   assert.equal(runTool(j, 'get_summary_stats', { filters: { hour_from: 9, hour_to: 17 } }).decisions, manual);
-  assert.equal(runTool(j, 'get_summary_stats', { filters: { sessions: ['London'], last_n_decisions: 3 } }).decisions, Math.min(3, london.n));
+  assert.equal(runTool(j, 'get_summary_stats', { filters: { hour_from: 9, hour_to: 17, last_n_decisions: 3 } }).decisions, Math.min(3, manual));
 
-  const h = runTool(j, 'get_comparison', { by: 'session', a: 'London', b: 'New York' });
-  assert.equal(h.head_to_head.n_a, london.n);
+  const first = c.groups[0].group.replace('–', '-');
+  const h = runTool(j, 'get_comparison', { by: 'hour2', a: first, b: c.groups[1].group });
+  assert.equal(h.head_to_head.n_a, c.groups[0].n, 'a plain hyphen finds the group');
   assert.match(h.head_to_head.verdict, /not enough data/);
-  assert.match(runTool(j, 'get_comparison', { a: 'London', b: 'Mars' }).head_to_head.error, /Mars/);
-  const blocks = runTool(j, 'get_comparison', { by: 'hour2' });
-  assert.ok(blocks.groups.every(g => /^\d\d–\d\d$/.test(g.group)));
-  const first = blocks.groups[0].group.replace('–', '-');
-  assert.equal(runTool(j, 'get_comparison', { by: 'hour2', a: first, b: blocks.groups[1].group }).head_to_head.n_a, blocks.groups[0].n, 'a plain hyphen finds the group');
+  assert.match(runTool(j, 'get_comparison', { a: c.groups[0].group, b: 'Mars' }).head_to_head.error, /Mars/);
 });

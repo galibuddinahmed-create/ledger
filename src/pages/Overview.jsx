@@ -3,7 +3,7 @@ import { summarize, slices, riskAdjusted, recentVsExpected } from '../../shared/
 import { ideasByAccount } from '../../shared/decisions.js';
 import { useAlertSetups } from '../components/Alerts.jsx';
 import { fR, fPct, fNum, fRange, cls, fDate, fDateTime, fPrice, fMoney, accountLabel, plural, isNum } from '../lib.js';
-import { Tile, Tiles, Card, PageHead, Empty, Slices, ChartView, useColors, Certain, Inference, VerdictBadge, MiniCI, DetailsCard } from '../components/ui.jsx';
+import { Tile, Tiles, Card, PageHead, Empty, Slices, ChartView, useColors, Certain, Inference, VerdictBadge, VerdictBanner, BreakEvenBar, MiniCI, DetailsCard } from '../components/ui.jsx';
 import { equityConfig, drawdownConfig, distConfig } from '../components/charts.js';
 
 export default function Overview({ m, setPage, openReview, openEntry, now }) {
@@ -70,6 +70,15 @@ export default function Overview({ m, setPage, openReview, openEntry, now }) {
         : { val: 'Within normal', sub: `last ${m.settings.recentK} decisions`, cls: 'pos' };
   const hasAttention = m.pending.length > 0 || unreasonedN > 0 || m.noR.length > 0;
 
+  const cushion = isNum(breakEven) ? s.winRate - breakEven : NaN;
+  const bannerTitle = s.n < minN
+    ? `Building your track record (${s.n} of ${minN} trades so far)`
+    : s.verdict === 'confirmed'
+      ? `Your edge is real — averaging ${fR(s.exp)} per trade`
+      : s.verdict === 'negative'
+        ? `Losing money after costs (${fR(s.exp)} per trade)`
+        : 'Not enough proof yet — results could still be luck';
+
   return (
     <>
       <PageHead
@@ -79,11 +88,11 @@ export default function Overview({ m, setPage, openReview, openEntry, now }) {
             cls={verdict.cls}
             label={verdict.label}
             tag="certain"
-            title={`Sample: ${s.n} decisions · Expectancy ${fR(s.exp)} (95% range ${fRange(s.expLo, s.expHi)})`}
+            title={`Sample: ${s.n} trades · Average ${fR(s.exp)} (likely range ${fRange(s.expLo, s.expHi)})`}
           />
         )}
       >
-        Core statistics across every account and market, counted by trade decision: one idea placed on several accounts counts once.
+        Your trading performance at a glance, measured in R. One trade idea placed on several accounts counts once.
       </PageHead>
 
       <div className="stack">
@@ -137,35 +146,51 @@ export default function Overview({ m, setPage, openReview, openEntry, now }) {
           </Card>
         )}
 
+        {s.n > 0 && (
+          <VerdictBanner tone={verdict.cls} title={bannerTitle} tag="certain">
+            Across <b>{plural(s.n, 'trade')}</b> ({plural(acctCount, 'account')}), you are net <b>{fR(s.netR, 1)}</b>.
+            {isNum(cushion) && (
+              <> You win <b>{fPct(s.winRate, 0)}</b> of trades — <b>{Math.abs(cushion).toFixed(0)} points {cushion >= 0 ? 'above' : 'below'}</b> the {fPct(breakEven, 0)} break-even rate.</>
+            )}
+            {' '}You are currently {s.curDD > 0 ? <><b>{fR(-s.curDD, 1)}</b> below your peak</> : <b>at a new equity high</b>}
+            {norm ? <>, and your last {m.settings.recentK} trades look <b>{norm.verdict === 'normal' ? 'normal' : norm.verdict === 'above' ? 'unusually hot' : 'below normal'}</b></> : ''}.
+          </VerdictBanner>
+        )}
+
         <div className="hero-kpis">
-          <div className="kpi kpi-accent" title={`Average R per decision across ${s.n} decisions`}>
-            <div className="l">Expectancy</div>
+          <div className="kpi kpi-accent" title={`Average R earned per trade across ${s.n} trades`}>
+            <div className="l">Avg per trade</div>
             <div className={'v ' + cls(s.exp)}>{fR(s.exp)}</div>
             <MiniCI exp={s.exp} lo={s.expLo} hi={s.expHi} />
-            <div className="d">95% {fRange(s.expLo, s.expHi)}</div>
+            <div className="d">likely {fRange(s.expLo, s.expHi)}</div>
           </div>
-          <div className="kpi">
-            <div className="l">Net result</div>
+          <div className="kpi" title="Total R gained or lost across all filtered trades">
+            <div className="l">Total R</div>
             <div className={'v ' + cls(s.netR)}>{fR(s.netR, 1)}</div>
-            <div className="d">payoff {fNum(s.payoff)} : 1 · {plural(fillsN, 'fill')}</div>
+            <div className="d">avg win {fNum(s.payoff)}× avg loss · {plural(fillsN, 'fill')}</div>
           </div>
-          <div className="kpi">
+          <div className="kpi" title={isNum(breakEven) ? `You need to win ${fPct(breakEven, 0)} of trades to break even at your current win/loss size` : 'Share of trades that finished green'}>
             <div className="l">Win rate</div>
             <div className="v">{fPct(s.winRate)}</div>
-            <div className="d">95% {fPct(s.winLo, 0)}–{fPct(s.winHi, 0)}{isNum(breakEven) ? ` · BE ${fPct(breakEven, 0)}` : ''}</div>
+            <BreakEvenBar winRate={s.winRate} breakEven={breakEven} />
+            <div className="d">
+              {isNum(breakEven)
+                ? <>need {fPct(breakEven, 0)} to break even ({cushion >= 0 ? '+' : '−'}{Math.abs(cushion).toFixed(0)} pts)</>
+                : `likely ${fPct(s.winLo, 0)}–${fPct(s.winHi, 0)}`}
+            </div>
           </div>
-          <div className="kpi">
+          <div className="kpi" title="Total R won divided by total R lost — above 1.0 means profitable">
             <div className="l">Profit factor</div>
             <div className={'v ' + (isNum(s.pf) ? (s.pf >= 1 ? 'pos' : 'neg') : '')}>{fNum(s.pf)}</div>
             <div className="d">win {fR(s.avgWin)} · loss {fR(-s.avgLoss)}</div>
           </div>
-          <div className="kpi">
-            <div className="l">Max drawdown</div>
+          <div className="kpi" title="Deepest peak-to-trough drop in R so far">
+            <div className="l">Worst dip</div>
             <div className="v neg">{s.n ? fR(-s.maxDD, 1) : '—'}</div>
-            <div className="d">{s.n ? (s.curDD > 0 ? `current ${fR(-s.curDD, 1)}` : 'at equity high') : 'no decisions'}</div>
+            <div className="d">{s.n ? (s.curDD > 0 ? `now ${fR(-s.curDD, 1)} below peak` : 'at equity high') : 'no trades'}</div>
           </div>
-          <div className="kpi">
-            <div className="l">Decisions</div>
+          <div className="kpi" title="Distinct trade ideas counted once even when mirrored across accounts">
+            <div className="l">Trades</div>
             <div className="v">{s.n}</div>
             <div className="d">{s.wins}W / {s.losses}L · {plural(acctCount, 'account')}</div>
           </div>
@@ -251,8 +276,8 @@ export default function Overview({ m, setPage, openReview, openEntry, now }) {
         </Card>
 
         <DetailsCard
-          title="Risk-adjusted returns & plain-language reading"
-          preview={`Sharpe ${fNum(ra.sharpe)} · Sortino ${fNum(ra.sortino)} · SQN ${fNum(ra.sqn)}${ra.sqnRating ? ` (${ra.sqnRating})` : ''}`}
+          title="Advanced ratios & plain-English reading"
+          preview={`Quality score ${fNum(ra.sqn)}${ra.sqnRating ? ` (${ra.sqnRating})` : ''} · Sharpe ${fNum(ra.sharpe)} · Sortino ${fNum(ra.sortino)}`}
         >
           <div className="subhead" style={{ marginTop: 0 }}>Risk-adjusted returns · in R · 95% bootstrap ranges</div>
           <Tiles>

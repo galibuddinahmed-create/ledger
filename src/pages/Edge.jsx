@@ -3,7 +3,7 @@ import { summarize, slices, rolling, rollingSeries } from '../../shared/stats.js
 import { coilMatchesForIdeas } from '../../shared/coils.js';
 import { regimeLabelsForIdeas } from '../../shared/regime.js';
 import { fR, fPct, fNum, fRange, cls, accountLabel, isNum } from '../lib.js';
-import { Tile, Tiles, Card, PageHead, Empty, Slices, ChartView, useColors, Certain, Inference, VerdictBadge, MiniCI, ProgressBar, DetailsCard } from '../components/ui.jsx';
+import { Tile, Tiles, Card, PageHead, Empty, Slices, ChartView, useColors, Inference, VerdictBadge, VerdictBanner, BreakEvenBar, MiniCI, ProgressBar, DetailsCard } from '../components/ui.jsx';
 import { equityConfig, drawdownConfig, distConfig, lineVsConfig } from '../components/charts.js';
 
 const VERDICT = {
@@ -79,7 +79,18 @@ export default function Edge({ m }) {
   const [vt, vc] = s.n < minN ? [`Insufficient data (${s.n}/${minN})`, 'muted'] : VERDICT[s.verdict];
   const label = { setup: r => r.key, tf: r => r.key, tag: r => m.tagName(r.key), pair: r => r.key, account: r => accountLabel(m.acctById.get(r.key)), market: r => r.key };
   const breakEven = isNum(s.payoff) ? 100 / (1 + s.payoff) : NaN;
+  const cushion = isNum(breakEven) ? s.winRate - breakEven : NaN;
   const targetSample = isFinite(s.needed) ? Math.max(minN, s.needed) : minN;
+  const gaugeLim = Math.max(0.3, Math.abs(s.expLo || 0), Math.abs(s.expHi || 0), Math.abs(s.exp || 0)) * 1.15;
+  const gx = v => ((Math.max(-gaugeLim, Math.min(gaugeLim, v)) + gaugeLim) / (2 * gaugeLim)) * 100;
+  const gaugeCol = s.expLo > 0 ? 'var(--pos)' : s.expHi < 0 ? 'var(--neg)' : 'var(--gold)';
+  const bannerTitle = s.n < minN
+    ? `Too early to tell (${s.n} of ${minN} trades so far)`
+    : s.verdict === 'confirmed'
+      ? `Confirmed positive edge — likely ${fR(s.expLo)} to ${fR(s.expHi)} per trade`
+      : s.verdict === 'negative'
+        ? `Losing edge on this sample (${fR(s.exp)} per trade)`
+        : 'Not confirmed yet — could still be luck';
   const regimeCount = sl.coil.length + sl.eventProximity.length + sl.cbWeek.length + sl.alertBurst.length + sl.pdhRoom.length + sl.latency.length + sl.alertsToday.length + sl.csmAligned.length;
   const sliceTabs = [
     ['core', 'Setup & TF', sl.setup.length + sl.tf.length],
@@ -93,55 +104,77 @@ export default function Edge({ m }) {
     <>
       <PageHead
         title="Do I have an edge?"
-        right={<VerdictBadge cls={vc} label={vt} tag="certain" title={`Sample: ${s.n} decisions · Expectancy ${fR(s.exp)} (95% ${fRange(s.expLo, s.expHi)})`} />}
+        right={<VerdictBadge cls={vc} label={vt} tag="certain" title={`Sample: ${s.n} trades · Average ${fR(s.exp)} (likely range ${fRange(s.expLo, s.expHi)})`} />}
       >
-        Expectancy with its 95% confidence range, net of costs. An edge is confirmed only when the whole range sits above zero; slices under {minN} decisions are greyed out.
+        Are you making money because of a real edge, or just a lucky streak? An edge is confirmed only when the entire likely range sits above zero; groups under {minN} trades are greyed out.
       </PageHead>
 
       <div className="stack">
+        <VerdictBanner tone={vc} title={bannerTitle} tag="certain">
+          {s.verdict === 'confirmed' && <>The whole likely range sits above break-even (0R). Size your trades using the cautious end (<b>{fR(s.expLo)}</b>), not the average (<b>{fR(s.exp)}</b>).</>}
+          {s.verdict === 'unclear' && <>Your likely range still crosses zero, so these {s.n} trades cannot yet rule out luck. {isFinite(s.needed) ? <>At your current results, about <b>{s.more} more trades</b> ({s.needed} total) are needed to know for sure.</> : null} Until then, stick to your test risk size.</>}
+          {s.verdict === 'negative' && <>The whole likely range sits below zero after costs. Check the <b>Execution</b> page first to see if rule breaks, early exits, or costs are causing the drag.</>}
+        </VerdictBanner>
+
         <div className="hero-kpis cols-5">
-          <div className="kpi kpi-accent">
-            <div className="l">Expectancy</div>
+          <div className="kpi kpi-accent" title="Average R gained or lost per trade, with the realistic range">
+            <div className="l">Avg per trade</div>
             <div className={'v ' + cls(s.exp)}>{fR(s.exp)}</div>
             <MiniCI exp={s.exp} lo={s.expLo} hi={s.expHi} />
-            <div className="d">95% {fRange(s.expLo, s.expHi)} · n={s.n}</div>
+            <div className="d">likely {fRange(s.expLo, s.expHi)} · {s.n} trades</div>
           </div>
-          <div className="kpi">
+          <div className="kpi" title="Your actual win rate compared to the break-even line">
             <div className="l">Win rate</div>
             <div className="v">{fPct(s.winRate)}</div>
-            <div className="d">95% {fPct(s.winLo, 0)}–{fPct(s.winHi, 0)}{isNum(breakEven) ? ` · BE ${fPct(breakEven, 0)}` : ''}</div>
+            <BreakEvenBar winRate={s.winRate} breakEven={breakEven} />
+            <div className="d">
+              {isNum(breakEven)
+                ? <>need {fPct(breakEven, 0)} ({cushion >= 0 ? '+' : '−'}{Math.abs(cushion).toFixed(0)} pts)</>
+                : `likely ${fPct(s.winLo, 0)}–${fPct(s.winHi, 0)}`}
+            </div>
           </div>
-          <div className="kpi">
-            <div className="l">Payoff &amp; PF</div>
+          <div className="kpi" title="How big your average winner is compared to your average loser">
+            <div className="l">Avg win vs loss</div>
             <div className="v">{fNum(s.payoff)} : 1</div>
             <div className="d">PF {fNum(s.pf)} · W {fR(s.avgWin)} / L {fR(-s.avgLoss)}</div>
           </div>
-          <div className="kpi">
-            <div className="l">Sample progress</div>
+          <div className="kpi" title="How many trades you have vs how many are needed to confirm an edge">
+            <div className="l">Trades needed</div>
             <div className="v">{s.n}</div>
             <ProgressBar value={s.n} max={targetSample} tone={s.verdict === 'confirmed' ? 'pos' : s.verdict === 'negative' ? 'neg' : 'mid'} />
             <div className="d">
               {isFinite(s.needed)
                 ? (s.more > 0 ? `~${s.needed} needed · ${s.more} more` : `~${s.needed} needed · reached`)
-                : 'no positive average to confirm'}
+                : 'need a positive average first'}
             </div>
           </div>
-          <div className="kpi">
-            <div className="l">Outcome spread</div>
-            <div className="v">{fNum(s.sd)}R</div>
-            <div className="d">max streak {s.maxWin}W / {s.maxLoss}L</div>
+          <div className="kpi" title="How much individual trade outcomes swing around your average">
+            <div className="l">Typical swing</div>
+            <div className="v">±{fNum(s.sd)}R</div>
+            <div className="d">longest streak {s.maxWin}W / {s.maxLoss}L</div>
           </div>
         </div>
 
-        <Card title="What this means" sub="5,000 bootstrap resamples of your own R decisions">
-          <div className="implic" style={{ marginTop: 0, paddingTop: 0, borderTop: 'none' }}>
-            {s.verdict === 'confirmed' && <>The whole 95% range for expectancy is above zero, so the data supports a real positive edge <Certain /> at this confidence level. How big it is remains uncertain: plausibly anywhere from <b>{fR(s.expLo)}</b> to <b>{fR(s.expHi)}</b> per trade. Size from the low end, not the middle.</>}
-            {s.verdict === 'unclear' && <>The 95% range for expectancy still includes zero, so these {s.n} decisions can't yet separate an edge from luck <Certain />. {isFinite(s.needed) ? <>At the current average and spread, about <b>{s.needed}</b> decisions are needed for the range to clear zero ({s.more} more) <Inference />.</> : null} Until then the journal sizes at the test size.</>}
-            {s.verdict === 'negative' && <>The whole 95% range is below zero: on this sample the method loses money after costs <Certain />. Check the execution section before concluding the method itself is at fault <Inference />.</>}
+        <Card title="How sure are we about your edge?" sub="likely range vs break-even (0R) · based on 5,000 resamples of your trades">
+          <div className="edge-gauge" title={`Likely range: ${fR(s.expLo)} to ${fR(s.expHi)}, average ${fR(s.exp)}`}>
+            <div className="eg-zero" style={{ left: gx(0) + '%' }} />
+            {isNum(s.expLo) && isNum(s.expHi) && (
+              <div className="eg-band" style={{ left: gx(s.expLo) + '%', width: Math.max(2, gx(s.expHi) - gx(s.expLo)) + '%', background: gaugeCol, opacity: 0.78 }} />
+            )}
+            {isNum(s.exp) && <div className="eg-pt" style={{ left: `calc(${gx(s.exp)}% - 1.5px)` }} />}
+          </div>
+          <div className="edge-gauge-ticks">
+            <span>{fR(-gaugeLim, 2)}</span>
+            <span>Break-even (0R)</span>
+            <span>{fR(gaugeLim, 2)}</span>
+          </div>
+          <div className="note" style={{ marginTop: 8 }}>
+            The shaded bar shows where your true average per trade likely sits, and the vertical mark is your current average (<b>{fR(s.exp)}</b>).
+            {' '}Green = wholly above zero (proven edge); amber = crosses zero (still possible by luck); red = wholly below zero.
           </div>
         </Card>
 
-        <Card title="Rolling expectancy vs lifetime" sub="spotting edge decay">
+        <Card title="Is my edge holding steady over time?" sub="recent rolling averages vs lifetime">
           <Tiles>
             {roll.map(r => <Tile key={r.w} l={`Last ${r.w}`} v={r.available ? fR(r.exp) : '—'} c={r.available ? cls(r.exp) : ''} d={r.available ? `95% ${fRange(r.lo, r.hi)}` : `needs ${r.w} decisions`} />)}
             <Tile l="Lifetime" v={fR(s.exp)} c={cls(s.exp)} d={`95% ${fRange(s.expLo, s.expHi)} · n=${s.n}`} />
@@ -151,7 +184,7 @@ export default function Edge({ m }) {
         </Card>
 
         <Card
-          title="Expectancy by slice"
+          title="Where does my edge work best?"
           sub={(
             <div className="tab-bar">
               {sliceTabs.map(([k, lbl, cnt]) => (

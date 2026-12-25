@@ -4,7 +4,7 @@
 // the same code the app's screens use.
 import { summarize, slices, rolling, sizing, recentVsExpected, orderTests, monteCarlo, mean, quantile, bootMeanCI, sum, riskAdjusted } from './stats.js';
 import { buildDecisions, decisionOutcomes, ideasByAccount, decisionRisk, riskOf, stopsToR, concurrency, keepLastDecisions, sizingTrades } from './decisions.js';
-import { SESSION_IDS, SESSION_LABEL, SESSION_HELP, sessionId, passesClock } from './sessions.js';
+import { passesClock } from './sessions.js';
 import { COMPARE_MODES, compareBy, headToHead } from './compare.js';
 import { exposureLegs } from './symbols.js';
 import { flipPlanNow, flipProgress, flipOdds, bandRisk } from './flip.js';
@@ -13,7 +13,7 @@ import { regimeLabelsForIdeas } from './regime.js';
 import { costSummary, sharedPairs, sameIdeas, byStopSize, bySymbol } from './costs.js';
 import { countedTrades, isArchived, isTradeArchived } from './journal-read.js';
 import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowth, accountPeriodReturns } from './growth.js';
-import { analysePatterns, analyseOptional, CONF_BAND_LABEL } from './patterns.js';
+import { analysePatterns } from './patterns.js';
 import { riskOfRuin, defaultHorizon } from './ruin.js';
 export { AI_RULES, TOOL_DEFS, SCREENSHOT_TOOL, toolDefs } from './tool-defs.js';
 import { matchAlerts, setupsOf, alertStats, typicalTarget, commissionRatios, whatIfStops, stopsToCommR, takenR, isMissedReason, countedAlerts, SCANNERS, scannerOf, scannerOn } from './alerts.js';
@@ -38,7 +38,7 @@ function applyFilters(j, f = {}) {
     return Number.isFinite(ms) ? ms : null;
   };
   const from = parseDate(f.from, false), to = parseDate(f.to, true);
-  const clock = { sessions: (f.sessions || []).map(sessionId).filter(Boolean), hourFrom: f.hour_from ?? '', hourTo: f.hour_to ?? '' };
+  const clock = { hourFrom: f.hour_from ?? '', hourTo: f.hour_to ?? '' };
   const out = j.trades.filter(t =>
     (!acctIds.length || acctIds.includes(t.account_id)) &&
     (!f.markets?.length || f.markets.some(m => lc(m) === lc(t.market))) &&
@@ -548,14 +548,14 @@ export function runTool(journal, name, input = {}, opts = {}) {
     }
 
     case 'get_comparison': {
-      const by = COMPARE_MODES[input.by] ? input.by : 'session';
+      const by = COMPARE_MODES[input.by] ? input.by : 'hour2';
       const decs = buildDecisions(applyFilters(j, filters).filter(t => t.status === 'closed' && t.r_multiple != null));
       const c = compareBy(decs, by, { minN });
       const norm = v => lc(v).replace(/[–—]/g, '-');
-      const keyOf = name => c.rows.find(r => norm(r.label) === norm(name) || norm(r.key) === norm(name) || (by === 'session' && r.key === sessionId(name)))?.key;
+      const keyOf = name => c.rows.find(r => norm(r.label) === norm(name) || norm(r.key) === norm(name))?.key;
       const out = {
         filters: describeFilter(filters), counted_by: 'trade decision', min_sample: minN, by: c.label, decisions: c.total,
-        clock: by === 'session' ? 'each session on its own city\'s clock: ' + SESSION_IDS.map(id => `${SESSION_LABEL[id]} = ${SESSION_HELP[id]}`).join('; ') : 'the journal computer\'s clock',
+        clock: 'the journal computer\'s clock',
         groups_tested: c.tested, expected_to_look_different_by_chance: r3(c.expectedChance), differ_after_adjustment: c.flagged,
         groups: c.rows.map(r => ({
           group: r.label, n: r.n, share_pct: r3(r.share), insufficient: !r.enough,
@@ -576,37 +576,6 @@ export function runTool(journal, name, input = {}, opts = {}) {
         }
       }
       return out;
-    }
-
-    case 'get_fundamental_and_physiology': {
-      const ft = applyFilters(j, filters).filter(t => t.status === 'closed' && t.r_multiple != null);
-      const o = analyseOptional(buildDecisions(ft), { minN });
-      const f = o.fundamental;
-      const physio = p => p.enough ? {
-        decisions_with_reading: p.logged, thirds_cut_points: p.cuts.map(r3),
-        rank_correlation_with_r: { rho: r3(p.corr.rho), ci95: ci(p.corr.lo, p.corr.hi), n: p.corr.n },
-        by_third: p.thirds.rows.map(r => ({ third: r.key, n: r.n, expectancy_r: r3(r.exp), ci95_r: ci(r.lo, r.hi) })),
-      } : `not enough data: ${p.logged} decisions have a reading, ${minN} needed`;
-      const cmp = c => ({ n_aligned: c.nA, n_other: c.nB, difference_r: r3(c.diff), ci95_r: ci(c.lo, c.hi) });
-      const c = o.confidence;
-      return {
-        filters: describeFilter(filters), counted_by: 'trade decision', min_sample: minN,
-        confidence_score: c.enough ? {
-          decisions_scored: c.logged,
-          rank_correlation_with_r: { rho: r3(c.corr.rho), ci95: ci(c.corr.lo, c.corr.hi), n: c.corr.n },
-          by_band: c.bands.rows.map(r => ({ band: CONF_BAND_LABEL[r.key], n: r.n, expectancy_r: r3(r.exp), ci95_r: ci(r.lo, r.hi), insufficient: !r.enough })),
-          verdict: { higher: 'higher confidence goes with better results (correlation range above zero)', lower: 'higher confidence goes with worse results', unclear: 'confidence does not predict results yet' }[c.verdict],
-          sizing_note: 'Do not raise size on high-confidence trades unless the verdict shows they earn more.',
-        } : `not enough data: ${c.logged} decisions have a confidence score, ${minN} needed`,
-        fundamental_alignment: {
-          tagged_decisions: f.tagged, context_rich_decisions: f.contextRich,
-          groups: f.groups.rows.map(r => ({ group: r.key, n: r.n, expectancy_r: r3(r.exp), ci95_r: ci(r.lo, r.hi), insufficient: !r.enough })),
-          aligned_vs_neutral_and_against: cmp(f.alignedVsOtherTagged), aligned_vs_all_others: cmp(f.alignedVsAllOthers),
-          verdict: { higher: 'aligned trades earn more (difference range above zero)', lower: 'aligned trades earn less', unclear: 'no difference shown', insufficient: `not enough data (${minN}+ needed in both groups)` }[f.verdict],
-          sizing_note: 'Do not raise size on aligned trades unless the verdict shows they earn more.',
-        },
-        heart_rate: physio(o.hr), hrv: physio(o.hrv),
-      };
     }
 
     case 'get_diary': {

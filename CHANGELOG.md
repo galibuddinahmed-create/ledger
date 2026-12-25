@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.28.0 — 2026-12-25
+- **Visual-first, plain-English UX redesign across Ledger:**
+  - Added color-coded plain-English takeaway banners (`VerdictBanner`) and aligned tabular numbers (`tabular-nums`) across analytics pages so every screen answers *"What does this mean for me?"* in one sentence before showing charts and tables.
+  - **Risk of ruin & drawdown (`Ruin.jsx`) complete overhaul:** added an interactive Risk Size slider + quick buttons, natural-frequency odds (`"less than 1 in 1,000"`, `"about 3 in 100"`), traffic-light safety pills (`Safe`, `Caution`, `Danger`), side-by-side **Danger vs Risk Size** curve (with Safe 5% / Danger 15% lines) and **How likely is a dip?** visual probability bars, clickable risk comparison rows, visual **How hard is it to bounce back?** recovery bars, and a collapsible plain-English guide & long-run odds drawer.
+  - **Best times & days (`Compare.jsx`, renamed from Compare sessions & times):** removed all Asia / London / New York session buckets everywhere (Compare, Pattern scan, top filter bar, and AI/MCP tools) in favor of your local clock — **2-hour blocks** (default), **Hourly**, **Day of week**, and a new color-coded **Day × Time Heatmap**.
+  - **Removed Confidence & Fundamentals page (`Optional.jsx`):** removed the sidebar page, the `get_fundamental_and_physiology` AI/MCP tool, and Confidence / Fundamental / HR / HRV fields from the Entry prompt and Trade review editor (existing SQLite columns remain untouched so zero historical data is lost).
+  - **Clarity upgrades across Overview, Edge, Sizing, Execution, Equity Curve Normality, and Returns:** added visual Win-Rate vs Break-Even meters (`BreakEvenBar`), a large visual Edge Confidence Gauge against break-even (`0R`), a **Winner Heat (stop-loss room)** scatter toggle on Execution alongside Profit Kept, plain-English Monte Carlo future-simulator outcome cards, and a 4-card *"What could the next year look like?"* strip on Returns.
+
 ## 1.27.0 — 2026-12-25
 - **Removed BandReversalScanner & archived legacy reversal-pattern trades (schema 13):**
   - Removed `BandReversalScanner` from scanner watchers, sidebar status, **Settings → MT5 & Scanners**, **Rejected trades**, AI/MCP tools (`get_rejected_trades`), simulator, and UI fixtures — Ledger now tracks **SmaEngulfScanner** cleanly.

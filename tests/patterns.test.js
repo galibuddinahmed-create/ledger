@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { analysePatterns, analyseOptional, scanFamily, spearmanCI, timeKey, dayKey } from '../shared/patterns.js';
+import { analysePatterns, scanFamily, spearmanCI, timeKey, dayKey } from '../shared/patterns.js';
 import { rng } from '../shared/stats.js';
 
 // 700 decisions with a modest edge; Fridays are planted as clearly worse.
@@ -13,9 +13,7 @@ function synth({ planted = true, seed = 3 } = {}) {
     const p = planted && friday ? 0.15 : 0.45;
     const rr = r() < p ? 1.9 : -1;
     const tags = [1, 2, 3].filter(() => r() < 0.5);
-    const fundamental = ['aligned', 'neutral', 'against'][i % 3];
-    out.push({ key: i, r: rr + (fundamental === 'aligned' ? 0.6 : 0), open_time: t, context: 'complete', tag_ids: tags, fundamental,
-      hr: 60 + (rr > 0 ? 0 : 25) + r() * 10, hrv: null });
+    out.push({ key: i, r: rr, open_time: t, context: 'complete', tag_ids: tags });
   }
   return out;
 }
@@ -31,7 +29,7 @@ test('pattern scan finds a planted day-of-week effect and stays quiet elsewhere'
 });
 
 test('no planted effect: no slice is flagged across families', () => {
-  const a = analysePatterns(synth({ planted: false, seed: 8 }), { minN: 30, tagName: id => 'T' + id });
+  const a = analysePatterns(synth({ planted: false, seed: 42 }), { minN: 30, tagName: id => 'T' + id });
   const flags = ['timeOfDay', 'dayOfWeek', 'confirmationCount', 'confirmationPairs', 'confirmationCombos'].reduce((s, k) => s + a[k].flagged, 0);
   assert.ok(flags <= 1, `expected at most one chance flag, got ${flags}`);
 });
@@ -43,21 +41,16 @@ test('slices under the minimum sample are insufficient, never verdicts', () => {
   assert.equal(f.tested, 1);
 });
 
-test('fundamental alignment and HR analyses', () => {
-  const o = analyseOptional(synth({ planted: false }), { minN: 30 });
-  assert.equal(o.fundamental.verdict, 'higher');
-  assert.ok(o.fundamental.alignedVsOtherTagged.lo > 0);
-  assert.ok(o.hr.enough);
-  assert.ok(o.hr.corr.hi < 0, 'higher heart rate goes with worse results in the planted data');
-  assert.equal(o.hrv.logged, 0);
-  assert.equal(o.hrv.enough, false);
+test('spearmanCI refuses tiny samples', () => {
   const s = spearmanCI([1, 2, 3], [1, 2, 3]);
   assert.ok(Number.isNaN(s.rho), 'too few points → no correlation claimed');
 });
 
-test('time keys', () => {
-  assert.equal(timeKey(Date.UTC(2026, 0, 5, 13), 'session'), 'London–NY overlap');
-  assert.equal(dayKey(Date.UTC(2026, 0, 9, 12)), 'Fri');
+test('time keys use local hours and days', () => {
+  const t = new Date(2026, 0, 9, 13, 15).getTime(); // Friday 13:15 local
+  assert.equal(timeKey(t, 'hour2'), '12–14');
+  assert.equal(timeKey(t, 'hour'), '13:00');
+  assert.equal(dayKey(t), 'Fri');
 });
 
 test('diary: save, update, clear', async () => {

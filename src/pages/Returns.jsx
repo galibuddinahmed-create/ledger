@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowth, accountPeriodReturns } from '../../shared/growth.js';
 import { bootMeanCI } from '../../shared/stats.js';
 import { fR, fMoney, isNum, accountLabel, plural } from '../lib.js';
-import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain, VerdictBadge, ProgressBar } from '../components/ui.jsx';
+import { Tile, Tiles, Card, PageHead, Empty, ChartView, useColors, axis, legend, NumField, Inference, Certain, VerdictBadge, VerdictBanner, ProgressBar } from '../components/ui.jsx';
 
 const sp = (v, d = 1) => (isNum(v) ? (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(d) + '%' : '—');   // signed %
 const sr = (a, d = 1) => (a && isNum(a[0]) && isNum(a[1]) ? `${sp(a[0], d)} to ${sp(a[1], d)}` : '—');
@@ -72,44 +72,45 @@ export default function Returns({ m }) {
 
         {gr ? (
           <>
+            <VerdictBanner
+              tone={!m.rec.confirmed ? 'mid' : gr.year > 0 && gr.pGrowth >= 60 ? 'pos' : gr.year < 0 ? 'neg' : 'mid'}
+              title={`At ${p.riskPct}% risk & ${perWeek} trades/week, your typical pace is ${sp(gr.month, 1)}/month (${sp(gr.year, 0)}/year)`}
+              tag="inference"
+            >
+              Based on {plural(rs.length, 'trade')}, there is about a <b>{gr.pGrowth.toFixed(0)}% chance of a positive year</b>, though realistic yearly results span <b>{sr(gr.ranges.year, 0)}</b> because every ±0.1R per trade shifts yearly returns by ~{sp(per01, 0)} (and your true edge is still known within ±{halfR.toFixed(2)}R).
+              {!m.rec.confirmed && ' Because your edge is not confirmed yet, treat these numbers as illustrations rather than a forecast.'}
+            </VerdictBanner>
+
             <div className="hero-kpis cols-5">
               <div className="kpi kpi-accent">
-                <div className="l">Annual rate (CAGR)</div>
+                <div className="l">Typical yearly growth</div>
                 <div className={'v ' + tone(gr.year)}>{sp(gr.year, 0)}</div>
-                <div className="d">95% {sr(gr.ranges.year, 0)} · n={rs.length}</div>
+                <div className="d">likely {sr(gr.ranges.year, 0)} · {rs.length} trades</div>
               </div>
               <div className="kpi">
-                <div className="l">Chance of 1-yr growth</div>
+                <div className="l">Chance of a positive year</div>
                 <div className={'v ' + (gr.pGrowth >= 60 ? 'pos' : gr.pGrowth >= 45 ? 'mid' : 'neg')}>{gr.pGrowth.toFixed(0)}%</div>
                 <ProgressBar value={gr.pGrowth} max={100} tone={gr.pGrowth >= 60 ? 'pos' : gr.pGrowth >= 45 ? 'mid' : 'neg'} />
-                <div className="d">of plausible edges grow</div>
+                <div className="d">across realistic edges</div>
               </div>
               <div className="kpi">
-                <div className="l">Per month</div>
+                <div className="l">Typical monthly</div>
                 <div className={'v ' + tone(gr.month)}>{sp(gr.month, 1)}</div>
-                <div className="d">95% {sr(gr.ranges.month, 0)}</div>
+                <div className="d">likely {sr(gr.ranges.month, 0)}</div>
               </div>
               <div className="kpi">
-                <div className="l">Per week / decision</div>
+                <div className="l">Typical weekly</div>
                 <div className={'v ' + tone(gr.week)}>{sp(gr.week, 2)}</div>
-                <div className="d">{sp(gr.perTrade, 3)} / trade · 95% {sr(gr.ranges.perTrade, 3)}</div>
+                <div className="d">{sp(gr.perTrade, 3)} / trade · {perWeek} trades/wk</div>
               </div>
               <div className="kpi">
                 <div className="l">Time to double</div>
                 <div className="v">{span(gr.doubleWeeks)}</div>
                 <div className="d">
-                  {isFinite(gr.ranges.doubleWeeks[1]) ? `95% ${span(gr.ranges.doubleWeeks[0])}–${span(gr.ranges.doubleWeeks[1])}` : isFinite(gr.ranges.doubleWeeks[0]) ? `fastest ${span(gr.ranges.doubleWeeks[0])}` : 'not at this edge'}
+                  {isFinite(gr.ranges.doubleWeeks[1]) ? `likely ${span(gr.ranges.doubleWeeks[0])}–${span(gr.ranges.doubleWeeks[1])}` : isFinite(gr.ranges.doubleWeeks[0]) ? `fastest ${span(gr.ranges.doubleWeeks[0])}` : 'not at this pace'}
                 </div>
               </div>
             </div>
-
-            <Card title="What the compounding rates imply">
-              <div className="implic" style={{ marginTop: 0, paddingTop: 0, borderTop: 'none' }}>
-                At {p.riskPct}% per trade and {perWeek} decisions/week, history compounds to <b>{sp(gr.month, 1)}/month</b> and <b>{sp(gr.year, 0)}/year</b> <Certain />.
-                {' '}Every ±0.1R per decision changes yearly return by about <b>{sp(per01, 0)}</b>, and across {rs.length} decisions the true edge is only known within ±{halfR.toFixed(2)}R — which is why the 95% yearly range spans {sr(gr.ranges.year, 0)} ({gr.pGrowth.toFixed(0)}% positive) <Inference />.
-                {!m.rec.confirmed && ' Your edge is not confirmed yet, so treat these figures as illustrations of past trades, not a forecast.'}
-              </div>
-            </Card>
           </>
         ) : <Card><Empty>Needs 2+ decisions and a pace above zero.</Empty></Card>}
 
@@ -126,12 +127,12 @@ function Projection({ proj, capital, c, perWeek, rateWeeks, riskPct }) {
     const pts = [{ p5: 1, p25: 1, p50: 1, p75: 1, p95: 1 }, ...proj.fan];
     const ds = (key, extra) => ({ data: pts.map(x => x[key] * capital), pointRadius: 0, borderWidth: 0, tension: 0.2, ...extra });
     return { type: 'line', data: { labels: ['Start', ...proj.fan.map(x => `M${x.month}`)], datasets: [
-      ds('p5', { label: 'p5', fill: false }), ds('p95', { label: '90% of runs', fill: '-1', backgroundColor: c.gold + '24' }),
-      ds('p25', { label: 'p25', fill: false }), ds('p75', { label: '50% of runs', fill: '-1', backgroundColor: c.gold + '44' }),
-      ds('p50', { label: 'Median run', borderColor: c.gold, borderWidth: 2 }),
-      { label: 'Starting capital', data: pts.map(() => capital), borderColor: c.muted, borderWidth: 1, borderDash: [4, 4], pointRadius: 0 },
+      ds('p5', { label: 'p5', fill: false }), ds('p95', { label: 'Normal luck range (90%)', fill: '-1', backgroundColor: c.gold + '24' }),
+      ds('p25', { label: 'p25', fill: false }), ds('p75', { label: 'Typical zone (middle 50%)', fill: '-1', backgroundColor: c.gold + '44' }),
+      ds('p50', { label: 'Typical path', borderColor: c.gold, borderWidth: 2 }),
+      { label: 'Starting balance', data: pts.map(() => capital), borderColor: c.muted, borderWidth: 1, borderDash: [4, 4], pointRadius: 0 },
     ] }, options: { interaction: { mode: 'index', intersect: false },
-      plugins: { legend: { ...legend(c), labels: { ...legend(c).labels, filter: i => !['p5', 'p25', 'p75'].includes(i.text) } },
+      plugins: { legend: { ...legend(c), labels: { ...legend(c).labels, filter: i => !['p5', 'p25'].includes(i.text) } },
         tooltip: { filter: i => !['p5', 'p25'].includes(i.dataset.label), callbacks: { label: k => `${k.dataset.label}: ${money0(k.parsed.y)} (${sp((k.parsed.y / capital - 1) * 100)})` } } },
       scales: { x: axis(c, { grid: { display: false } }),
         y: axis(c, { type: 'logarithmic', ticks: { callback: v => {
@@ -141,30 +142,50 @@ function Projection({ proj, capital, c, perWeek, rateWeeks, riskPct }) {
   }, [proj, capital, c]);
   const year = proj.horizons.find(h => h.key === 'year');
   return (
-    <Card title="12-month simulation" sub={`${proj.sims.toLocaleString('en-US')} paths from ${money0(capital)} · ${proj.edgeUncertainty ? 'edge redrawn per run' : 'fixed edge'}`}>
+    <Card title="What could the next year look like?" sub={`${proj.sims.toLocaleString('en-US')} simulated years from ${money0(capital)} · ${proj.edgeUncertainty ? 'includes edge uncertainty' : 'fixed edge'}`}>
+      <div className="hero-kpis cols-4" style={{ marginBottom: 14 }}>
+        <div className="kpi">
+          <div className="l">Rough luck (1 in 20)</div>
+          <div className={'v ' + tone(year.p5)}>{money0(capital * (1 + year.p5 / 100))}</div>
+          <div className="d">{sp(year.p5, 0)} after 12 months</div>
+        </div>
+        <div className="kpi kpi-accent">
+          <div className="l">Typical year</div>
+          <div className={'v ' + tone(year.p50)}>{money0(capital * (1 + year.p50 / 100))}</div>
+          <div className="d">{sp(year.p50, 0)} after 12 months</div>
+        </div>
+        <div className="kpi">
+          <div className="l">Good luck (1 in 20)</div>
+          <div className={'v ' + tone(year.p95)}>{money0(capital * (1 + year.p95 / 100))}</div>
+          <div className="d">{sp(year.p95, 0)} after 12 months</div>
+        </div>
+        <div className="kpi">
+          <div className="l">Chance of ending up</div>
+          <div className={'v ' + (year.up >= 60 ? 'pos' : year.up >= 45 ? 'mid' : 'neg')}>{year.up.toFixed(0)}%</div>
+          <div className="d">double: {proj.pDouble.toFixed(0)}% · down &gt;10%: {proj.pDown10.toFixed(0)}%</div>
+        </div>
+      </div>
       <div className="grid2">
-        <div className="card inset"><div className="subhead">Account value month by month (log scale)</div><ChartView config={cfg} height={310} /></div>
+        <div className="card inset"><div className="subhead">Account balance month by month</div><ChartView config={cfg} height={300} /></div>
         <div className="card inset">
-          <div className="kv" style={{ gridTemplateColumns: '1fr auto', rowGap: 11 }}>
-            <div className="k">Median after a year</div><div className={tone(year.p50)}>{money0(capital * (1 + year.p50 / 100))} ({sp(year.p50, 0)})</div>
-            <div className="k">Middle 90% after a year</div><div>{money0(capital * (1 + year.p5 / 100))} – {money0(capital * (1 + year.p95 / 100))}</div>
-            <div className="k">Chance the year ends up</div><div className={year.up >= 50 ? 'pos' : 'neg'}>{year.up.toFixed(0)}%</div>
-            <div className="k">Chance to double within 1 yr</div><div>{proj.pDouble.toFixed(0)}%{proj.medianDoubleDays <= proj.days ? ` · median ${Math.round(proj.medianDoubleDays / 30.4)} mo` : ''}</div>
-            <div className="k">Chance down &gt;10% at 1 yr</div><div className={proj.pDown10 > 25 ? 'neg' : ''}>{proj.pDown10.toFixed(0)}%</div>
-          </div>
-          <div className="scroll" style={{ marginTop: 14 }}>
+          <div className="subhead" style={{ marginTop: 0 }}>Return range by timeframe</div>
+          <div className="scroll">
             <table>
-              <thead><tr><th>Horizon</th><th className="num">Median</th><th className="num">50% band</th><th className="num">Up</th></tr></thead>
+              <thead><tr><th>Timeframe</th><th className="num">Typical</th><th className="num">Middle half</th><th className="num">Chance up</th></tr></thead>
               <tbody>{proj.horizons.map(h => (
                 <tr key={h.key}><td>{h.label}</td><td className={'num ' + tone(h.p50)}>{sp(h.p50)}</td><td className="num">{sr([h.p25, h.p75])}</td><td className="num">{h.up.toFixed(0)}%</td></tr>
               ))}</tbody>
             </table>
           </div>
+          <div className="note" style={{ marginTop: 12 }}>
+            {proj.pDouble > 0 && <>Chance to double in 1 year: <b>{proj.pDouble.toFixed(0)}%</b>{proj.medianDoubleDays <= proj.days ? ` (typically ~${Math.round(proj.medianDoubleDays / 30.4)} months)` : ''}. </>}
+            Chance of finishing down more than 10%: <b className={proj.pDown10 > 25 ? 'neg' : ''}>{proj.pDown10.toFixed(0)}%</b>.
+          </div>
         </div>
       </div>
       <div className="implic">
-        Each run trades {perWeek} decisions/week at {riskPct}% risk{rateWeeks ? ' (pace also redrawn from history)' : ''},
-        {proj.edgeUncertainty ? ' redrawing a plausible edge first so the band reflects both luck and uncertainty' : ' treating history as exact'} <Inference />.
+        Each simulated year trades {perWeek} times/week at {riskPct}% risk{rateWeeks ? ' (with realistic pace variation)' : ''},
+        {proj.edgeUncertainty ? ' reflecting both good/bad luck and uncertainty in your true edge' : ' assuming your past average repeats exactly'} <Inference />.
       </div>
     </Card>
   );

@@ -1,7 +1,6 @@
 // What the AI is told: the rules every AI client is given, and the definition of each journal tool (its name,
 // description and inputs). The tools themselves are in journal-tools.js, which re-exports these, so the Claude
 // desktop connector and the built-in Ask AI panel describe and run exactly the same tools.
-import { SESSION_IDS, SESSION_LABEL } from './sessions.js';
 
 // Rules every AI client is given (connector instructions and panel system prompt).
 export const AI_RULES = `You are analysing a personal trade journal (momentum trading on timeframes from M5 to monthly, multi-timeframe technical analysis, several prop and personal accounts combined).
@@ -29,7 +28,6 @@ export const FILTER_SCHEMA = {
     timeframes: { type: 'array', items: { type: 'string' }, description: 'Entry timeframes, e.g. M3, M5, M15, H1' },
     from: { type: 'string', description: 'Start date YYYY-MM-DD (by open time)' },
     to: { type: 'string', description: 'End date YYYY-MM-DD inclusive' },
-    sessions: { type: 'array', items: { type: 'string', enum: SESSION_IDS.map(id => SESSION_LABEL[id]) }, description: 'Market sessions the trade opened in, each on its own city\'s clock: Asia (Tokyo 09:00 until London opens), London (08:00-17:00 London time before New York opens), London-NY overlap, New York (08:00-17:00 New York time after London closes), Late (after NY)' },
     hour_from: { type: 'integer', minimum: 0, maximum: 23, description: 'Opened at or after this hour of the journal computer\'s clock' },
     hour_to: { type: 'integer', minimum: 1, maximum: 24, description: 'Opened before this hour of the journal computer\'s clock; below hour_from wraps past midnight' },
     last_n_decisions: { type: 'integer', description: 'Keep only the most recent N trade decisions (after the other filters)' },
@@ -56,13 +54,12 @@ export const TOOL_DEFS = [
       account_b: { type: 'string', description: 'Same-ideas comparison: second account' } }, additionalProperties: false } },
   { name: 'get_execution', description: 'Answer "How is my execution?": exit efficiency, heat taken by winners, losers that were +1R first, manual exits vs holding to plan, expectancy by exit type, risk on plan, rules followed vs broken with the discipline cost. Counted per fill.', input_schema: filterOnly },
   { name: 'get_pattern_scan', description: 'Phase 3 pattern scan (verification only): expectancy by time of day, day of week, number of confirmations, confirmation pairs and exact combinations. Each slice has n, a 95% range and a Bonferroni-adjusted range across its family, plus whether it differs from the rest after adjustment. Report a slice as different only if differs_from_rest is "better" or "worse".',
-    input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA, time_mode: { type: 'string', enum: ['hour2', 'session', 'hour'], description: '2-hour local blocks (default), market sessions (each on its own city\'s clock), or hourly' } }, additionalProperties: false } },
-  { name: 'get_comparison', description: 'Compare results side by side by market session (each on its own city\'s clock, so daylight saving is followed), time of day (2-hour blocks or hourly, on the journal computer\'s clock) or day of week: per group the decisions and their share, win rate and expectancy with 95% ranges, profit factor, net R, average win and loss, max drawdown, longest losing streak, and whether it differs from the rest after a Bonferroni adjustment. Optionally a head-to-head of two groups: the difference in expectancy with its 95% range. Report a group as different only if differs_from_rest is "better" or "worse".',
+    input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA, time_mode: { type: 'string', enum: ['hour2', 'hour'], description: '2-hour local blocks (default), or hourly' } }, additionalProperties: false } },
+  { name: 'get_comparison', description: 'Compare results side by side by time of day (2-hour blocks or hourly, on the journal computer\'s clock) or day of week: per group the decisions and their share, win rate and expectancy with 95% ranges, profit factor, net R, average win and loss, max drawdown, longest losing streak, and whether it differs from the rest after a Bonferroni adjustment. Optionally a head-to-head of two groups: the difference in expectancy with its 95% range. Report a group as different only if differs_from_rest is "better" or "worse".',
     input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA,
-      by: { type: 'string', enum: ['session', 'hour2', 'hour', 'day'], description: 'Grouping. Default session' },
-      a: { type: 'string', description: 'Head-to-head: first group, as named in the groups list (e.g. "London", "14–16", "Tue")' },
+      by: { type: 'string', enum: ['hour2', 'hour', 'day'], description: 'Grouping. Default hour2' },
+      a: { type: 'string', description: 'Head-to-head: first group, as named in the groups list (e.g. "10–12", "14–16", "Tue")' },
       b: { type: 'string', description: 'Head-to-head: second group' } }, additionalProperties: false } },
-  { name: 'get_fundamental_and_physiology', description: 'Optional analyses: whether the confidence score (1-10) given at entry predicts results (rank correlation with R and its range, expectancy for low 1-4, medium 5-7 and high 8-10), expectancy of fundamentally aligned vs neutral/against trades with the difference and its 95% range (to judge whether raising size on aligned trades is supported), and heart rate / HRV vs results (thirds of the reading and a rank correlation with its range), only when enough trades carry a reading.', input_schema: filterOnly },
   { name: 'get_returns', description: 'Answer "How fast does my account compound?": growth per decision, week, month and year (CAGR) and time to double at a risk per trade and pace of trading, each with a 95% range; a one-year projection (median, middle 50% and 90%, chance up after 1 week, 1/3/6 months and 1 year, chance to double, chance of being down over 10%) in which every run first redraws the edge itself; actual returns per week, month or year at that risk; and each account\'s real % per period against its balance at each entry. Defaults: the recommended risk and the pace of the history.',
     input_schema: { type: 'object', properties: { filters: FILTER_SCHEMA,
       risk_pct: { type: 'number', description: 'Risk per trade in %. Default: the recommended risk per trade' },

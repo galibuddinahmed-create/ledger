@@ -1,13 +1,14 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { mean, quantile, bootMeanCI, sum } from '../../shared/stats.js';
 import { ideasByAccount, riskOf, stopsToR } from '../../shared/decisions.js';
 import { fR, fPct, fRange, cls, accountLabel, plural, isNum, EXIT_LABEL } from '../lib.js';
-import { Card, PageHead, Empty, ChartView, useColors, axis, legend, Inference, Certain, VerdictBadge, MiniCI, ProgressBar } from '../components/ui.jsx';
+import { Card, PageHead, Empty, ChartView, useColors, axis, legend, Inference, Certain, VerdictBadge, VerdictBanner, MiniCI, ProgressBar } from '../components/ui.jsx';
 
 const ci = (rs, seed) => (rs.length >= 2 ? bootMeanCI(rs, { B: 2000, seed }) : [NaN, NaN]);
 
 export default function Execution({ m, setPage }) {
   const c = useColors();
+  const [scatterTab, setScatterTab] = useState('mfe');
   const minN = m.settings.minSample;
   const T = m.withR; // fills: execution happens per account
 
@@ -52,8 +53,38 @@ export default function Execution({ m, setPage }) {
       { label: 'Losers', data: pts.filter(t => t.r_multiple <= 0).map(t => ({ x: stopsToR(t, t.mfe_r), y: t.r_multiple })), backgroundColor: c.neg, pointRadius: 3.5, pointStyle: 'rectRot' },
       { label: 'Perfect exit', data: [{ x: 0, y: 0 }, { x: mx, y: mx }], borderColor: c.muted, borderDash: [4, 4], borderWidth: 1, pointRadius: 0, showLine: true },
     ] }, options: { plugins: { legend: legend(c), tooltip: { callbacks: { label: k => `${k.dataset.label}: best +${k.parsed.x.toFixed(2)}R → closed ${fR(k.parsed.y)}` } } },
-      scales: { x: axis(c, { type: 'linear', min: 0, title: 'Best point reached, MFE (R)' }), y: axis(c, { title: 'Result (R)' }) } } };
+      scales: { x: axis(c, { type: 'linear', min: 0, title: 'Best profit reached (R)' }), y: axis(c, { title: 'Closed result (R)' }) } } };
   }, [T, c]);
+
+  const heatScatter = useMemo(() => {
+    const pts = x.wins.filter(t => t.mae_r != null);
+    if (!pts.length) return null;
+    const maxY = Math.max(1, ...pts.map(t => t.r_multiple)) * 1.08;
+    const datasets = [
+      { label: 'Winning trades', data: pts.map(t => ({ x: Math.abs(t.mae_r), y: t.r_multiple })), backgroundColor: c.pos, pointRadius: 3.8 },
+    ];
+    if (isNum(x.heat90)) {
+      datasets.push({
+        label: `90% of winners stayed inside ${x.heat90.toFixed(2)}× stop`,
+        data: [{ x: x.heat90, y: 0 }, { x: x.heat90, y: maxY }],
+        borderColor: c.gold, borderDash: [5, 4], borderWidth: 1.8, pointRadius: 0, showLine: true,
+      });
+    }
+    return {
+      type: 'scatter',
+      data: { datasets },
+      options: {
+        plugins: {
+          legend: legend(c),
+          tooltip: { callbacks: { label: k => `${k.dataset.label}: pulled back −${k.parsed.x.toFixed(2)} stop → closed ${fR(k.parsed.y)}` } },
+        },
+        scales: {
+          x: axis(c, { type: 'linear', min: 0, title: 'Worst pullback before winning (fraction of stop)' }),
+          y: axis(c, { min: 0, title: 'Winning result (R)' }),
+        },
+      },
+    };
+  }, [x.wins, x.heat90, c]);
 
   if (!T.length) {
     return (
@@ -71,56 +102,77 @@ export default function Execution({ m, setPage }) {
     ? { cls: 'muted', label: `Insufficient data (${x.planned.length}/${minN} planned)` }
     : { cls: onPlanPct >= 80 ? 'pos' : onPlanPct >= 60 ? 'mid' : 'neg', label: `${fPct(onPlanPct, 0)} risk on plan` };
 
+  const bannerTone = (x.planned.length >= minN && onPlanPct < 60) || (isNum(disciplineCost) && disciplineCost >= 2)
+    ? 'neg'
+    : (x.planned.length >= minN && onPlanPct >= 80 && (!isNum(disciplineCost) || disciplineCost <= 0.5))
+      ? 'pos'
+      : 'mid';
+  const bannerTitle = x.planned.length >= minN
+    ? `${fPct(onPlanPct, 0)} of trades were sized on plan${x.eff.length ? ` · winners kept ${fPct(x.effMean, 0)} of their best move` : ''}`
+    : x.eff.length
+      ? `Winners kept ${fPct(x.effMean, 0)} of their best profit on average`
+      : `Execution snapshot across ${plural(T.length, 'fill')}`;
+
   return (
     <>
       <PageHead title="How is my execution?" right={<VerdictBadge cls={verdictBadge.cls} label={verdictBadge.label} tag="certain" />}>
-        Whether trades are executed as planned: how much of each move you capture, winner heat, size accuracy, fill costs, and what breaking rules costs. Counted per fill across {plural(T.length, 'fill')}.
+        Are you trading your plan cleanly? Track sizing accuracy, how much profit winners keep, how close winners come to your stop, early exits, and real fill costs across {plural(T.length, 'fill')}.
       </PageHead>
 
       <div className="stack">
+        <VerdictBanner tone={bannerTone} title={bannerTitle} tag="certain">
+          {x.gave.length > 0 && <><b>{x.gave.length}</b> trades were up at least +1 stop before turning red (giving back <b>{fR(x.gaveBack, 1)}</b>). </>}
+          {isNum(x.heat90) && <>90% of your winners never pulled back closer than <b>{x.heat90.toFixed(2)}× stop</b> before working. </>}
+          {x.manualDone.length > 0 && <>Closing early on {plural(x.manualDone.length, 'manual exit')} averaged <b>{fR(x.manualR)}</b> vs <b>{fR(x.heldR)}</b> if held ({x.diffMean >= 0 ? 'added' : 'cost'} <b>{Math.abs(x.diffMean).toFixed(2)}R</b>/trade).</>}
+          {x.gave.length === 0 && !isNum(x.heat90) && x.manualDone.length === 0 && <>Detailed heat, best-point, and early-exit metrics appear automatically on trades recorded by the MT5 bridge.</>}
+        </VerdictBanner>
+
         <div className="hero-kpis cols-5">
           <div className="kpi kpi-accent">
             <div className="l">Risk on plan (±10%)</div>
             <div className={'v ' + (x.over ? 'warn' : '')}>{x.planned.length ? fPct(onPlanPct, 0) : '—'}</div>
             <ProgressBar value={x.onPlan} max={x.planned.length || 1} tone={!x.planned.length ? 'muted' : onPlanPct >= 80 ? 'pos' : 'mid'} />
-            <div className="d">{plural(x.over, 'trade')} oversized · n={x.planned.length}</div>
+            <div className="d">{plural(x.over, 'trade')} oversized · {x.planned.length} planned</div>
           </div>
-          <div className="kpi">
-            <div className="l">Exit efficiency</div>
+          <div className="kpi" title="Share of each winner's peak profit that you actually banked">
+            <div className="l">Profit kept (winners)</div>
             <div className="v">{fPct(x.effMean, 0)}</div>
-            <div className="d">95% {fPct(x.effCI[0], 0)}–{fPct(x.effCI[1], 0)} · n={x.eff.length}</div>
+            <div className="d">likely {fPct(x.effCI[0], 0)}–{fPct(x.effCI[1], 0)} · {x.eff.length} wins</div>
           </div>
-          <div className="kpi">
-            <div className="l">Winner heat (90th pct)</div>
+          <div className="kpi" title="9 out of 10 winning trades never came closer to your stop than this">
+            <div className="l">Stop room (90% of wins)</div>
             <div className="v">{isNum(x.heat90) ? '−' + x.heat90.toFixed(2) + ' stop' : '—'}</div>
-            <div className="d">90% stayed inside this · n={x.heatN}</div>
+            <div className="d">90% stayed inside this · {x.heatN} wins</div>
           </div>
-          <div className="kpi">
-            <div className="l">Losers up ≥ 1 stop</div>
+          <div className="kpi" title="Losing trades that were at least +1 stop in profit at some point">
+            <div className="l">Winners that turned red</div>
             <div className={'v ' + (x.gave.length ? 'neg' : '')}>{x.gave.length}</div>
             <div className="d">{x.losses.length ? (x.gave.length / x.losses.length * 100).toFixed(0) : 0}% of losers · {fR(x.gaveBack, 1)} back</div>
           </div>
-          <div className="kpi">
-            <div className="l">Manual vs holding</div>
+          <div className="kpi" title="Difference between closing early manually vs letting your stop/target play out">
+            <div className="l">Early exits vs holding</div>
             <div className={'v ' + cls(x.diffMean)}>{fR(x.diffMean)}</div>
             <MiniCI exp={x.diffMean} lo={x.diffCI[0]} hi={x.diffCI[1]} />
             <div className="d">
-              n={x.manualDone.length}{x.manual.length > x.manualDone.length ? ` (+${x.manual.length - x.manualDone.length} tracking)` : ''} · 95% {fRange(...x.diffCI)}
+              {x.manualDone.length} exits{x.manual.length > x.manualDone.length ? ` (+${x.manual.length - x.manualDone.length} tracking)` : ''} · likely {fRange(...x.diffCI)}
             </div>
           </div>
         </div>
 
-        <Card title="Execution summary" sub={`${plural(T.length, 'fill')} with R`}>
-          <div className="implic" style={{ marginTop: 0, paddingTop: 0, borderTop: 'none' }}>
-            {x.eff.length > 0 && <>Winners captured on average <b>{fPct(x.effMean, 0)}</b> of their best point (n={x.eff.length}) <Certain />. </>}
-            {x.gave.length > 0 && <><b>{x.gave.length}</b> trades reached +1 stop in profit and still closed red, giving back <b>{fR(x.gaveBack, 1)}</b> total. </>}
-            {isNum(x.heat90) && <>90% of winners stayed within <b>{x.heat90.toFixed(2)}× stop</b> of adverse excursion before working <Inference />. </>}
-            {x.manualDone.length > 0 && <>On {plural(x.manualDone.length, 'manual exit')} you averaged <b>{fR(x.manualR)}</b> vs <b>{fR(x.heldR)}</b> held to plan ({x.diffMean >= 0 ? 'added' : 'cost'} <b>{Math.abs(x.diffMean).toFixed(2)}R</b>/exit{x.manualDone.length < minN ? <> — under {minN}, treat as <Inference /></> : ''}).</>}
-          </div>
-        </Card>
-
         <div className="grid2">
-          <Card title="Best point reached vs result" sub="the diagonal is a perfect exit">{scatter ? <ChartView config={scatter} height={360} /> : <Empty>MFE comes from the EA; imported trades don't have it.</Empty>}</Card>
+          <Card
+            title={scatterTab === 'mfe' ? 'Profit kept vs best point' : 'Stop-loss room on winners'}
+            sub={(
+              <div className="seg sm">
+                <button className={scatterTab === 'mfe' ? 'on' : ''} onClick={() => setScatterTab('mfe')}>Profit kept</button>
+                <button className={scatterTab === 'heat' ? 'on' : ''} onClick={() => setScatterTab('heat')}>Winner heat</button>
+              </div>
+            )}
+          >
+            {scatterTab === 'mfe'
+              ? (scatter ? <ChartView config={scatter} height={360} /> : <Empty>Peak-profit tracking comes from the EA; imported trades don't have it.</Empty>)
+              : (heatScatter ? <ChartView config={heatScatter} height={360} /> : <Empty>Winner pullback (MAE) comes from the EA; imported trades don't have it.</Empty>)}
+          </Card>
           <div className="stack">
             <Card title="Expectancy by exit type">
               <table><thead><tr><th>Exit</th><th className="num">Fills</th><th className="num">Expectancy</th><th className="num">95% range</th></tr></thead>

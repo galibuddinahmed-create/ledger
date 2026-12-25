@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import Chart from 'chart.js/auto';
 import { fR, isNum, api, fileToShot, shotUrl } from '../lib.js';
-import { SESSION_HELP, sessionTimes, clockFilterText } from '../../shared/sessions.js';
+import { HOUR_PRESETS, clockFilterText } from '../../shared/sessions.js';
 
 // ---------- theme colours for charts ----------
 export function useColors() {
@@ -196,24 +196,24 @@ export function PickOne({ label, options, value, onChange, title }) {
   );
 }
 
-// ---------- when in the day a trade opened: market sessions (on their own clocks) and hours (this computer's) ----------
+// ---------- when in the day a trade opened (local hours on this computer's clock) ----------
 const hh = h => `${String(h).padStart(2, '0')}:00`;
-export function ClockFilter({ value, onChange, now }) {
+export function ClockFilter({ value, onChange }) {
   const [open, setOpen, ref] = usePopup();
-  const on = value.sessions.length > 0 || value.hourFrom !== '' || value.hourTo !== '';
-  const toggle = id => onChange({ sessions: value.sessions.includes(id) ? value.sessions.filter(x => x !== id) : [...value.sessions, id] });
+  const on = value.hourFrom !== '' || value.hourTo !== '';
   return (
     <div className="fsel" ref={ref}>
-      <button className={on ? 'set' : ''} title="Market sessions and hours of the day the trade opened in" onClick={() => setOpen(!open)}>{clockFilterText(value) || 'Time of day'} ▾</button>
+      <button className={on ? 'set' : ''} title="Hours of the day the trade opened in (your local clock)" onClick={() => setOpen(!open)}>{clockFilterText(value) || 'Hours'} ▾</button>
       {open && (
         <div className="fsel-pop clock-pop">
-          <div className="pop-head">Sessions <span>your time today</span></div>
-          {sessionTimes(now).map(x => (
-            <label key={x.id} title={SESSION_HELP[x.id]}>
-              <input type="checkbox" checked={value.sessions.includes(x.id)} onChange={() => toggle(x.id)} />{x.label}<span className="pop-time">{x.from}–{x.to}</span>
-            </label>
-          ))}
-          <div className="pop-head">Hours <span>your time</span></div>
+          <div className="pop-head">Quick windows <span>your time</span></div>
+          {HOUR_PRESETS.map(p => {
+            const active = value.hourFrom === p.hourFrom && value.hourTo === p.hourTo;
+            return (
+              <button key={p.label} className={'pop-item' + (active ? ' on' : '')} onClick={() => { onChange({ hourFrom: p.hourFrom, hourTo: p.hourTo }); setOpen(false); }}>{p.label}</button>
+            );
+          })}
+          <div className="pop-head">Custom hours <span>your time</span></div>
           <div className="pop-hours">
             <select value={value.hourFrom} onChange={e => onChange({ hourFrom: e.target.value })}>
               <option value="">any</option>{Array.from({ length: 24 }, (_, h) => <option key={h} value={String(h)}>{hh(h)}</option>)}
@@ -223,9 +223,40 @@ export function ClockFilter({ value, onChange, now }) {
               <option value="">any</option>{Array.from({ length: 24 }, (_, h) => <option key={h} value={String(h + 1)}>{hh(h + 1)}</option>)}
             </select>
           </div>
-          {on && <button className="link" onClick={() => onChange({ sessions: [], hourFrom: '', hourTo: '' })}>clear</button>}
+          {on && <button className="link" onClick={() => onChange({ hourFrom: '', hourTo: '' })}>clear</button>}
         </div>
       )}
+    </div>
+  );
+}
+
+// ---------- plain-English takeaway banner (green / amber / red / neutral) ----------
+export function VerdictBanner({ tone = 'muted', title, tag, children }) {
+  return (
+    <div className={'verdict-banner ' + tone}>
+      <span className="vb-dot" />
+      <div className="vb-body">
+        <div className="vb-head">
+          <b>{title}</b>
+          {tag === 'certain' && <Certain />}
+          {tag === 'inference' && <Inference />}
+        </div>
+        {children && <div className="vb-text">{children}</div>}
+      </div>
+    </div>
+  );
+}
+
+// ---------- visual win-rate vs break-even meter ----------
+export function BreakEvenBar({ winRate, breakEven }) {
+  if (!isNum(winRate) || !isNum(breakEven)) return null;
+  const w = Math.max(0, Math.min(100, winRate));
+  const be = Math.max(0, Math.min(100, breakEven));
+  const above = w >= be;
+  return (
+    <div className="be-bar" title={`Win rate ${w.toFixed(1)}% vs break-even ${be.toFixed(1)}%`}>
+      <div className={'be-fill ' + (above ? 'pos' : 'neg')} style={{ width: `${w}%` }} />
+      <div className="be-mark" style={{ left: `${be}%` }} title={`Break-even: ${be.toFixed(0)}%`} />
     </div>
   );
 }

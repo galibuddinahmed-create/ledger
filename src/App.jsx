@@ -13,7 +13,6 @@ import Import from './pages/Import.jsx';
 import Settings from './pages/Settings.jsx';
 import AskAI from './pages/AskAI.jsx';
 import Patterns from './pages/Patterns.jsx';
-import Optional from './pages/Optional.jsx';
 import Returns from './pages/Returns.jsx';
 import Ruin from './pages/Ruin.jsx';
 import Rejected from './pages/Rejected.jsx';
@@ -33,10 +32,9 @@ const PAGES = [
   { id: 'normality', label: 'Is my curve normal?', num: '4', group: 'The four questions' },
   { id: 'returns', label: 'Returns & compounding', group: 'Deeper analysis' },
   { id: 'ruin', label: 'Risk of ruin & drawdown', group: 'Deeper analysis' },
-  { id: 'compare', label: 'Compare sessions & times', group: 'Deeper analysis' },
+  { id: 'compare', label: 'Best times & days', group: 'Deeper analysis' },
   { id: 'costs', label: 'Trading costs', group: 'Deeper analysis' },
   { id: 'patterns', label: 'Pattern scan', group: 'Deeper analysis' },
-  { id: 'optional', label: 'Confidence & fundamentals', group: 'Deeper analysis' },
   { id: 'ask', label: 'Ask AI', group: 'Deeper analysis' },
   { id: 'review', label: 'Trade review & diary', group: 'Trades' },
   { id: 'rejected', label: 'Rejected trades', group: 'Trades' },
@@ -44,7 +42,7 @@ const PAGES = [
   { id: 'import', label: 'Import history', group: 'Trades' },
   { id: 'settings', label: 'Settings', group: 'App' },
 ];
-const FILTERED_PAGES = ['overview', 'edge', 'execution', 'normality', 'review', 'compare', 'costs', 'patterns', 'optional', 'returns', 'ruin'];
+const FILTERED_PAGES = ['overview', 'edge', 'execution', 'normality', 'review', 'compare', 'costs', 'patterns', 'returns', 'ruin'];
 
 const shortName = n => String(n || '').replace(/\s*(MetaTrader 5|MT5 Terminal|MT5)$/i, '');
 
@@ -173,7 +171,7 @@ export default function App() {
     : (filter.lastN === 0 && activePreset === 'month') ? 'month'
     : (filter.lastN === 0 && activePreset === '3m') ? '3m'
     : (filter.lastN === 0 && !filter.from && !filter.to) ? 'all' : '';
-  const advancedCount = [filter.accounts, filter.markets, filter.symbols, filter.setups, filter.tags, filter.timeframes, filter.sessions]
+  const advancedCount = [filter.accounts, filter.markets, filter.symbols, filter.setups, filter.tags, filter.timeframes]
     .filter(a => a.length > 0).length + ((filter.hourFrom !== '' || filter.hourTo !== '') ? 1 : 0)
     + ((filter.from || filter.to) && quickMode !== 'month' && quickMode !== '3m' ? 1 : 0);
   const filterParts = [];
@@ -183,7 +181,7 @@ export default function App() {
   if (filter.setups.length) filterParts.push(`${filter.setups.length} setup`);
   if (filter.tags.length) filterParts.push(`${filter.tags.length} tag`);
   if (filter.timeframes.length) filterParts.push(filter.timeframes.join('/'));
-  if (filter.sessions.length || filter.hourFrom !== '' || filter.hourTo !== '') filterParts.push('time');
+  if (filter.hourFrom !== '' || filter.hourTo !== '') filterParts.push('hours');
   if ((filter.from || filter.to) && quickMode !== 'month' && quickMode !== '3m') filterParts.push(`${filter.from || '…'}–${filter.to || 'now'}`);
 
   // a prompt waits until the trade data it describes has reached the screen
@@ -273,7 +271,6 @@ export default function App() {
           {page === 'compare' && <Compare {...props} />}
           {page === 'costs' && <Costs {...props} />}
           {page === 'patterns' && <Patterns {...props} />}
-          {page === 'optional' && <Optional {...props} />}
           {page === 'returns' && <Returns {...props} />}
           {page === 'ruin' && <Ruin {...props} />}
           {page === 'rejected' && <Rejected {...props} />}

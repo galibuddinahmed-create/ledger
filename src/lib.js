@@ -35,8 +35,6 @@ export const fDuration = ms => {
 export const fPrice = (v, digits) => (isNum(v) ? v.toFixed(isNum(digits) ? digits : (Math.abs(v) < 20 ? 5 : 2)) : '—');
 export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 export const EXIT_LABEL = { stop: 'Stop', target: 'Target', manual: 'Manual', stopout: 'Stop-out' };
-// Confidence score chips (1 = low, 10 = high), for the entry prompt and trade review.
-export const CONFIDENCE_OPTIONS = Array.from({ length: 10 }, (_, i) => ({ value: i + 1, label: String(i + 1) }));
 
 export function accountLabel(a) {
   if (!a) return '—';
@@ -44,9 +42,9 @@ export function accountLabel(a) {
 }
 
 // ---------- filters ----------
-// sessions / hourFrom / hourTo: when in the day a trade opened (sessions on their markets' clocks, hours on this
-// computer's). lastN: only the most recent N decisions that pass the other filters (0 = all).
-export const EMPTY_FILTER = { accounts: [], markets: [], symbols: [], setups: [], tags: [], timeframes: [], sessions: [], hourFrom: '', hourTo: '', from: '', to: '', lastN: 0 };
+// hourFrom / hourTo: when in the day a trade opened (hours on this computer's local clock).
+// lastN: only the most recent N decisions that pass the other filters (0 = all).
+export const EMPTY_FILTER = { accounts: [], markets: [], symbols: [], setups: [], tags: [], timeframes: [], hourFrom: '', hourTo: '', from: '', to: '', lastN: 0 };
 
 export function filterActive(f) {
   return Object.entries(f).some(([k, v]) => (Array.isArray(v) ? v.length : !!v));

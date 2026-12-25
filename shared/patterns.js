@@ -1,10 +1,9 @@
-// Phase 3: pattern scan (verification only) and the optional analyses.
+// Phase 3: pattern scan (verification only).
 // Same rules as the edge section: every slice shows n and a 95% range, slices under the minimum sample
 // are flagged, and nothing is called an edge unless its interval excludes zero. Because many slices are
 // tested at once, each family also gets Bonferroni-adjusted intervals (95% overall across the family),
 // and a slice is only said to differ from the rest of the trades when its adjusted difference interval excludes zero.
 import { mean, rng, quantile } from './stats.js';
-import { SESSION_IDS, SESSION_LABEL, sessionOf } from './sessions.js';
 
 const sq = (s, p) => { const pos = (s.length - 1) * p, lo = Math.floor(pos), hi = Math.ceil(pos); return s[lo] + (s[hi] - s[lo]) * (pos - lo); };
 
@@ -62,16 +61,14 @@ export function scanFamily(items, keysOf, rOf, { minN = 30, seed = 1, B = 3000, 
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const dayKey = ms => DAYS[(new Date(ms).getDay() + 6) % 7];
 
-// Sessions follow each market's own clock (shared/sessions.js); hours are this computer's clock.
+// Hours are on this computer's local clock.
 export function timeKey(ms, mode = 'hour2') {
-  if (mode === 'session') return SESSION_LABEL[sessionOf(ms)];
   const h = new Date(ms).getHours();
   if (mode === 'hour') return `${String(h).padStart(2, '0')}:00`;
   const b = h - (h % 2);
   return `${String(b).padStart(2, '0')}–${String(b + 2).padStart(2, '0')}`;
 }
 export function timeOrder(mode = 'hour2') {
-  if (mode === 'session') return SESSION_IDS.map(id => SESSION_LABEL[id]);
   if (mode === 'hour') return Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`);
   return Array.from({ length: 12 }, (_, i) => `${String(i * 2).padStart(2, '0')}–${String(i * 2 + 2).padStart(2, '0')}`);
 }
@@ -145,44 +142,5 @@ export function analysePatterns(decisions, { minN = 30, tagName = id => id, time
     confirmationCount: scanFamily(ctx, d => countKey(d.tag_ids), d => d.r, { ...o, seed: 103, order: COUNT_ORDER }),
     confirmationPairs: scanFamily(ctx, d => pairKeys(d.tag_ids, tagName), d => d.r, { ...o, seed: 104 }),
     confirmationCombos: scanFamily(ctx, d => comboKey(d.tag_ids, tagName), d => d.r, { ...o, seed: 105 }),
-  };
-}
-
-export const FUND_ORDER = ['aligned', 'neutral', 'against', 'not tagged'];
-export const CONF_BANDS = ['low', 'medium', 'high'];
-export const CONF_BAND_LABEL = { low: 'low (1–4)', medium: 'medium (5–7)', high: 'high (8–10)' };
-export const confidenceBand = c => (c <= 4 ? 'low' : c <= 7 ? 'medium' : 'high');
-export function analyseOptional(decisions, { minN = 30 } = {}) {
-  const ctx = decisions.filter(d => d.context === 'complete');
-  const fundKey = d => d.fundamental || 'not tagged';
-  const aligned = ctx.filter(d => d.fundamental === 'aligned').map(d => d.r);
-  const tagged = ctx.filter(d => d.fundamental);
-  const others = ctx.filter(d => d.fundamental && d.fundamental !== 'aligned').map(d => d.r);
-  const notAligned = ctx.filter(d => d.fundamental !== 'aligned').map(d => d.r);
-  const vsTagged = compareGroups(aligned, others, { seed: 21 });
-  const vsAll = compareGroups(aligned, notAligned, { seed: 22 });
-  const enough = aligned.length >= minN && others.length >= minN;
-  const physio = field => {
-    const logged = decisions.filter(d => Number.isFinite(d[field]));
-    const t = terciles(logged, d => d[field]);
-    const corr = spearmanCI(logged.map(d => d[field]), logged.map(d => d.r));
-    return { logged: logged.length, enough: logged.length >= minN, cuts: t.cuts, corr,
-      thirds: logged.length >= minN ? scanFamily(logged, t.key, d => d.r, { minN: Math.max(5, Math.floor(minN / 3)), seed: field === 'hr' ? 31 : 32, order: ['low', 'middle', 'high'] }) : null };
-  };
-  // Confidence score given at entry (1–10): rank correlation with R, and expectancy in fixed bands so a band
-  // means the same thing as the journal grows. Like fundamentals, it should earn more before it sizes anything up.
-  const scored = decisions.filter(d => Number.isFinite(d.confidence));
-  const confCorr = spearmanCI(scored.map(d => d.confidence), scored.map(d => d.r), { seed: 33 });
-  return {
-    confidence: { logged: scored.length, enough: scored.length >= minN, corr: confCorr,
-      bands: scored.length >= minN ? scanFamily(scored, d => confidenceBand(d.confidence), d => d.r, { minN, seed: 34, order: CONF_BANDS }) : null,
-      verdict: scored.length < minN ? 'insufficient' : confCorr.lo > 0 ? 'higher' : confCorr.hi < 0 ? 'lower' : 'unclear' },
-    fundamental: {
-      tagged: tagged.length, contextRich: ctx.length,
-      groups: scanFamily(ctx, fundKey, d => d.r, { minN, seed: 20, order: FUND_ORDER }),
-      alignedVsOtherTagged: vsTagged, alignedVsAllOthers: vsAll, enough,
-      verdict: !enough ? 'insufficient' : vsTagged.lo > 0 ? 'higher' : vsTagged.hi < 0 ? 'lower' : 'unclear',
-    },
-    hr: physio('hr'), hrv: physio('hrv'),
   };
 }
