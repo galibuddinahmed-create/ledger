@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Tray, Menu, ipcMain, dialog, Notification, nativeImage, protocol, shell, net, clipboard, powerSaveBlocker } from 'electron';
+import { app, BrowserWindow, Tray, Menu, ipcMain, dialog, Notification, nativeImage, protocol, shell, net, clipboard, powerSaveBlocker, safeStorage } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -8,6 +8,8 @@ import { Ingestor } from './ingest.js';
 import { startCaptures } from './ses-capture.js';
 import { removeOriginal } from './ses-cleanup.js';
 import { runAutoBackup, autoBackupStatus, backupsDir, restoreNewestCopy } from './auto-backup.js';
+import { createElectronDriveAuth } from './drive-auth.js';
+import { runDriveBackup, readDriveState, driveFolderUrl, isDriveBackupDue } from './drive-backup.js';
 import { openLog, captureConsole } from './log.js';
 import { captureAllPages, smokeTest, fakeAi } from './dev-aids.js';
 import { BridgeWatcher, defaultBridgeDir } from './watcher.js';
@@ -47,7 +49,7 @@ console.log(`[app] Ledger ${app.getVersion()} starting${app.isPackaged ? '' : ' 
 process.on('uncaughtException', e => console.error('[app] unexpected error', e));
 process.on('unhandledRejection', e => console.error('[app] unexpected error (promise)', e));
 
-let store, ingestor, watcher, alertsWatchers = [], calendarWatcher, win, tray, ai, quitting = false;
+let store, ingestor, watcher, alertsWatchers = [], calendarWatcher, win, tray, ai, driveAuth, quitting = false;
 const resourcePath = (...p) => (app.isPackaged ? path.join(process.resourcesPath, ...p) : path.join(__dirname, '..', ...p));
 const iconPath = () => (app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '..', 'build', 'icon.png'));
 
@@ -302,6 +304,77 @@ function startConnectorWatch() {
   if (process.env.LEDGER_DATA_DIR || !store.getSettings().aiConnector) return; // never from sandbox runs
   stopKeeping = keepConnector({ entry: connectorEntry, isOn: () => !!store.getSettings().aiConnector, onRepair: () => send('connector:changed') });
 }
+// ---------- Google Drive incremental backup ----------
+let driveRunning = false, driveProgress = null, driveLastError = null, driveRetryAt = 0, driveFailCount = 0;
+
+function getDriveStatus() {
+  const auth = driveAuth ? driveAuth.status() : { hasCredentials: false, connected: false, needsReconnect: false, email: null, authorizing: false };
+  const st = store ? readDriveState(store.dataDir) : null;
+  const s = store ? store.getSettings() : {};
+  return {
+    ...auth,
+    sandboxed: !!process.env.LEDGER_DATA_DIR,
+    enabled: !!s.driveBackupEnabled,
+    time: s.driveBackupTime || '23:00',
+    folderName: s.driveBackupFolder || st?.folderName || 'Ledger Backups',
+    folderUrl: driveFolderUrl(st?.rootId),
+    running: driveRunning,
+    progress: driveProgress,
+    lastSuccessAt: st?.lastSuccessAt || null,
+    lastRunDay: st?.lastRunDay || null,
+    lastSummary: st?.lastSummary || null,
+    syncedScreenshots: st ? Object.keys(st.screenshots || {}).length : 0,
+    lastError: driveLastError,
+  };
+}
+
+function sendDriveStatus() { send('drive:status', getDriveStatus()); }
+
+async function triggerDriveBackup({ force = false } = {}) {
+  if (!store || !driveAuth || quitting || driveRunning) return getDriveStatus();
+  if (!driveAuth.status().connected) return getDriveStatus();
+  driveRunning = true;
+  driveLastError = null;
+  driveProgress = { phase: 'starting', text: 'Starting Google Drive backup…' };
+  sendDriveStatus();
+  try {
+    const s = store.getSettings();
+    const res = await runDriveBackup({
+      store,
+      auth: driveAuth,
+      folderName: s.driveBackupFolder || 'Ledger Backups',
+      force,
+      onProgress: p => { driveProgress = p; sendDriveStatus(); },
+    });
+    driveFailCount = 0;
+    driveRetryAt = 0;
+    if (res.skipped) console.log('[drive] backup skipped:', res.skipped);
+    else console.log(`[drive] backed up: db=${res.dbUploaded ? 'uploaded' : 'unchanged'}, screenshots=+${res.screenshotsUploaded}/${res.screenshotsTotal}, pruned=${res.pruned}`);
+  } catch (e) {
+    driveLastError = e?.message || String(e);
+    driveFailCount++;
+    const waitMs = Math.min(3600000, 15 * 60000 * 2 ** Math.min(driveFailCount - 1, 2));
+    driveRetryAt = Date.now() + waitMs;
+    console.error('[drive] backup failed:', driveLastError);
+  } finally {
+    driveRunning = false;
+    driveProgress = null;
+    sendDriveStatus();
+  }
+  return getDriveStatus();
+}
+
+function checkDriveBackup() {
+  if (!store || !driveAuth || quitting || driveRunning || process.env.LEDGER_DATA_DIR) return;
+  const s = store.getSettings();
+  if (!s.driveBackupEnabled || !driveAuth.status().connected) return;
+  if (driveRetryAt && Date.now() < driveRetryAt) return;
+  const st = readDriveState(store.dataDir);
+  if (isDriveBackupDue({ enabled: true, time: s.driveBackupTime || '23:00', lastSuccessAt: st.lastSuccessAt })) {
+    void triggerDriveBackup({ force: false });
+  }
+}
+
 // ---------- screenshots ----------
 let captures;
 
@@ -506,6 +579,58 @@ function registerIpc() {
     return shell.openPath(dir);
   });
   h('backup:status', () => autoBackupStatus(store.dataDir));
+  h('drive:status', () => getDriveStatus());
+  h('drive:importCredentials', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Choose Google OAuth Desktop credentials (.json)',
+      properties: ['openFile'],
+      filters: [{ name: 'Google OAuth JSON', extensions: ['json'] }],
+    });
+    if (r.canceled || !r.filePaths[0]) return null;
+    driveAuth.setCredentials(fs.readFileSync(r.filePaths[0], 'utf8'));
+    driveLastError = null;
+    sendDriveStatus();
+    return getDriveStatus();
+  });
+  h('drive:setCredentials', creds => {
+    driveAuth.setCredentials(creds);
+    driveLastError = null;
+    sendDriveStatus();
+    return getDriveStatus();
+  });
+  h('drive:connect', async () => {
+    driveLastError = null;
+    const p = driveAuth.authorize();
+    sendDriveStatus();
+    try {
+      await p;
+      store.setSettings({ driveBackupEnabled: true });
+      driveFailCount = 0;
+      driveRetryAt = 0;
+      notifyChange();
+      sendDriveStatus();
+      return getDriveStatus();
+    } catch (e) {
+      driveLastError = e?.message || String(e);
+      sendDriveStatus();
+      throw e;
+    }
+  });
+  h('drive:cancelConnect', () => { driveAuth.cancelAuthorize(); sendDriveStatus(); return getDriveStatus(); });
+  h('drive:disconnect', async () => {
+    await driveAuth.disconnect({ keepClient: true });
+    store.setSettings({ driveBackupEnabled: false });
+    driveLastError = null;
+    notifyChange();
+    sendDriveStatus();
+    return getDriveStatus();
+  });
+  h('drive:backupNow', () => triggerDriveBackup({ force: true }));
+  h('drive:openFolder', () => {
+    const url = driveFolderUrl(readDriveState(store.dataDir).rootId);
+    if (url) return shell.openExternal(url);
+    return null;
+  });
 
   h('ea:terminals', () => findTerminals());
   h('mt5:status', () => mt5);
@@ -617,6 +742,7 @@ app.whenReady().then(() => {
     dataDir: () => store.dataDir, getKey,
     ...(process.env.LEDGER_AI_FAKE ? fakeAi() : {}),
   });
+  driveAuth = createElectronDriveAuth({ app, safeStorage, shell });
   try { refreshConnector(); startConnectorWatch(); } catch (e) { console.error('connector refresh failed', e); }
   // re-evaluate EA connection status regularly
   setInterval(() => { send('status:tick'); checkRejected(); checkAwake(); }, 15000);
@@ -634,7 +760,9 @@ app.whenReady().then(() => {
     } catch (e) { console.error('[backup] failed', e); }
   };
   setTimeout(() => { autoBackup(); setInterval(autoBackup, 3600000); }, 10000);
+  // Daily incremental Google Drive backup (23:00 local + sleep catch-up; checked every 5 minutes).
+  setTimeout(() => { checkDriveBackup(); setInterval(checkDriveBackup, 5 * 60000); }, 20000);
 });
 
-app.on('before-quit', () => { quitting = true; keepAwake.set(false); watcher?.stop(); for (const w of alertsWatchers) w.stop(); calendarWatcher?.stop(); captures?.stop(); store?.close(); });
+app.on('before-quit', () => { quitting = true; driveAuth?.cancelAuthorize(); keepAwake.set(false); watcher?.stop(); for (const w of alertsWatchers) w.stop(); calendarWatcher?.stop(); captures?.stop(); store?.close(); });
 app.on('window-all-closed', () => { /* stay in the tray */ });

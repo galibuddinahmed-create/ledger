@@ -126,34 +126,37 @@ export default function Settings({ m, reload, toast, now }) {
         {tab === 'ai' && <AiSettings m={m} save={save} toast={toast} />}
 
         {tab === 'app' && (
-          <Card title="App & Backups">
-            <Row t="Start with Windows" h="Ledger starts minimised in the system tray so it's always ready to catch trades.">
-              <label className="toggle"><input type="checkbox" checked={!!s.startWithWindows} onChange={e => save({ startWithWindows: e.target.checked })} />{s.startWithWindows ? 'On' : 'Off'}</label></Row>
-            <Row t="Keep the PC awake while a trade is open" h={<>Stops Windows going to sleep while you have a trade open and MT5 is running, so the bridge keeps recording and a trade copier can close its copies when you close a trade from your phone. The screen still turns off and locks; closing a laptop lid or choosing Sleep still sleeps. <AwakeNow /></>}>
-              <label className="toggle"><input type="checkbox" checked={s.keepAwake !== false} onChange={e => save({ keepAwake: e.target.checked })} />{s.keepAwake !== false ? 'On' : 'Off'}</label></Row>
-            <Row t="Notifications when Ledger is in the background" h="A Windows notification on each new trade; click it to open the entry prompt.">
-              <label className="toggle"><input type="checkbox" checked={!!s.notifyInBackground} onChange={e => save({ notifyInBackground: e.target.checked })} />{s.notifyInBackground ? 'On' : 'Off'}</label></Row>
-            <Row t="Theme" h="System follows the Windows light/dark setting.">
-              <div className="seg">{[['system', 'System'], ['dark', 'Dark'], ['light', 'Light']].map(([v, l]) =>
-                <button key={v} className={(s.theme || 'system') === v ? 'on' : ''} onClick={() => save({ theme: v })}>{l}</button>)}</div></Row>
-            <Row t="Data folder" h={info ? info.dataDir : '…'}>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button className="btn ghost small" onClick={() => api.openFolder('data')}>Open</button>
-                <button className="btn ghost small" onClick={async () => { if (confirm('Move the journal to a new folder? Ledger will restart.')) await api.changeDataDir(); }}>Change…</button>
-              </div></Row>
-            <Row t="Automatic backups" h={<>A copy of the journal every day, and before a new version of Ledger first opens it, in the data folder’s “backups” folder: the last 14 days and one a month for a year. Screenshots aren’t in them; “Back up now” saves both. <AutoBackupNow /></>}>
-              <button className="btn ghost small" onClick={() => api.openFolder('backups')}>Open folder</button></Row>
-            <Row t="Log file" h="What Ledger did and any errors, in the data folder’s “logs” folder. Useful when something goes wrong.">
-              <button className="btn ghost small" onClick={() => api.openFolder('logs')}>Open folder</button></Row>
-            <Row t="Backup" h="Saves the database and every screenshot into one .zip file wherever you choose: another drive, a USB stick or a cloud folder.">
-              <button className="btn small" onClick={async () => { const d = await api.backup(); if (d) toast(`Backup saved (${d.size}, ${d.trades} trades): ${d.path}`); }}>Back up now</button></Row>
-            <Row t="Restore from a backup" h={<>Replaces the current journal with a backup .zip. Your current journal is saved first as a .zip in the data folder’s “backups” folder, so a restore can be undone. Ledger restarts afterwards.{' '}
-              <a className="link" style={{ paddingLeft: 0 }} onClick={async () => { const r = await api.restoreFolder(); if (r?.error) toast(r.error); }}>Restore an older folder backup…</a></>}>
-              <button className="btn ghost small" onClick={async () => { const r = await api.restore(); if (r?.error) toast(r.error); }}>Restore…</button></Row>
-            <Row t="Export trades" h="Every fill as a CSV file, for spreadsheets or other tools.">
-              <button className="btn ghost small" onClick={async () => { const f = await api.exportCsv(); if (f) toast('Exported to ' + f); }}>Export CSV</button></Row>
-            {info && <div className="note" style={{ marginTop: 8 }}>Ledger {info.version}</div>}
-          </Card>
+          <>
+            <Card title="App & Backups">
+              <Row t="Start with Windows" h="Ledger starts minimised in the system tray so it's always ready to catch trades.">
+                <label className="toggle"><input type="checkbox" checked={!!s.startWithWindows} onChange={e => save({ startWithWindows: e.target.checked })} />{s.startWithWindows ? 'On' : 'Off'}</label></Row>
+              <Row t="Keep the PC awake while a trade is open" h={<>Stops Windows going to sleep while you have a trade open and MT5 is running, so the bridge keeps recording and a trade copier can close its copies when you close a trade from your phone. The screen still turns off and locks; closing a laptop lid or choosing Sleep still sleeps. <AwakeNow /></>}>
+                <label className="toggle"><input type="checkbox" checked={s.keepAwake !== false} onChange={e => save({ keepAwake: e.target.checked })} />{s.keepAwake !== false ? 'On' : 'Off'}</label></Row>
+              <Row t="Notifications when Ledger is in the background" h="A Windows notification on each new trade; click it to open the entry prompt.">
+                <label className="toggle"><input type="checkbox" checked={!!s.notifyInBackground} onChange={e => save({ notifyInBackground: e.target.checked })} />{s.notifyInBackground ? 'On' : 'Off'}</label></Row>
+              <Row t="Theme" h="System follows the Windows light/dark setting.">
+                <div className="seg">{[['system', 'System'], ['dark', 'Dark'], ['light', 'Light']].map(([v, l]) =>
+                  <button key={v} className={(s.theme || 'system') === v ? 'on' : ''} onClick={() => save({ theme: v })}>{l}</button>)}</div></Row>
+              <Row t="Data folder" h={info ? info.dataDir : '…'}>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button className="btn ghost small" onClick={() => api.openFolder('data')}>Open</button>
+                  <button className="btn ghost small" onClick={async () => { if (confirm('Move the journal to a new folder? Ledger will restart.')) await api.changeDataDir(); }}>Change…</button>
+                </div></Row>
+              <Row t="Automatic local backups" h={<>A copy of the journal every day, and before a new version of Ledger first opens it, in the data folder’s “backups” folder: the last 14 days and one a month for a year. Screenshots aren’t in them; “Back up now” or Google Drive saves both. <AutoBackupNow /></>}>
+                <button className="btn ghost small" onClick={() => api.openFolder('backups')}>Open folder</button></Row>
+              <Row t="Log file" h="What Ledger did and any errors, in the data folder’s “logs” folder. Useful when something goes wrong.">
+                <button className="btn ghost small" onClick={() => api.openFolder('logs')}>Open folder</button></Row>
+              <Row t="Backup" h="Saves the database and every screenshot into one .zip file wherever you choose: another drive, a USB stick or a cloud folder.">
+                <button className="btn small" onClick={async () => { const d = await api.backup(); if (d) toast(`Backup saved (${d.size}, ${d.trades} trades): ${d.path}`); }}>Back up now</button></Row>
+              <Row t="Restore from a backup" h={<>Replaces the current journal with a backup .zip. Your current journal is saved first as a .zip in the data folder’s “backups” folder, so a restore can be undone. Ledger restarts afterwards.{' '}
+                <a className="link" style={{ paddingLeft: 0 }} onClick={async () => { const r = await api.restoreFolder(); if (r?.error) toast(r.error); }}>Restore from a folder (or Drive download)…</a></>}>
+                <button className="btn ghost small" onClick={async () => { const r = await api.restore(); if (r?.error) toast(r.error); }}>Restore…</button></Row>
+              <Row t="Export trades" h="Every fill as a CSV file, for spreadsheets or other tools.">
+                <button className="btn ghost small" onClick={async () => { const f = await api.exportCsv(); if (f) toast('Exported to ' + f); }}>Export CSV</button></Row>
+              {info && <div className="note" style={{ marginTop: 8 }}>Ledger {info.version}</div>}
+            </Card>
+            <GoogleDriveBackup s={s} save={save} toast={toast} />
+          </>
         )}
       </div>
     </>
@@ -194,6 +197,157 @@ function AutoBackupNow() {
   if (!b) return null;
   if (!b.last) return <span>No copy yet: the first is made a few seconds after Ledger starts.</span>;
   return <span style={{ color: 'var(--gold)' }}>Last copy: {fDateTime(b.last.time)}, {b.count} kept.</span>;
+}
+
+const cleanErr = e => String(e?.message || e || 'Failed').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+const fmtMb = b => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round((b || 0) / 1e3))} KB`);
+
+// Daily incremental Google Drive backup: uploads verified ledger.db snapshots (14 daily + 12 monthly)
+// and only new screenshots into a single Ledger Backups folder using the least-privilege drive.file scope.
+function GoogleDriveBackup({ s, save, toast }) {
+  const [st, setSt] = useState(null);
+  const [showManual, setShowManual] = useState(false);
+  const [clientId, setClientId] = useState('');
+  const [clientSecret, setClientSecret] = useState('');
+
+  useEffect(() => {
+    if (!api.driveStatus) return;
+    api.driveStatus().then(setSt);
+    return api.on('drive:status', setSt);
+  }, []);
+
+  if (!st) return null;
+
+  const importJson = async () => {
+    try {
+      const next = await api.driveImportCredentials();
+      if (next) { setSt(next); toast('Google OAuth credentials saved (encrypted on this PC).'); }
+    } catch (e) { toast(cleanErr(e)); }
+  };
+
+  const saveManual = async () => {
+    try {
+      const next = await api.driveSetCredentials({ clientId: clientId.trim(), clientSecret: clientSecret.trim() });
+      setSt(next); setClientId(''); setClientSecret(''); setShowManual(false);
+      toast('Google OAuth credentials saved (encrypted on this PC).');
+    } catch (e) { toast(cleanErr(e)); }
+  };
+
+  const connect = async () => {
+    try {
+      const next = await api.driveConnect();
+      setSt(next);
+      toast(`Connected to Google Drive${next.email ? ` (${next.email})` : ''}.`);
+    } catch (e) { toast(cleanErr(e)); }
+  };
+
+  const disconnect = async () => {
+    if (!confirm('Disconnect Google Drive? Files already backed up in Google Drive stay untouched.')) return;
+    const next = await api.driveDisconnect();
+    setSt(next);
+    toast('Google Drive disconnected.');
+  };
+
+  const backupNow = async () => {
+    const next = await api.driveBackupNow();
+    setSt(next);
+    if (next.lastError) toast('Drive backup failed: ' + next.lastError);
+    else if (next.lastSummary) {
+      const { dbUploaded, screenshotsUploaded, screenshotsTotal } = next.lastSummary;
+      toast(`Backed up to Drive: ${dbUploaded ? 'database updated' : 'database up to date'}, ${screenshotsUploaded} new screenshot${screenshotsUploaded === 1 ? '' : 's'} (${screenshotsTotal} total).`);
+    }
+  };
+
+  const badge = st.running ? 'Backing up…'
+    : st.connected ? (st.email ? `Connected · ${st.email}` : 'Connected')
+      : st.needsReconnect ? 'Reconnect needed'
+        : 'Not connected';
+
+  return (
+    <Card title="Google Drive backup" sub={badge}>
+      <div className="note" style={{ marginBottom: 10 }}>
+        Smart incremental backup into <b>{st.folderName}</b>: uploads a verified daily copy of <code>ledger.db</code> (keeping 14 daily + 12 monthly snapshots in <code>history/</code>) and only <b>new</b> screenshots. Ledger uses the <code>drive.file</code> scope so it can only touch its own backup folder. Credentials stay encrypted on this PC and are never uploaded.
+      </div>
+      {st.sandboxed && <div className="note warn" style={{ marginBottom: 10 }}>Sandbox mode: automatic Google Drive backups are paused so test data never uploads to your Drive.</div>}
+      {st.lastError && <div className="warnbox" style={{ marginBottom: 10 }}>{st.lastError}</div>}
+
+      {!st.connected ? (
+        <>
+          <Row
+            t="1. Google OAuth Desktop credentials"
+            h={st.hasCredentials
+              ? <>Saved ({st.clientIdHint}). Stored encrypted on this PC.</>
+              : 'Import the Desktop app OAuth .json downloaded from Google Cloud Console.'}
+          >
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button className="btn ghost small" onClick={importJson}>{st.hasCredentials ? 'Replace JSON…' : 'Import credentials JSON…'}</button>
+              <button className="link" onClick={() => setShowManual(v => !v)}>{showManual ? 'Hide manual' : 'Paste manually'}</button>
+            </div>
+          </Row>
+          {showManual && (
+            <div className="set-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input className="input" style={{ flex: 1, minWidth: 220 }} placeholder="Client ID (…apps.googleusercontent.com)" value={clientId} onChange={e => setClientId(e.target.value)} />
+                <input className="input" type="password" style={{ flex: 1, minWidth: 180 }} placeholder="Client Secret" value={clientSecret} onChange={e => setClientSecret(e.target.value)} />
+                <button className="btn small" disabled={!clientId.trim()} onClick={saveManual}>Save</button>
+              </div>
+            </div>
+          )}
+          <Row
+            t="2. Sign in to Google Drive"
+            h={st.authorizing ? 'Waiting for sign-in in your browser…' : 'Opens Google sign-in in your browser and enables automatic daily backup once linked.'}
+          >
+            <div style={{ display: 'flex', gap: 8 }}>
+              {st.authorizing
+                ? <button className="btn ghost small" onClick={() => api.driveCancelConnect()}>Cancel</button>
+                : <button className="btn small" disabled={!st.hasCredentials} onClick={connect}>{st.needsReconnect ? 'Reconnect Google Drive' : 'Connect Google Drive'}</button>}
+            </div>
+          </Row>
+          <details style={{ marginTop: 8 }}>
+            <summary className="note" style={{ cursor: 'pointer' }}>How to get the free Google OAuth JSON (one-time setup)</summary>
+            <ol className="note" style={{ paddingLeft: 18, lineHeight: 1.7, marginTop: 6 }}>
+              <li>In Google Cloud Console, create a project and enable the <b>Google Drive API</b>.</li>
+              <li>Open <b>OAuth consent screen</b> → choose <b>External</b> → add your Gmail as a test user, then click <b>Publish App</b> (personal use needs no review and prevents Google from expiring your login every 7 days).</li>
+              <li>Open <b>Credentials → Create Credentials → OAuth client ID → Desktop app</b>, then click <b>Download JSON</b>.</li>
+              <li>Click <b>Import credentials JSON…</b> above, then <b>Connect Google Drive</b>.</li>
+            </ol>
+          </details>
+        </>
+      ) : (
+        <>
+          <Row
+            t="Automatic daily backup"
+            h="Runs daily at the time below while Ledger is open in the tray. If your PC was asleep at that time, it catches up automatically when it wakes."
+          >
+            <label className="toggle">
+              <input type="checkbox" checked={!!s.driveBackupEnabled} onChange={e => save({ driveBackupEnabled: e.target.checked })} />
+              {s.driveBackupEnabled ? 'On' : 'Off'}
+            </label>
+          </Row>
+          <Row t="Daily backup time" h="Local time on this computer (default 23:00, after the trading day).">
+            <input className="input" type="time" style={{ width: 120 }} value={s.driveBackupTime || '23:00'}
+              onChange={e => e.target.value && save({ driveBackupTime: e.target.value })} />
+          </Row>
+          <Row
+            t="Sync status"
+            h={st.running ? (st.progress?.text || 'Backing up…')
+              : st.lastSuccessAt
+                ? <>Last backed up {fDateTime(st.lastSuccessAt)}{st.lastSummary ? ` · DB ${fmtMb(st.lastSummary.dbSize)} · ${st.syncedScreenshots} screenshot${st.syncedScreenshots === 1 ? '' : 's'} synced${st.lastSummary.screenshotsUploaded ? ` (+${st.lastSummary.screenshotsUploaded} last run)` : ''}` : ''}.</>
+                : 'Not backed up to Google Drive yet. Click “Back up to Drive now” to run the initial sync.'}
+          >
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button className="btn small" disabled={st.running} onClick={backupNow}>{st.running ? 'Backing up…' : 'Back up to Drive now'}</button>
+              {st.folderUrl && <button className="btn ghost small" onClick={() => api.driveOpenFolder()}>Open in Drive</button>}
+              <button className="btn ghost small" disabled={st.running} onClick={disconnect}>Disconnect</button>
+            </div>
+          </Row>
+          <div className="note" style={{ marginTop: 8 }}>
+            To restore on a new PC: download <b>{st.folderName}</b> from Google Drive, unzip it, and choose it with <b>Restore from a folder (or Drive download)…</b> above.
+          </div>
+        </>
+      )}
+    </Card>
+  );
 }
 
 // What the keep-awake setting is doing right now.

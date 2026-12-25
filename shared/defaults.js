@@ -22,6 +22,9 @@ export const DEFAULT_SETTINGS = {
   startWithWindows: true,
   keepAwake: true,          // keep Windows from sleeping while a trade is open and MT5 is running
   notifyInBackground: true,
+  driveBackupEnabled: false,// automatic daily incremental backup to Google Drive
+  driveBackupTime: '23:00', // local time HH:MM for daily Google Drive backup (catches up if PC was asleep)
+  driveBackupFolder: 'Ledger Backups',
   theme: 'system',          // 'system' | 'dark' | 'light'
   // AI analysis (spec 2.6)
   aiProvider: 'anthropic',  // 'anthropic' | 'openai'

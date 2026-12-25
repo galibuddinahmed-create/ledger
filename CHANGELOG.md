@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.26.0 — 2026-12-25
+- **Automatic daily incremental Google Drive backups (`Settings → App & Backups`):**
+  - **Native Google OAuth 2.0 Desktop flow (`electron/drive-auth.js`):** uses PKCE S256 over a local loopback callback with the least-privilege `drive.file` scope (Ledger can only access the `Ledger Backups/` folder it creates). OAuth credentials and tokens are stored encrypted via Windows DPAPI (`safeStorage`) outside `ledger.db` and backups.
+  - **Smart incremental sync (`electron/drive-backup.js`):**
+    - Uploads a verified SQLite `VACUUM INTO` snapshot to `Ledger Backups/ledger.db` (updated in place) and `Ledger Backups/history/Auto YYYY-MM-DD.db`, skipping unchanged databases via SHA-256.
+    - Uploads only new or changed trade/alert screenshots into `Ledger Backups/screenshots/` (append-only — never deletes screenshots from Drive; uses resumable uploads for files over 4 MB).
+    - Keeps 14 daily snapshots plus 12 monthly snapshots in `history/` and moves older copies to Google Drive Trash.
+    - Downloading `Ledger Backups/` from Google Drive produces a folder directly restorable via **Restore from a folder (or Drive download)…**.
+  - **Daily schedule with wake catch-up:** defaults to **23:00 (11:00 PM)** local time; if the PC was asleep at 23:00, Ledger catches up automatically on wake/start and still runs again at the next 23:00 slot.
+  - **Tests:** added `tests/drive-backup.test.js` covering OAuth PKCE loopback, token refresh/`invalid_grant`, schedule & catch-up logic, incremental screenshots, resumable upload, retention pruning, and self-healing state rebuild.
+
 ## 1.25.1 — 2026-12-25
 - **Audit fixes across bridge (`LedgerBridge 2.32`), backend, SES capture, analytics, and UI:**
   - **MT5 bridge (`LedgerBridge 2.32`):** stopped overwriting first-fill `riskMoney` on netting scale-ins so `Ingestor.scaledRisk()` no longer double-scales risk and R on close; added `H3`, `H6`, `H8`, `H12`, `W1`, and `MN1` to `ParseTf()` so multi-candle what-if stops work on higher timeframes.
