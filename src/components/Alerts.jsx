@@ -7,8 +7,8 @@ import { Card, ShotDrop, Lightbox } from './ui.jsx';
 // answers its alert). `now` moves "waiting" setups on once their 30 minutes have passed.
 export function useAlertSetups(m, now) {
   const { alertsBeforeMin: before, alertsAfterMin: after } = m.settings;
-  // every trade answers an alert, an archived account's too
-  const trades = m.allTrades || m.trades;
+  // non-archived trades answer alerts (including archived accounts' non-archived trades)
+  const trades = useMemo(() => (m.allTrades || m.trades).filter(t => !t.archived), [m.allTrades, m.trades]);
   return useMemo(() => setupsOf(matchAlerts(m.alerts || [], trades, { before, after, now })), [m.alerts, trades, before, after, now]);
 }
 
@@ -166,9 +166,7 @@ function SetupDetails({ s, ctx }) {
         <div className="subhead">{scannerOf(s.scanner).name} alerts in this setup</div>
         {s.alerts.map(a => (
           <div key={a.alert_id} className="note">
-            {fTime(a.alert_utc)} {a.tf} {a.trigger}: close {a.close} (at {a.close_pct?.toFixed(0)}% of its range), {s.scanner === 'brs'
-              ? <>after a close beyond the {a.side === 'SELL' ? 'upper' : 'lower'} band ({a.band}) with the bands {isNum(a.width_x) ? a.width_x.toFixed(1) : '?'}× their usual width, sto {a.stoch}</>
-              : <>SMA {a.sma}, sto {a.stoch}, pivot {a.pp}</>}, CSM {a.csm > 0 ? '+' : ''}{a.csm ?? '?'} FMM {a.fmm > 0 ? '+' : ''}{a.fmm ?? '?'}
+            {fTime(a.alert_utc)} {a.tf} {a.trigger}: close {a.close} (at {a.close_pct?.toFixed(0)}% of its range), SMA {a.sma}, sto {a.stoch}, pivot {a.pp}, CSM {a.csm > 0 ? '+' : ''}{a.csm ?? '?'} FMM {a.fmm > 0 ? '+' : ''}{a.fmm ?? '?'}
           </div>
         ))}
         {tr && <div className="note" style={{ marginTop: 6 }}>What-if from the bridge: entry {tr.entry}, stop {tr.stop}; best move {isNum(tr.mfe) ? tr.mfe.toFixed(2) : '—'}× the stop{tr.status === 'stop' ? ', then stopped' : tr.status === 'timeout' ? ', tracking ended at the time limit' : tr.status === 'tracking' ? ', still tracking' : ''}.</div>}

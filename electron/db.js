@@ -7,7 +7,7 @@ import { loadTrades, loadAccountRisk, ALERTS_SQL, ALERT_SHOTS_SQL, alertFromRow,
 import { normaliseBands } from '../shared/flip.js';
 import { mergeCoverage } from '../shared/events.js';
 
-const SCHEMA_VERSION = 12; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account · 7: …as a $ amount or a % · 8: alerts.scanner / band / width_x (BandReversalScanner) · 9: fx_vol_days (1.18.0), dropped again in 1.18.1 · 10: flip plans (account_risk.bands / target / start_balance) · 11: coils (COIL 3+ events) · 12: events (MT5 calendar) + alerts.pdh_room_r
+const SCHEMA_VERSION = 13; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account · 7: …as a $ amount or a % · 8: alerts.scanner / band / width_x · 9: fx_vol_days (1.18.0), dropped again in 1.18.1 · 10: flip plans (account_risk.bands / target / start_balance) · 11: coils (COIL 3+ events) · 12: events (MT5 calendar) + alerts.pdh_room_r · 13: trades.archived + remove BandReversalScanner alerts & archive legacy reversal pattern trades
 
 export { DEFAULT_SETTINGS };
 
@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS trades(
   hr REAL, hrv REAL,
   context TEXT NOT NULL DEFAULT 'pending',
   exit_reviewed INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,
   comment TEXT, magic INTEGER,
   created_at INTEGER, updated_at INTEGER,
   UNIQUE(account_id, position_id)
@@ -276,7 +277,8 @@ export class Store {
     if (!cols.has('confidence')) this.db.exec('ALTER TABLE trades ADD COLUMN confidence INTEGER');
     if (!cols.has('commission_est')) this.db.exec('ALTER TABLE trades ADD COLUMN commission_est REAL');
     if (!cols.has('risk_total')) this.db.exec('ALTER TABLE trades ADD COLUMN risk_total REAL');
-    // 8: which scanner an alert came from (every alert before 1.17 is SmaEngulfScanner's), and BandReversalScanner's figures
+    if (!cols.has('archived')) this.db.exec('ALTER TABLE trades ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
+    // 8: which scanner an alert came from (every alert before 1.17 is SmaEngulfScanner's)
     const alertCols = new Set(this.db.prepare('PRAGMA table_info(alerts)').all().map(c => c.name));
     if (!alertCols.has('scanner')) this.db.exec("ALTER TABLE alerts ADD COLUMN scanner TEXT NOT NULL DEFAULT 'ses'");
     if (!alertCols.has('band')) this.db.exec('ALTER TABLE alerts ADD COLUMN band REAL');
@@ -296,6 +298,36 @@ export class Store {
     if (!flipCols.has('start_balance')) this.db.exec('ALTER TABLE account_risk ADD COLUMN start_balance REAL');
     // 9: 1.18.0's FX volatility at entry was rolled back in 1.18.1; its table of FXVolIndex's daily figures goes too
     this.db.exec('DROP TABLE IF EXISTS fx_vol_days');
+    // 13: BandReversalScanner removed — archive legacy reversal-pattern trades (and any BRS-matched trades)
+    // so they stay in the journal for reference but never enter calculations, and remove BRS alerts/settings.
+    if (v > 0 && v < 13) {
+      this.tx(() => {
+        this.db.exec(`UPDATE trades SET archived=1
+          WHERE setup_tag_id IN (SELECT id FROM tags WHERE kind='setup' AND LOWER(name)='reversal pattern')`);
+        this.db.exec(`UPDATE trades SET archived=1
+          WHERE decision_id IS NOT NULL AND decision_id IN (SELECT DISTINCT decision_id FROM trades WHERE archived=1 AND decision_id IS NOT NULL)`);
+        this.db.exec(`UPDATE trades SET archived=1
+          WHERE EXISTS (
+            SELECT 1 FROM alerts a
+            WHERE a.scanner='brs'
+              AND UPPER(trades.symbol_norm)=UPPER(a.pair)
+              AND ((a.side='BUY' AND trades.direction='long') OR (a.side='SELL' AND trades.direction='short'))
+              AND trades.open_time BETWEEN a.alert_utc - 120000 AND a.alert_utc + 1800000
+          )`);
+        this.db.exec("DELETE FROM alert_tracks WHERE alert_id LIKE 'BRS:%' OR alert_id IN (SELECT alert_id FROM alerts WHERE scanner='brs')");
+        this.db.exec("DELETE FROM alerts WHERE scanner='brs'");
+        const offRow = this.db.prepare("SELECT value FROM settings WHERE key='scannerOff'").get();
+        if (offRow?.value) {
+          try {
+            const parsed = JSON.parse(offRow.value);
+            if (parsed && typeof parsed === 'object' && 'brs' in parsed) {
+              delete parsed.brs;
+              this.db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('scannerOff',?)").run(JSON.stringify(parsed));
+            }
+          } catch { /* ignore malformed setting */ }
+        }
+      });
+    }
     // 4: reasons for rejected scanner alerts, added once to journals that existed before
     if (v > 0 && v < 4) this.seedRejectReasons();
     if (v < SCHEMA_VERSION) this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema',?)").run(String(SCHEMA_VERSION));
@@ -348,7 +380,7 @@ export class Store {
 
   // ---------- accounts ----------
   listAccounts() {
-    return this.all(`SELECT a.*, (SELECT COUNT(*) FROM trades t WHERE t.account_id=a.id) AS trade_count,
+    return this.all(`SELECT a.*, (SELECT COUNT(*) FROM trades t WHERE t.account_id=a.id AND COALESCE(t.archived, 0)=0) AS trade_count,
       (SELECT MAX(last_seen) FROM terminals tm WHERE tm.account_id=a.id) AS ea_last_seen FROM accounts a ORDER BY a.id`);
   }
   // Planned risk per trade, per account, dated: a trade uses the entry in force when it opened (see journal-read.js).
@@ -416,7 +448,7 @@ export class Store {
 
   // All trades with their tags, screenshots and account labels, for the UI.
   listTrades() { return loadTrades(this.db); }
-  openTradeCount() { return this.get("SELECT COUNT(*) n FROM trades WHERE status='open'").n; }
+  openTradeCount() { return this.get("SELECT COUNT(*) n FROM trades WHERE status='open' AND COALESCE(archived, 0)=0").n; }
 
   tradeDetail(id) {
     const t = this.trade(id);
@@ -477,7 +509,7 @@ export class Store {
     return this.get('SELECT * FROM diary WHERE date=?', [date]);
   }
 
-  // ---------- scanner alerts (SmaEngulfScanner's and BandReversalScanner's alert logs) ----------
+  // ---------- scanner alerts (SmaEngulfScanner's alert logs) ----------
   // Lines from the CSV, keyed by alert_id: re-reading the file updates them but never Galib's override / reason / note.
   upsertAlerts(rows) {
     const now = Date.now();

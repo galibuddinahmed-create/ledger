@@ -158,6 +158,8 @@ test('CalendarWatcher notifies onChange when coverage range expands with zero ne
     w.poll();
     assert.equal(changes, 1);
     fs.writeFileSync(file, JSON.stringify({ v: 1, server: 'Test', from: 1700000000, to: 1700259200, events: [] }));
+    const later = new Date(Date.now() + 2000);
+    fs.utimesSync(file, later, later);
     w.poll();
     assert.equal(changes, 2);
   } finally {

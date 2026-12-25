@@ -16,7 +16,7 @@ export default function Accounts({ m, now }) {
   const sel = rows.some(x => x.id === pick) ? pick : rows[0]?.id ?? null;
   const a = m.acctById.get(sel);
   const all = m.allTrades || m.trades;
-  const ts = useMemo(() => all.filter(t => t.account_id === sel && t.status === 'closed').sort((x, y) => (x.close_time ?? 0) - (y.close_time ?? 0)), [all, sel]);
+  const ts = useMemo(() => all.filter(t => !t.archived && t.account_id === sel && t.status === 'closed').sort((x, y) => (x.close_time ?? 0) - (y.close_time ?? 0)), [all, sel]);
   const leftOut = isArchived(a) && m.settings.archivedInStats === false;
   const rs = useMemo(() => ts.filter(t => t.r_multiple != null).map(t => t.r_multiple), [ts]);
   const s = useMemo(() => summarize(rs, { B: 3000 }), [rs]);

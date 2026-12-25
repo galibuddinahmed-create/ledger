@@ -10,7 +10,7 @@ const HORIZONS = [[13, '3 months'], [26, '6 months'], [52, '1 year'], [104, '2 y
 // own decisions. Nothing shows without a flip plan (Settings → Accounts → Flip plan).
 export default function FlipCards({ m, a, now, c }) {
   const plan = flipPlanNow(m.accountRisk, a.id, now);
-  const trades = useMemo(() => (m.allTrades || m.trades).filter(t => t.account_id === a.id), [m.allTrades, m.trades, a.id]);
+  const trades = useMemo(() => (m.allTrades || m.trades).filter(t => !t.archived && t.account_id === a.id), [m.allTrades, m.trades, a.id]);
   const prog = useMemo(() => (plan ? flipProgress({ plan, balance: a.balance, trades }) : null), [plan, a.balance, trades]);
   if (!plan || !prog) return null;
   return (

@@ -1,8 +1,8 @@
-// Scanner alerts: the live link between each scanner (SmaEngulfScanner, BandReversalScanner) and Ledger, through the
-// scanner's own folder in Common\Files. One AlertsWatcher per scanner:
+// Scanner alerts: the live link between SmaEngulfScanner and Ledger, through the
+// scanner's folder in Common\Files.
 //   <server>_alerts.csv    scanner -> Ledger   one line per alert, written the moment it goes out
 //   <server>.csv           scanner -> Ledger   SmaEngulfScanner's every-signal log before 1.20 (its "alert" rows)
-//   <server>_scanner.json  scanner -> Ledger   heartbeat every 10 s: version, terminal, last alert (SES 1.21+, BRS 1.02+)
+//   <server>_scanner.json  scanner -> Ledger   heartbeat every 10 s: version, terminal, last alert (SES 1.21+)
 //   ledger.txt             Ledger -> scanner   heartbeat every 10 s and after new alerts: what Ledger has received
 //   TradeJournal\alert_watch.csv  Ledger -> bridge  alerts of every scanner without a final what-if yet (AlertWatchList)
 // The folder is watched, so a new alert is in the journal within about a second; a 10 s poll backs the watch up.

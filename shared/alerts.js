@@ -1,4 +1,4 @@
-// Scanner alerts (SmaEngulfScanner's and BandReversalScanner's alert logs) as taken or rejected trades, and what a
+// Scanner alerts (SmaEngulfScanner's alert logs) as taken or rejected trades, and what a
 // rejected one would have made. Pure functions shared by the app, the AI tools and the tests.
 //   alert  : one line of <Common>\Files\<scanner>\<server>_alerts.csv, plus Galib's override / reason / note
 //   setup  : alerts of one scanner, pair and direction, each within SETUP_GAP of the previous one (the same move seen
@@ -14,15 +14,11 @@ export const MATCH_AFTER_MIN = 30;      // ...and up to this long after it
 export const SETUP_GAP = 30 * 60000;    // alerts of one pair and side this close together are one setup
 
 // ---------- the scanners ----------
-// Each writes its alert log, and its heartbeat, in its own folder in MT5's Common\Files. Both use the id
-// PAIR-TF-<candle open>, so a scanner's ids are stored with its prefix (SmaEngulfScanner's is empty, as in the
-// journals before 1.17) and the two never collide; setups never mix scanners.
+// Writes its alert log and heartbeat in MT5's Common\Files\SmaEngulfScanner folder.
 //   link   : the first version that writes a heartbeat and reads ledger.txt   oldLog : it had the every-signal log
 export const SCANNERS = [
   { id: 'ses', name: 'SmaEngulfScanner', short: 'SMA engulf', folder: 'SmaEngulfScanner', prefix: '', link: '1.21', oldLog: true,
     what: 'trend continuations: a pullback to the 20 SMA, then an engulfing back with the trend' },
-  { id: 'brs', name: 'BandReversalScanner', short: 'Band reversal', folder: 'BandReversalScanner', prefix: 'BRS:', link: '1.02', oldLog: false,
-    what: 'Asian-session reversals: a close outside a wide Bollinger band, then an engulfing back' },
 ];
 export const scannerOf = id => SCANNERS.find(s => s.id === id) || SCANNERS[0];
 export const scannerIdOf = a => a?.scanner || 'ses';
@@ -43,7 +39,7 @@ export function setScannerOn(settings, id, on, now = Date.now()) {
   if (!on && !isOff) p.push([now, null]);
   return { ...(settings?.scannerOff || {}), [id]: p };
 }
-export const alertCounted = (a, settings) => !offPeriods(scannerIdOf(a), settings).some(([f, t]) => a.alert_utc >= f && (t == null || a.alert_utc < t));
+export const alertCounted = (a, settings) => scannerIdOf(a) === 'ses' && !offPeriods(scannerIdOf(a), settings).some(([f, t]) => a.alert_utc >= f && (t == null || a.alert_utc < t));
 export const countedAlerts = (alerts, settings) => (alerts || []).filter(a => alertCounted(a, settings));
 
 // ---------- the CSV ----------
@@ -113,7 +109,7 @@ function oldLogRows(head, lines, server, toUtc, scanner) {
 
 // Every complete line of an alert log (<server>_alerts.csv, or SmaEngulfScanner's every-signal <server>.csv before
 // 1.20). A line still being written (fewer columns than the header) is left for the next read; lines without a valid
-// id or time are skipped. SmaEngulfScanner logs sma / ema / pp, BandReversalScanner band / width_x in their place.
+// id or time are skipped.
 export function parseAlertsCsv(text, server = '', { toUtc = localToUtc, scanner: id = 'ses' } = {}) {
   const scanner = scannerOf(id);
   const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim());
@@ -209,7 +205,7 @@ export function ledgerServers(alerts, dayStart) {
 }
 
 // Is one scanner linked, and if not, what to do. One row per trade server it was seen on, worst first.
-//   scanner   : which one ('ses' | 'brs'); its `link` version is the first with the heartbeat
+//   scanner   : which one ('ses'); its `link` version is the first with the heartbeat
 //   files     : [{ kind: 'alerts' | 'oldlog', server, mtime }] in the scanner's folder
 //   statuses  : parsed heartbeats ({ server, scanner, terminal, sent, ... })
 //   installed : the newest version of it on disk (MQL5\Indicators of the terminals), or null

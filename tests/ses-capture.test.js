@@ -54,7 +54,7 @@ test('filename and window match scanner, normalized symbol and timeframe on any 
   const setups = sesSetups([
     alert('first', BASE - MINUTE, { tf: 'M6' }),
     alert('second', BASE, { tf: 'm12', symbol: 'FTSE100' }),
-    alert('brs', BASE, { scanner: 'brs', side: 'SELL' }),
+    alert('other', BASE, { scanner: 'other', side: 'SELL' }),
   ]);
   const at = time => captureCandidates(setups, { symbol: 'UK100', tf: 'M12', time }).map(s => s.key);
   assert.deepEqual(at(BASE - 1), []);

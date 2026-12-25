@@ -158,7 +158,7 @@ The log is UTF-16; the last line should read `Result: 0 errors, 0 warnings`.
 | `electron/log.js` | The log file, `<data folder>/logs/ledger.log` (local time, rotated at 1 MB). |
 | `electron/dev-aids.js` | Development only: screenshots (`LEDGER_SHOTS`), the screen test (`LEDGER_SMOKE`), the fake AI. |
 | `electron/watcher.js` | Watches the EA bridge folder, imports and archives event files, writes `config.json` for the EA. |
-| `electron/alerts-watch.js` | The live link with each scanner (SmaEngulfScanner, BandReversalScanner; one `AlertsWatcher` each): watches its folder (`Common\Files\<scanner>`) for alerts (`*_alerts.csv`, and SmaEngulfScanner's old every-signal `<server>.csv`) and its heartbeat (`*_scanner.json`), writes Ledger's own heartbeat `ledger.txt` back, and stops while the scanner is turned off. `AlertWatchList` writes `alert_watch.csv`, every scanner's alerts the bridge still has to work out. |
+| `electron/alerts-watch.js` | The live link with SmaEngulfScanner: watches its folder (`Common\Files\SmaEngulfScanner`) for alerts (`*_alerts.csv`, and its old every-signal `<server>.csv`) and its heartbeat (`*_scanner.json`), writes Ledger's own heartbeat `ledger.txt` back, and stops while the scanner is turned off. `AlertWatchList` writes `alert_watch.csv`, the alerts the bridge still has to work out. |
 | `electron/ingest.js` | Turns EA events into trades: R, slippage, MAE/MFE in R, held-to-plan, decision grouping across accounts. |
 | `electron/importer.js` | MT5 HTML/XLSX report and CSV import; duplicate-safe by (account, position id). |
 | `electron/db.js` | SQLite schema, settings, tags, diary, queries. |

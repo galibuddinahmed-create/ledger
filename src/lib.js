@@ -3,9 +3,9 @@ import { buildDecisions, decisionOutcomes, keepLastDecisions, sizingTrades, sizi
 import { passesClock } from '../shared/sessions.js';
 export { DATE_PRESETS, datePreset, presetOf } from '../shared/sessions.js';
 import { sizing } from '../shared/stats.js';
-import { countedTrades, isArchived } from '../shared/journal-read.js';
+import { countedTrades, isArchived, isTradeArchived } from '../shared/journal-read.js';
 import { countedAlerts } from '../shared/alerts.js';
-export { isArchived };
+export { isArchived, isTradeArchived };
 
 export const api = window.ledger;
 
@@ -102,7 +102,7 @@ export function buildModel(data, filter) {
   const prevRs = decisionOutcomes(sized.filter(t => (t.close_time || t.open_time) < monthAgo)).map(d => d.r);
   const prevRec = cachedSizing(prevRs, { N: settings.N, testSize: settings.testSize });
   return {
-    ...data, trades, allTrades: data.trades, alerts, allAlerts: data.alerts || [], coils: data.coils || [],
+    ...data, trades, allTrades: data.trades, archivedTrades: data.trades.filter(isTradeArchived), alerts, allAlerts: data.alerts || [], coils: data.coils || [],
     events: data.events || [], calendarCoverage: data.calendarCoverage || [], filter, tagById, acctById, filtered,
     liveAccounts: accounts.filter(a => !isArchived(a)), archivedAccounts: accounts.filter(isArchived), closed, withR, decisions, rs, rec, prevRec, allRs, sizedDecs,
     sizedFrom: sizingFromMs(settings), allDecisionCount: sizingFromMs(settings) == null ? sizedDecs.length : decisionOutcomes(closedAll).length,

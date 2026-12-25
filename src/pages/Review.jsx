@@ -21,6 +21,7 @@ const ideaR = idea => (idea.status === 'open' ? 'open' : fR(idea.r));
 // details, previous / next through the list it was opened from). One row per trade idea; account tabs inside a trade.
 export default function Review({ m, reviewId, setReviewId, openEntry, openExit, openReview, toast, now }) {
   const ideas = useMemo(() => reviewIdeas(m.filtered), [m.filtered]);
+  const archivedIdeas = useMemo(() => reviewIdeas(m.archivedTrades || []), [m.archivedTrades]);
   const days = useMemo(() => ideasByDay(ideas), [ideas]);
   const coilByKey = useMemo(() => coilMatchesForIdeas(ideas, m.coils || [], m.alerts || []), [ideas, m.coils, m.alerts]);
   const coilDays = useMemo(() => coilSummaryByDay(ideas, coilByKey), [ideas, coilByKey]);
@@ -45,7 +46,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
   const [pageN, setPageN] = useState(1);
 
   const allRows = useMemo(() => {
-    let r = ideas;
+    let r = show === 'archived' ? archivedIdeas : ideas;
     if (show === 'pending') r = r.filter(i => i.incomplete);
     if (show === 'open') r = r.filter(i => i.status === 'open');
     if (show === 'noctx') r = r.filter(i => i.noContext);
@@ -62,7 +63,7 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
       if (x == null || y == null) return x == null && y == null ? b.open_time - a.open_time : x == null ? 1 : -1;
       return cmp(x, y) * sort.dir || b.open_time - a.open_time;
     });
-  }, [ideas, show, sort, coilByKey, regimeByKey]);
+  }, [ideas, archivedIdeas, show, sort, coilByKey, regimeByKey]);
 
   const dayIdeas = days.get(day)?.ideas || [];
   const open = (i, list) => { setFrom(list); setReviewId(i.first.id); };
@@ -160,16 +161,16 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
             )}
             {(m.alerts || []).length > 0 && (<>
               <div className="subhead" style={{ marginTop: 22 }}>Scanner alerts{daySetups.length ? ` · ${daySetups.filter(s => s.status === 'taken').length} of ${daySetups.length} taken` : ''}</div>
-              <SetupTable setups={daySetups} m={m} ctx={alertCtx} openReview={openReview} day showScanner={new Set(daySetups.map(x => x.scanner)).size > 1} />
+              <SetupTable setups={daySetups} m={m} ctx={alertCtx} openReview={openReview} day />
             </>)}
             <div className="subhead" style={{ marginTop: 22 }}>Diary</div>
             <DiaryBox key={day} m={m} date={day} toast={toast} />
           </Card>
         </div>
       ) : (
-        <Card title="All trades" sub={`${plural(allRows.length, 'trade')} · one row per idea`}>
+        <Card title="All trades" sub={`${plural(allRows.length, 'trade')} · ${show === 'archived' ? 'archived · excluded from all calculations' : 'one row per idea'}`}>
           <div className="tab-bar" style={{ marginBottom: 12 }}>
-            {[['all', 'All'], ['coil', `COIL (${coilTotal})`], ...(preN ? [['pre-event', `Pre-event (${preN})`]] : []), ...(cbN ? [['cb', `CB week (${cbN})`]] : []), ...(burstN ? [['burst', `Burst (${burstN})`]] : []), ...(holN ? [['holiday', `Holiday (${holN})`]] : []), ['pending', `Incomplete (${incompleteN})`], ['open', 'Open'], ['noctx', 'No context']].map(([k, l]) =>
+            {[['all', 'All'], ['coil', `COIL (${coilTotal})`], ...(preN ? [['pre-event', `Pre-event (${preN})`]] : []), ...(cbN ? [['cb', `CB week (${cbN})`]] : []), ...(burstN ? [['burst', `Burst (${burstN})`]] : []), ...(holN ? [['holiday', `Holiday (${holN})`]] : []), ['pending', `Incomplete (${incompleteN})`], ['open', 'Open'], ['noctx', 'No context'], ...(archivedIdeas.length ? [['archived', `Archived (${archivedIdeas.length})`]] : [])].map(([k, l]) =>
               <button key={k} className={'tab-btn' + (show === k ? ' on' : '')} onClick={() => { setShow(k); setPageN(1); }}>{l}</button>)}
           </div>
           <div className="scroll">
@@ -267,11 +268,16 @@ function Viewer({ m, idea, fill, list, from, setupShots, coil, regime, go, back,
       <div className="viewer-bar">
         <button className="btn ghost small" onClick={back} title="Esc">← {from === 'day' ? short(idea.day) : 'All trades'}</button>
         <button className="btn ghost small" onClick={() => go(list[idx - 1])} disabled={idx <= 0} title="Previous trade (←)">◀ Previous</button>
-        <span className="vb-title"><b>{idea.symbol}</b> <span className={'dir ' + idea.direction}>{idea.direction}</span> <span className={cls(idea.r)}>{ideaR(idea)}</span> <span className="muted">· trade {idx + 1} of {n}</span></span>
+        <span className="vb-title"><b>{idea.symbol}</b> <span className={'dir ' + idea.direction}>{idea.direction}</span> <span className={cls(idea.r)}>{ideaR(idea)}</span>{t.archived ? <span className="flag ghost" title="Archived: excluded from all calculations">archived</span> : null} <span className="muted">· trade {idx + 1} of {n}</span></span>
         <button className="btn ghost small" onClick={() => go(list[idx + 1])} disabled={idx >= n - 1} title="Next trade (→)">Next ▶</button>
         <span style={{ flex: 1 }} />
-        {t.context === 'pending' && <button className="btn small" onClick={() => openEntry(t.decision_id)}>Add confirmations</button>}
-        {t.status === 'closed' && !t.exit_reviewed && <button className="btn small ghost" onClick={() => openExit(t.decision_id)}>Exit review</button>}
+        {t.context === 'pending' && !t.archived && <button className="btn small" onClick={() => openEntry(t.decision_id)}>Add confirmations</button>}
+        {t.status === 'closed' && !t.exit_reviewed && !t.archived && <button className="btn small ghost" onClick={() => openExit(t.decision_id)}>Exit review</button>}
+        <button className="btn small ghost" onClick={async () => {
+          const next = !t.archived;
+          await api.editTrade(t.id, { archived: next });
+          toast(next ? 'Trade archived (excluded from all calculations).' : 'Trade restored to active calculations.');
+        }}>{t.archived ? 'Unarchive' : 'Archive'}</button>
         <button className="btn small ghost" onClick={() => setEdit(!edit)}>{edit ? 'Done editing' : 'Edit'}</button>
       </div>
       {n > 1 && n <= 60 && (

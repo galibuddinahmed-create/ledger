@@ -11,7 +11,7 @@ import { flipPlanNow, flipProgress, flipOdds, bandRisk } from './flip.js';
 import { coilMatchesForIdeas } from './coils.js';
 import { regimeLabelsForIdeas } from './regime.js';
 import { costSummary, sharedPairs, sameIdeas, byStopSize, bySymbol } from './costs.js';
-import { countedTrades, isArchived } from './journal-read.js';
+import { countedTrades, isArchived, isTradeArchived } from './journal-read.js';
 import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowth, accountPeriodReturns } from './growth.js';
 import { analysePatterns, analyseOptional, CONF_BAND_LABEL } from './patterns.js';
 import { riskOfRuin, defaultHorizon } from './ruin.js';
@@ -53,13 +53,20 @@ function applyFilters(j, f = {}) {
 
 const describeFilter = f => (f && Object.keys(f).length ? f : 'none: all accounts and markets combined');
 const acctName = (j, id) => { const a = j.accounts.find(x => x.id === id); return a ? a.name || `${(a.broker || '').split(' ')[0] || 'Account'} ${a.login}` : '?'; };
-// Accounts archived in Settings (no longer in use) and whether their trades count, for the summary.
+// Accounts archived in Settings (no longer in use) and archived trades (excluded from all calculations), for the summary.
 function archivedNote(j) {
+  const out = {};
   const gone = j.accounts.filter(isArchived);
-  if (!gone.length) return {};
-  const counted = j.settings.archivedInStats !== false;
-  return { archived_accounts: { accounts: gone.map(a => acctName(j, a.id)), fills: j.trades.filter(t => gone.some(a => a.id === t.account_id)).length,
-    counted_in_statistics: counted, note: counted ? 'No longer in use; their trades still count in every statistic.' : 'No longer in use; left out of every statistic (Settings: Count archived accounts in the statistics is off).' } };
+  if (gone.length) {
+    const counted = j.settings.archivedInStats !== false;
+    out.archived_accounts = { accounts: gone.map(a => acctName(j, a.id)), fills: j.trades.filter(t => !t.archived && gone.some(a => a.id === t.account_id)).length,
+      counted_in_statistics: counted, note: counted ? 'No longer in use; their non-archived trades still count in every statistic.' : 'No longer in use; left out of every statistic (Settings: Count archived accounts in the statistics is off).' };
+  }
+  const archTrades = j.trades.filter(isTradeArchived).length;
+  if (archTrades) {
+    out.archived_trades = { fills: archTrades, counted_in_statistics: false, note: 'Archived trades kept for reference only; excluded from all calculations.' };
+  }
+  return out;
 }
 const tagName = (j, id) => j.tags.find(t => t.id === id)?.name ?? '?';
 
@@ -313,12 +320,12 @@ export function runTool(journal, name, input = {}, opts = {}) {
       };
     }
     case 'get_rejected_trades': {
-      const want = SCANNERS.find(sc => sc.name === input.scanner || sc.id === input.scanner);
-      const alerts = j.alerts.filter(a => !want || a.scanner === want.id);
-      const scanners = SCANNERS.map(sc => ({ scanner: sc.name, finds: sc.what, on_in_ledger: scannerOn(sc.id, S), alerts: j.alerts.filter(a => a.scanner === sc.id).length }));
-      if (!alerts.length) return { alerts: 0, scanners, note: `No ${want ? want.name : 'scanner'} alerts in the journal yet: Ledger reads each scanner's alert log (Common\\Files\\<scanner>\\<server>_alerts.csv) when the scanner's alert log is on and the scanner is on in Ledger (Settings → Scanner alerts).` };
-      // every trade answers an alert, an archived account's too
-      const setups = setupsOf(matchAlerts(alerts, journal.trades, { before: S.alertsBeforeMin, after: S.alertsAfterMin }));
+      const sc = SCANNERS[0];
+      const alerts = j.alerts;
+      const scanners = [{ scanner: sc.name, finds: sc.what, on_in_ledger: scannerOn(sc.id, S), alerts: alerts.length }];
+      if (!alerts.length) return { alerts: 0, scanners, note: `No ${sc.name} alerts in the journal yet: Ledger reads ${sc.name}'s alert log (Common\\Files\\${sc.folder}\\<server>_alerts.csv) when its alert log is on and it is enabled in Ledger (Settings → MT5 & Scanners).` };
+      // non-archived trades answer alerts (including archived accounts' non-archived trades)
+      const setups = setupsOf(matchAlerts(alerts, journal.trades.filter(t => !t.archived), { before: S.alertsBeforeMin, after: S.alertsAfterMin }));
       const closed = j.trades.filter(t => t.status === 'closed');
       const typical = typicalTarget(closed), kOf = commissionRatios(closed);
       const T = Number(input.target_stops) > 0 ? Number(input.target_stops) : (S.alertsTarget > 0 ? S.alertsTarget : typical);
@@ -327,8 +334,8 @@ export function runTool(journal, name, input = {}, opts = {}) {
       const grp = x => ({ setups: x.n, mean_r: r3(x.mean), ci95_r: ci(...x.range), insufficient: x.insufficient });
       const recent = Math.min(100, Math.max(1, Number(input.recent) || 20));
       return {
-        scanner: want ? want.name : 'all scanners combined', scanners,
-        counted_by: 'setup: alerts of one scanner, pair and side, each within 30 minutes of the previous one', min_sample: minN,
+        scanner: sc.name, scanners,
+        counted_by: 'setup: alerts of one pair and side, each within 30 minutes of the previous one', min_sample: minN,
         alerts: st.alerts, setups: st.setups, waiting: st.waiting, taken: st.taken, rejected_deliberately: st.deliberate, missed: st.missed,
         take_rate_pct: r3(st.takeRate), take_rate_ci95_pct: ci(...st.takeRange), rejected_without_reason: st.unreasoned,
         what_if_rule: { target_stops: T, typical_target_stops: typical, stop_buffer_points: S.alertsStopBuffer, entry: 'first price after the alert', commission: 'included, from the trades\' own ratio per symbol' },
@@ -336,13 +343,6 @@ export function runTool(journal, name, input = {}, opts = {}) {
           difference_taken_minus_rejected_r: r3(st.diff), difference_ci95_r: ci(...st.diffRange),
           verdict: { insufficient: `not enough data: each group needs ${minN} setups with a result`, saving: 'rejections save R: taken setups did better by the same rule (95% range above zero)', costing: 'rejections cost R: rejected setups did better by the same rule (95% range below zero)', unclear: 'no clear difference yet (95% range includes zero)' }[st.verdict] },
         taken_actual_r: grp(st.takenActual),
-        // each scanner on its own: two different methods, so their what-ifs shouldn't only be read pooled
-        by_scanner: want ? undefined : SCANNERS.map(sc => [sc, setups.filter(s => s.scanner === sc.id)]).filter(([, list]) => list.length).map(([sc, list]) => {
-          const x = alertStats(list, { T, kOf, minN, tags: reasons });
-          return { scanner: sc.name, setups: x.setups, taken: x.taken, rejected_deliberately: x.deliberate, missed: x.missed,
-            take_rate_pct: r3(x.takeRate), take_rate_ci95_pct: ci(...x.takeRange), by_rule_taken: grp(x.takenWhatIf), by_rule_rejected: grp(x.deliberateWhatIf),
-            difference_taken_minus_rejected_r: r3(x.diff), difference_ci95_r: ci(...x.diffRange) };
-        }),
         by_reason: st.byReason.map(x => ({ reason: x.name, counted_as_missed: x.missed, setups: x.count, by_rule: grp(x) })),
         recent_setups: setups.slice(-recent).reverse().map(s => ({
           first_alert: s.key, scanner: scannerOf(s.scanner).name, time_utc: iso(s.start), pair: s.pair, side: s.side, timeframes: s.tfs,
@@ -368,7 +368,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
       return {
         rules: 'Each band has its own risk per trade (a fixed amount or a % of the balance, commission included like R). The band follows the balance both ways: below a level, the band under it applies again. Planned risk for each trade comes from its balance at entry.',
         flips: flips.map(({ a, plan }) => {
-          const p = flipProgress({ plan, balance: a.balance, trades: journal.trades.filter(t => t.account_id === a.id) });
+          const p = flipProgress({ plan, balance: a.balance, trades: journal.trades.filter(t => !t.archived && t.account_id === a.id) });
           const o = flipOdds(allRs, { balance: p.now, plan, perWeek, horizonWeeks: weeks, minN });
           return {
             account: acctName(j, a.id), currency: a.currency, started: iso(plan.from_time), start_balance: plan.start_balance, target: plan.target,

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.27.0 — 2026-12-25
+- **Removed BandReversalScanner & archived legacy reversal-pattern trades (schema 13):**
+  - Removed `BandReversalScanner` from scanner watchers, sidebar status, **Settings → MT5 & Scanners**, **Rejected trades**, AI/MCP tools (`get_rejected_trades`), simulator, and UI fixtures — Ledger now tracks **SmaEngulfScanner** cleanly.
+  - Added per-trade archiving (`trades.archived`, schema 13): upgrading automatically archives all `reversal pattern` trades (and any legacy `brs`-matched trades), deletes legacy `brs` alerts/tracks and `scannerOff.brs`, and keeps archived trades excluded from every statistic, chart, sizing recommendation, risk of ruin, account P&L/balance curve, flip tracker, alert match, and AI/MCP tool.
+  - Archived trades remain preserved in your journal for reference under **Trade review → All trades → Archived**, with one-click **Archive / Unarchive** inside the trade viewer.
+
 ## 1.26.2 — 2026-12-25
 - **Trade review → All trades layout fix:**
   - Expanded **All trades** to full page width (instead of squeezing it beside the 320px calendar), so the `R` column and COIL/regime badges fit cleanly without clipping on the right edge.

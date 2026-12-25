@@ -142,7 +142,7 @@ export class Ingestor {
   commissionEstimate(accountId, f) {
     if (!(num(f.volume) > 0)) return null;
     const rows = this.store.all(`SELECT symbol_norm, market, volume, commission FROM trades
-      WHERE account_id=? AND status='closed' AND volume > 0 AND commission IS NOT NULL ORDER BY close_time DESC LIMIT 200`, [accountId]);
+      WHERE account_id=? AND status='closed' AND COALESCE(archived, 0)=0 AND volume > 0 AND commission IS NOT NULL ORDER BY close_time DESC LIMIT 200`, [accountId]);
     const perLot = list => {
       const v = list.slice(0, 20).map(r => Math.max(0, -r.commission) / r.volume).sort((a, b) => a - b), m = v.length >> 1;
       return v.length ? (v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2) : null;
@@ -160,7 +160,7 @@ export class Ingestor {
     const whereArchived = s.archivedInStats === false ? ' AND a.active=1' : '';
     const rows = this.store.all(`SELECT t.decision_id, t.account_id, t.r_multiple, t.net_pnl, t.risk_money, t.risk_total, t.open_time, t.id
       FROM trades t JOIN accounts a ON a.id=t.account_id
-      WHERE t.status='closed' AND t.r_multiple IS NOT NULL${whereArchived}
+      WHERE t.status='closed' AND COALESCE(t.archived, 0)=0 AND t.r_multiple IS NOT NULL${whereArchived}
       ORDER BY t.open_time, t.id`);
     const rs = decisionOutcomes(sizingTrades(rows, s)).map(d => d.r);
     this._rec = sizing(rs, { N: s.N, testSize: s.testSize });
@@ -463,8 +463,9 @@ export class Ingestor {
 
   // Edit from the review panel. `applyToDecision` mirrors context edits to sibling fills.
   editTrade(id, patch, { applyToDecision = true } = {}) {
-    const allowed = ['setup_tag_id', 'timeframe', 'notes', 'exit_notes', 'fundamental', 'confidence', 'hr', 'hrv', 'market', 'rules_followed', 'context'];
+    const allowed = ['setup_tag_id', 'timeframe', 'notes', 'exit_notes', 'fundamental', 'confidence', 'hr', 'hrv', 'market', 'rules_followed', 'context', 'archived'];
     if ('confidence' in patch) patch = { ...patch, confidence: confidenceScore(patch.confidence) };
+    if ('archived' in patch) patch = { ...patch, archived: patch.archived ? 1 : 0 };
     const t = this.store.trade(id);
     if (!t) throw new Error(`No trade with id ${id}.`);
     const ids = applyToDecision && t.decision_id ? this.store.decisionTrades(t.decision_id).map(x => x.id) : [id];

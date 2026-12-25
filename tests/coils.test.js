@@ -21,7 +21,7 @@ test('scannerFileKind recognizes _coils.csv only for SmaEngulfScanner', () => {
     kind: 'coils',
     server: 'FusionMarkets-Demo',
   });
-  assert.equal(scannerFileKind('FusionMarkets-Demo_coils.csv', 'brs'), null);
+  assert.equal(scannerFileKind('FusionMarkets-Demo_coils.csv', 'other'), null);
 });
 
 test('parseCoilsCsv parses valid rows, handles BOM/delimiters, skips incomplete trailing lines', () => {
@@ -84,7 +84,7 @@ test('tradeCoilMatch matches logged COIL 3+ events strictly and falls back to in
     { scanner: 'ses', pair: 'EURUSD', side: 'BUY', alert_utc: utc(22, 14, 0) },
     { scanner: 'ses', pair: 'GBPUSD', side: 'BUY', alert_utc: utc(22, 14, 10) },
     { scanner: 'ses', pair: 'GBPUSD', side: 'BUY', alert_utc: utc(22, 14, 12) }, // duplicate pair: must count once
-    { scanner: 'brs', pair: 'AUDUSD', side: 'BUY', alert_utc: utc(22, 14, 14) }, // non-SES: ignored
+    { scanner: 'other', pair: 'AUDUSD', side: 'BUY', alert_utc: utc(22, 14, 14) }, // non-SES: ignored
   ];
   assert.equal(tradeCoilMatch({ key: '5', symbol_norm: 'EURUSD', direction: 'long', open_time: utc(22, 14, 15) }, coils, alerts), null);
 

@@ -31,10 +31,12 @@ export function loadTrades(db) {
 // Ask AI and the connector all leave them out. Counted by default: the accounts that get archived are often the ones
 // that went badly, so dropping them would flatter the results.
 export const isArchived = a => !!a && !a.active;
+export const isTradeArchived = t => !!t?.archived;
 export function countedTrades(trades, accounts, settings) {
-  if (settings?.archivedInStats !== false) return trades;
+  const active = (trades || []).filter(t => !t.archived);
+  if (settings?.archivedInStats !== false) return active;
   const gone = new Set(accounts.filter(isArchived).map(a => a.id));
-  return gone.size ? trades.filter(t => !gone.has(t.account_id)) : trades;
+  return gone.size ? active.filter(t => !gone.has(t.account_id)) : active;
 }
 
 // Each account's dated planned risk per trade. Empty for journals before schema 6.
@@ -55,7 +57,9 @@ export function loadSettings(db) {
 // Scanner alerts with the bridge's what-if result (alert_tracks) folded in as `track`. Empty for journals before schema 4.
 export const ALERTS_SQL = `SELECT a.*, t.entry AS t_entry, t.stop AS t_stop, t.entry_time AS t_entry_time, t.mfe AS t_mfe, t.mfe_time AS t_mfe_time,
   t.last AS t_last, t.status AS t_status, t.stopped_time AS t_stopped_time, t.until AS t_until
-  FROM alerts a LEFT JOIN alert_tracks t ON t.alert_id=a.alert_id ORDER BY a.alert_utc`;
+  FROM alerts a LEFT JOIN alert_tracks t ON t.alert_id=a.alert_id
+  WHERE COALESCE(a.scanner, 'ses')='ses'
+  ORDER BY a.alert_utc`;
 export function alertFromRow(r) {
   const { t_entry, t_stop, t_entry_time, t_mfe, t_mfe_time, t_last, t_status, t_stopped_time, t_until, ...a } = r;
   a.scanner = a.scanner || 'ses';   // journals before 1.17 have only SmaEngulfScanner's alerts
