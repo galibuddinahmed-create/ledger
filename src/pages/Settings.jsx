@@ -209,6 +209,11 @@ function GoogleDriveBackup({ s, save, toast }) {
   const [showManual, setShowManual] = useState(false);
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
+  const [showRestore, setShowRestore] = useState(false);
+  const [remote, setRemote] = useState(null);
+  const [loadingRemote, setLoadingRemote] = useState(false);
+  const [remoteErr, setRemoteErr] = useState(null);
+  const [pickedSnap, setPickedSnap] = useState('');
 
   useEffect(() => {
     if (!api.driveStatus) return;
@@ -245,6 +250,8 @@ function GoogleDriveBackup({ s, save, toast }) {
     if (!confirm('Disconnect Google Drive? Files already backed up in Google Drive stay untouched.')) return;
     const next = await api.driveDisconnect();
     setSt(next);
+    setShowRestore(false);
+    setRemote(null);
     toast('Google Drive disconnected.');
   };
 
@@ -258,10 +265,37 @@ function GoogleDriveBackup({ s, save, toast }) {
     }
   };
 
-  const badge = st.running ? 'Backing up…'
-    : st.connected ? (st.email ? `Connected · ${st.email}` : 'Connected')
-      : st.needsReconnect ? 'Reconnect needed'
-        : 'Not connected';
+  const loadRemoteBackups = async () => {
+    setLoadingRemote(true);
+    setRemoteErr(null);
+    try {
+      const list = await api.driveListBackups();
+      setRemote(list);
+      setPickedSnap(prev => (list.history?.some(h => h.id === prev) ? prev : (list.history?.[0]?.id || '')));
+    } catch (e) {
+      setRemoteErr(cleanErr(e));
+    } finally {
+      setLoadingRemote(false);
+    }
+  };
+
+  const toggleRestore = () => {
+    const next = !showRestore;
+    setShowRestore(next);
+    if (next) loadRemoteBackups();
+  };
+
+  const runRestore = async (dbFileId = null) => {
+    const r = await api.driveRestore({ dbFileId });
+    if (r?.error) toast('Drive restore failed: ' + r.error);
+  };
+
+  const restoring = st.running && st.progress?.phase === 'restore';
+  const badge = restoring ? 'Restoring…'
+    : st.running ? 'Backing up…'
+      : st.connected ? (st.email ? `Connected · ${st.email}` : 'Connected')
+        : st.needsReconnect ? 'Reconnect needed'
+          : 'Not connected';
 
   return (
     <Card title="Google Drive backup" sub={badge}>
@@ -330,20 +364,67 @@ function GoogleDriveBackup({ s, save, toast }) {
           </Row>
           <Row
             t="Sync status"
-            h={st.running ? (st.progress?.text || 'Backing up…')
+            h={st.running ? (st.progress?.text || (restoring ? 'Restoring from Google Drive…' : 'Backing up…'))
               : st.lastSuccessAt
                 ? <>Last backed up {fDateTime(st.lastSuccessAt)}{st.lastSummary ? ` · DB ${fmtMb(st.lastSummary.dbSize)} · ${st.syncedScreenshots} screenshot${st.syncedScreenshots === 1 ? '' : 's'} synced${st.lastSummary.screenshotsUploaded ? ` (+${st.lastSummary.screenshotsUploaded} last run)` : ''}` : ''}.</>
                 : 'Not backed up to Google Drive yet. Click “Back up to Drive now” to run the initial sync.'}
           >
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button className="btn small" disabled={st.running} onClick={backupNow}>{st.running ? 'Backing up…' : 'Back up to Drive now'}</button>
+              <button className="btn small" disabled={st.running} onClick={backupNow}>{st.running && !restoring ? 'Backing up…' : 'Back up to Drive now'}</button>
+              <button className="btn ghost small" disabled={st.running} onClick={toggleRestore}>{showRestore ? 'Hide restore' : 'Restore from Drive…'}</button>
               {st.folderUrl && <button className="btn ghost small" onClick={() => api.driveOpenFolder()}>Open in Drive</button>}
               <button className="btn ghost small" disabled={st.running} onClick={disconnect}>Disconnect</button>
             </div>
           </Row>
-          <div className="note" style={{ marginTop: 8 }}>
-            To restore on a new PC: download <b>{st.folderName}</b> from Google Drive, unzip it, and choose it with <b>Restore from a folder (or Drive download)…</b> above.
-          </div>
+          {showRestore && (
+            <div className="set-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <b style={{ fontSize: 13 }}>Restore directly from Google Drive</b>
+                <button className="link" disabled={loadingRemote || st.running} onClick={loadRemoteBackups}>{loadingRemote ? 'Checking…' : 'Refresh list'}</button>
+              </div>
+              {remoteErr && <div className="warnbox">{remoteErr}</div>}
+              {loadingRemote && !remote && <div className="note">Checking backups in “{st.folderName}”…</div>}
+              {!loadingRemote && remote && !remote.exists && (
+                <div className="note">No “{st.folderName}” folder found in Google Drive yet. Run a backup first.</div>
+              )}
+              {remote?.exists && (
+                <>
+                  {remote.latest ? (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <div className="note">
+                        <b>Latest backup</b> (<code>ledger.db</code>) · {fmtMb(remote.latest.size)}
+                        {remote.latest.modifiedTime ? ` · ${fDateTime(Date.parse(remote.latest.modifiedTime))}` : ''}
+                        {` · ${remote.screenshotsCount} screenshot${remote.screenshotsCount === 1 ? '' : 's'} on Drive`}
+                      </div>
+                      <button className="btn small" disabled={st.running} onClick={() => runRestore(null)}>
+                        {restoring ? 'Restoring…' : 'Restore latest'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="note">No <code>ledger.db</code> found in “{st.folderName}”.</div>
+                  )}
+                  {remote.history?.length > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span className="note"><b>Earlier snapshot:</b></span>
+                        <select className="input" style={{ width: 'auto', minWidth: 210 }} value={pickedSnap} onChange={e => setPickedSnap(e.target.value)}>
+                          {remote.history.map(h => (
+                            <option key={h.id} value={h.id}>{h.day} ({fmtMb(h.size)})</option>
+                          ))}
+                        </select>
+                      </div>
+                      <button className="btn ghost small" disabled={st.running || !pickedSnap} onClick={() => runRestore(pickedSnap)}>
+                        {restoring ? 'Restoring…' : 'Restore selected date'}
+                      </button>
+                    </div>
+                  )}
+                  <div className="note">
+                    Downloads the chosen database and any screenshots missing from this PC, verifies the database, saves a safety copy of your current journal to <code>backups/Before restore ….zip</code>, and asks you to confirm before restarting Ledger.
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </>
       )}
     </Card>

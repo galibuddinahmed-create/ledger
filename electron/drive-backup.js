@@ -128,17 +128,38 @@ class DriveApi {
     }
   }
 
-  async ensureFolder(name, parentId = null) {
+  async findFolder(name, parentId = null) {
     const parentClause = parentId ? `'${escQ(parentId)}' in parents` : "'root' in parents";
     const q = `mimeType='${FOLDER_MIME}' and name='${escQ(name)}' and ${parentClause} and trashed=false`;
     const found = await this.json(`${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id,name)&pageSize=10`);
-    if (found.files?.length) return found.files[0].id;
+    return found.files?.[0]?.id || null;
+  }
+
+  async ensureFolder(name, parentId = null) {
+    const existing = await this.findFolder(name, parentId);
+    if (existing) return existing;
     const created = await this.json(`${DRIVE_API}/files?fields=id,name`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name, mimeType: FOLDER_MIME, ...(parentId ? { parents: [parentId] } : {}) }),
     });
     return created.id;
+  }
+
+  async getFileMeta(id) {
+    return this.json(`${DRIVE_API}/files/${encodeURIComponent(id)}?fields=id,name,size,mimeType,modifiedTime,trashed`);
+  }
+
+  async downloadBytes(id) {
+    const res = await this.request(`${DRIVE_API}/files/${encodeURIComponent(id)}?alt=media`);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      const msg = body?.error?.message || res.statusText || `HTTP ${res.status}`;
+      const err = new Error(`Google Drive download failed (${res.status}): ${msg}`);
+      err.status = res.status;
+      throw err;
+    }
+    return Buffer.from(await res.arrayBuffer());
   }
 
   async listChildren(parentId) {
@@ -148,7 +169,7 @@ class DriveApi {
     do {
       const p = new URLSearchParams({
         q,
-        fields: 'nextPageToken,files(id,name,size,mimeType)',
+        fields: 'nextPageToken,files(id,name,size,mimeType,modifiedTime)',
         pageSize: '1000',
         ...(pageToken ? { pageToken } : {}),
       });
@@ -428,4 +449,197 @@ export async function runDriveBackup({
     ...state.lastSummary,
     lastSuccessAt: now,
   };
+}
+
+const isSafeFileName = name => typeof name === 'string' && name.length > 0
+  && name !== '.' && name !== '..' && !name.includes('/') && !name.includes('\\')
+  && path.basename(name) === name;
+
+async function resolveBackupFolders({ api, folderName, dataDir }) {
+  const state = dataDir ? readDriveState(dataDir) : null;
+  let rootId = null;
+  if (state && state.folderName === folderName && state.rootId && await api.isLiveFolder(state.rootId)) {
+    rootId = state.rootId;
+  } else {
+    rootId = await api.findFolder(folderName, null);
+  }
+  if (!rootId) return { rootId: null, screenshotsFolderId: null, historyFolderId: null };
+
+  let screenshotsFolderId = null;
+  if (state?.rootId === rootId && state.screenshotsFolderId && await api.isLiveFolder(state.screenshotsFolderId)) {
+    screenshotsFolderId = state.screenshotsFolderId;
+  } else {
+    screenshotsFolderId = await api.findFolder('screenshots', rootId);
+  }
+
+  let historyFolderId = null;
+  if (state?.rootId === rootId && state.historyFolderId && await api.isLiveFolder(state.historyFolderId)) {
+    historyFolderId = state.historyFolderId;
+  } else {
+    historyFolderId = await api.findFolder('history', rootId);
+  }
+
+  return { rootId, screenshotsFolderId, historyFolderId };
+}
+
+// List available backups in Google Drive (latest ledger.db, daily/monthly history snapshots, screenshot count).
+// Read-only: never creates folders or modifies Drive. Works on a brand-new PC with no local sync state.
+export async function listDriveBackups({
+  auth,
+  folderName = 'Ledger Backups',
+  dataDir = null,
+  fetchImpl = fetch,
+}) {
+  const api = new DriveApi({ auth, fetchImpl });
+  const { rootId, screenshotsFolderId, historyFolderId } = await resolveBackupFolders({ api, folderName, dataDir });
+  if (!rootId) {
+    return { exists: false, folderName, rootId: null, folderUrl: null, latest: null, history: [], screenshotsCount: 0 };
+  }
+
+  const rootChildren = await api.listChildren(rootId);
+  const latestFile = rootChildren.find(f => f.name === 'ledger.db' && f.mimeType !== FOLDER_MIME);
+  const latest = latestFile ? {
+    id: latestFile.id,
+    name: latestFile.name,
+    size: Number(latestFile.size) || 0,
+    modifiedTime: latestFile.modifiedTime || null,
+  } : null;
+
+  const history = [];
+  if (historyFolderId) {
+    const histFiles = await api.listChildren(historyFolderId);
+    for (const f of histFiles) {
+      if (f.mimeType === FOLDER_MIME) continue;
+      const m = AUTO_RE.exec(f.name);
+      if (!m) continue;
+      history.push({
+        id: f.id,
+        name: f.name,
+        day: m[1],
+        size: Number(f.size) || 0,
+        modifiedTime: f.modifiedTime || null,
+      });
+    }
+    history.sort((a, b) => b.day.localeCompare(a.day));
+  }
+
+  let screenshotsCount = 0;
+  if (screenshotsFolderId) {
+    const shotFiles = await api.listChildren(screenshotsFolderId);
+    screenshotsCount = shotFiles.filter(f => f.mimeType !== FOLDER_MIME && isSafeFileName(f.name)).length;
+  }
+
+  return {
+    exists: true,
+    folderName,
+    rootId,
+    folderUrl: driveFolderUrl(rootId),
+    latest,
+    history,
+    screenshotsCount,
+  };
+}
+
+// Download a backup from Google Drive into a temporary staging folder ready for confirmAndRestore().
+// Verifies SQLite integrity before returning; skips screenshots that already exist locally with the same size.
+export async function downloadDriveBackup({
+  auth,
+  folderName = 'Ledger Backups',
+  dbFileId = null,
+  dataDir = null,
+  existingScreenshotsDir = null,
+  includeScreenshots = true,
+  fetchImpl = fetch,
+  onProgress = () => {},
+}) {
+  const api = new DriveApi({ auth, fetchImpl });
+  onProgress({ phase: 'restore', text: 'Checking Google Drive backup folder…' });
+  const { rootId, screenshotsFolderId } = await resolveBackupFolders({ api, folderName, dataDir });
+  if (!rootId) throw new Error(`No “${folderName}” folder was found in Google Drive.`);
+
+  let target;
+  if (dbFileId) {
+    const meta = await api.getFileMeta(dbFileId);
+    if (!meta || meta.trashed || meta.mimeType === FOLDER_MIME) {
+      throw new Error('That Google Drive backup file is no longer available.');
+    }
+    target = { id: meta.id, name: meta.name, modifiedTime: meta.modifiedTime || null };
+  } else {
+    const rootChildren = await api.listChildren(rootId);
+    const latestFile = rootChildren.find(f => f.name === 'ledger.db' && f.mimeType !== FOLDER_MIME);
+    if (!latestFile) throw new Error(`No ledger.db was found in “${folderName}” on Google Drive.`);
+    target = { id: latestFile.id, name: latestFile.name, modifiedTime: latestFile.modifiedTime || null };
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ledger-drive-restore-'));
+  const dbFile = path.join(tmpDir, 'ledger.db');
+  const screenshotsDir = path.join(tmpDir, 'screenshots');
+  fs.mkdirSync(screenshotsDir, { recursive: true });
+
+  try {
+    onProgress({ phase: 'restore', text: `Downloading ${target.name} from Google Drive…` });
+    const dbBytes = await api.downloadBytes(target.id);
+    fs.writeFileSync(dbFile, dbBytes);
+
+    const chk = checkJournalFile(dbFile);
+    if (!chk.ok) throw new Error(`Downloaded database failed integrity check: ${chk.error}`);
+
+    let downloadedScreenshots = 0;
+    let skippedScreenshots = 0;
+    let totalScreenshots = 0;
+
+    if (includeScreenshots && screenshotsFolderId) {
+      onProgress({ phase: 'restore', text: 'Checking screenshots in Google Drive…' });
+      const shotFiles = (await api.listChildren(screenshotsFolderId))
+        .filter(f => f.mimeType !== FOLDER_MIME && isSafeFileName(f.name))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      totalScreenshots = shotFiles.length;
+
+      const toDownload = [];
+      for (const f of shotFiles) {
+        const remoteSize = Number(f.size) || 0;
+        let haveLocally = false;
+        if (existingScreenshotsDir && remoteSize > 0) {
+          try {
+            const st = fs.lstatSync(path.join(existingScreenshotsDir, f.name));
+            if (st.isFile() && st.size === remoteSize) haveLocally = true;
+          } catch { /* missing locally */ }
+        }
+        if (haveLocally) skippedScreenshots++;
+        else toDownload.push(f);
+      }
+
+      for (let i = 0; i < toDownload.length; i++) {
+        const f = toDownload[i];
+        onProgress({
+          phase: 'restore',
+          done: i,
+          total: toDownload.length,
+          file: f.name,
+          text: `Downloading screenshots (${i + 1}/${toDownload.length})…`,
+        });
+        const bytes = await api.downloadBytes(f.id);
+        fs.writeFileSync(path.join(screenshotsDir, f.name), bytes);
+        downloadedScreenshots++;
+      }
+    }
+
+    const label = target.name === 'ledger.db'
+      ? `Google Drive · ${folderName} (latest)`
+      : `Google Drive · ${target.name}`;
+
+    return {
+      dir: tmpDir,
+      dbFile,
+      screenshotsDir,
+      label,
+      manifest: { created: target.modifiedTime || null },
+      downloadedScreenshots,
+      skippedScreenshots,
+      totalScreenshots,
+    };
+  } catch (e) {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best effort */ }
+    throw e;
+  }
 }

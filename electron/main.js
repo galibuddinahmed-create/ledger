@@ -9,7 +9,7 @@ import { startCaptures } from './ses-capture.js';
 import { removeOriginal } from './ses-cleanup.js';
 import { runAutoBackup, autoBackupStatus, backupsDir, restoreNewestCopy } from './auto-backup.js';
 import { createElectronDriveAuth } from './drive-auth.js';
-import { runDriveBackup, readDriveState, driveFolderUrl, isDriveBackupDue } from './drive-backup.js';
+import { runDriveBackup, listDriveBackups, downloadDriveBackup, readDriveState, driveFolderUrl, isDriveBackupDue } from './drive-backup.js';
 import { openLog, captureConsole } from './log.js';
 import { captureAllPages, smokeTest, fakeAi } from './dev-aids.js';
 import { BridgeWatcher, defaultBridgeDir } from './watcher.js';
@@ -626,6 +626,50 @@ function registerIpc() {
     return getDriveStatus();
   });
   h('drive:backupNow', () => triggerDriveBackup({ force: true }));
+  h('drive:listBackups', async () => {
+    if (!driveAuth?.status().connected) throw new Error('Google Drive is not connected.');
+    const s = store.getSettings();
+    return listDriveBackups({
+      auth: driveAuth,
+      folderName: s.driveBackupFolder || 'Ledger Backups',
+      dataDir: store.dataDir,
+    });
+  });
+  h('drive:restore', async (opts = {}) => {
+    if (!driveAuth?.status().connected) return { error: 'Google Drive is not connected.' };
+    if (driveRunning) return { error: 'A Google Drive backup or restore is already running.' };
+    driveRunning = true;
+    driveLastError = null;
+    driveProgress = { phase: 'restore', text: 'Connecting to Google Drive…' };
+    sendDriveStatus();
+    let dl;
+    try {
+      const s = store.getSettings();
+      dl = await downloadDriveBackup({
+        auth: driveAuth,
+        folderName: s.driveBackupFolder || 'Ledger Backups',
+        dbFileId: opts?.dbFileId || null,
+        dataDir: store.dataDir,
+        existingScreenshotsDir: path.join(store.dataDir, 'screenshots'),
+        includeScreenshots: opts?.includeScreenshots !== false,
+        onProgress: p => { driveProgress = p; sendDriveStatus(); },
+      });
+    } catch (e) {
+      driveLastError = e?.message || String(e);
+      return { error: driveLastError };
+    } finally {
+      driveRunning = false;
+      driveProgress = null;
+      sendDriveStatus();
+    }
+    return confirmAndRestore({
+      label: dl.label,
+      dbFile: dl.dbFile,
+      screenshotsDir: dl.screenshotsDir,
+      manifest: dl.manifest,
+      cleanup: () => fs.rmSync(dl.dir, { recursive: true, force: true }),
+    });
+  });
   h('drive:openFolder', () => {
     const url = driveFolderUrl(readDriveState(store.dataDir).rootId);
     if (url) return shell.openExternal(url);

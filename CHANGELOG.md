@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.26.1 — 2026-12-25
+- **One-click restore directly from Google Drive (`Settings → App & Backups → Google Drive backup`):**
+  - Click **Restore from Drive…** to list your latest `ledger.db` backup, all `history/Auto YYYY-MM-DD.db` daily/monthly snapshots, and screenshot count directly from Google Drive (works even on a brand-new PC with no local sync state).
+  - Restores either the latest backup or any chosen historical date snapshot, verifies SQLite integrity (`checkJournalFile` + `PRAGMA quick_check`), skips screenshots already present locally with the same size, saves a pre-restore safety `.zip` of your current journal to `backups/`, asks for confirmation showing trade/account counts, swaps atomically, and restarts Ledger.
+  - Added end-to-end tests in `tests/drive-backup.test.js` covering read-only listing, brand-new PC latest restore, point-in-time snapshot restore, incremental screenshot skipping, path-traversal filtering, and corrupt database rejection.
+
 ## 1.26.0 — 2026-12-25
 - **Automatic daily incremental Google Drive backups (`Settings → App & Backups`):**
   - **Native Google OAuth 2.0 Desktop flow (`electron/drive-auth.js`):** uses PKCE S256 over a local loopback callback with the least-privilege `drive.file` scope (Ledger can only access the `Ledger Backups/` folder it creates). OAuth credentials and tokens are stored encrypted via Windows DPAPI (`safeStorage`) outside `ledger.db` and backups.

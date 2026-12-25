@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld('ledger', {
   driveCancelConnect: () => invoke('drive:cancelConnect'),
   driveDisconnect: () => invoke('drive:disconnect'),
   driveBackupNow: () => invoke('drive:backupNow'),
+  driveListBackups: () => invoke('drive:listBackups'),
+  driveRestore: opts => invoke('drive:restore', opts),
   driveOpenFolder: () => invoke('drive:openFolder'),
   exportCsv: () => invoke('export:csv'),
   changeDataDir: () => invoke('datadir:change'),

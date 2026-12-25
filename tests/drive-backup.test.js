@@ -15,9 +15,12 @@ import {
   isDriveBackupDue,
   parseBackupTime,
   runDriveBackup,
+  listDriveBackups,
+  downloadDriveBackup,
   readDriveState,
   driveStateFile,
 } from '../electron/drive-backup.js';
+import { swapInJournal } from '../electron/backup.js';
 
 const ACCT = { login: '10000001', server: 'S1', company: 'Broker One', currency: 'USD', balance: 10000 };
 const DAY = 86400000;
@@ -173,7 +176,13 @@ function createMockDrive({ failOnce401 = false } = {}) {
       const q = u.searchParams.get('q') || '';
       const matched = [...files.values()]
         .filter(f => matchQuery(f, q))
-        .map(f => ({ id: f.id, name: f.name, mimeType: f.mimeType, size: String(f.bytes?.length || 0) }));
+        .map(f => ({
+          id: f.id,
+          name: f.name,
+          mimeType: f.mimeType,
+          size: String(f.bytes?.length || 0),
+          modifiedTime: f.modifiedTime || '2026-12-25T19:00:00.000Z',
+        }));
       return jsonResponse({ files: matched });
     }
 
@@ -196,8 +205,25 @@ function createMockDrive({ failOnce401 = false } = {}) {
       const id = decodeURIComponent(single[1]);
       const cur = files.get(id);
       if (!cur) return jsonResponse({ error: { message: 'Not found' } }, 404);
+      if (method === 'GET' && u.searchParams.get('alt') === 'media') {
+        if (cur.trashed) return jsonResponse({ error: { message: 'Not found' } }, 404);
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          headers: { get: () => null },
+          async arrayBuffer() { return cur.bytes.buffer.slice(cur.bytes.byteOffset, cur.bytes.byteOffset + cur.bytes.byteLength); },
+        };
+      }
       if (method === 'GET') {
-        return jsonResponse({ id: cur.id, name: cur.name, mimeType: cur.mimeType, trashed: cur.trashed });
+        return jsonResponse({
+          id: cur.id,
+          name: cur.name,
+          mimeType: cur.mimeType,
+          size: String(cur.bytes?.length || 0),
+          modifiedTime: cur.modifiedTime || '2026-12-25T19:00:00.000Z',
+          trashed: cur.trashed,
+        });
       }
       if (method === 'PATCH') {
         const patch = JSON.parse(opts.body);
@@ -520,4 +546,109 @@ test('runDriveBackup: empty skip, incremental screenshots, resumable >4MB, reten
 
   store.close();
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('listDriveBackups and downloadDriveBackup: fresh-PC latest restore, point-in-time snapshot, skip existing screenshots, corrupt check', async () => {
+  const fakeAuth = { async getAccessToken() { return 'tok-restore'; } };
+  const mock = createMockDrive();
+
+  // 1. Empty Drive -> exists: false and does NOT create any folders
+  const emptyList = await listDriveBackups({ auth: fakeAuth, fetchImpl: mock.fetchImpl });
+  assert.equal(emptyList.exists, false);
+  assert.equal(mock.files.size, 0, 'listDriveBackups is strictly read-only');
+
+  // 2. Back up Day 1 (1 trade, 2 screenshots), then Day 2 (2 trades, 3 screenshots)
+  const { dir, store, ing } = makeJournal();
+  const shotsDir = path.join(dir, 'screenshots');
+  fs.mkdirSync(shotsDir, { recursive: true });
+  fs.writeFileSync(path.join(shotsDir, 'a.png'), Buffer.from([1, 2, 3, 4]));
+  fs.writeFileSync(path.join(shotsDir, 'b.png'), Buffer.from([5, 6, 7, 8, 9]));
+  const t1 = new Date(2026, 11, 20, 23, 0).getTime();
+  await runDriveBackup({ store, auth: fakeAuth, now: t1, fetchImpl: mock.fetchImpl });
+
+  ing.handle({
+    type: 'open',
+    account: ACCT,
+    position: {
+      id: '9009',
+      symbol: 'USDJPY',
+      direction: 'long',
+      volume: 1,
+      open_time: t1 + DAY - 3600000,
+      entry_price: 150,
+      sl_initial: 149.5,
+      risk_money: 100,
+      balance: 10000,
+      digits: 3,
+      point: 0.001,
+    },
+  });
+  fs.writeFileSync(path.join(shotsDir, 'c.png'), Buffer.from([10, 11, 12]));
+  const t2 = t1 + DAY;
+  await runDriveBackup({ store, auth: fakeAuth, now: t2, fetchImpl: mock.fetchImpl });
+
+  // Inject an unsafe filename inside Drive's screenshots folder to verify traversal protection
+  const shotsFolderId = readDriveState(dir).screenshotsFolderId;
+  mock.files.set('evil_1', {
+    id: 'evil_1',
+    name: '../escape.png',
+    mimeType: 'image/png',
+    parents: [shotsFolderId],
+    bytes: Buffer.from([99]),
+    trashed: false,
+  });
+
+  // 3. List backups with NO local dataDir (brand-new PC)
+  const listed = await listDriveBackups({ auth: fakeAuth, fetchImpl: mock.fetchImpl });
+  assert.equal(listed.exists, true);
+  assert.equal(listed.latest.name, 'ledger.db');
+  assert.deepEqual(listed.history.map(h => h.day), [localDay(t2), localDay(t1)], 'history sorted newest first');
+  assert.equal(listed.screenshotsCount, 3, 'unsafe traversal filename ignored');
+
+  // 4. Download latest onto a fresh PC -> 2 trades + all 3 screenshots, swapInJournal works end to end
+  const freshDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ledger-drive-fresh-'));
+  const dlLatest = await downloadDriveBackup({
+    auth: fakeAuth,
+    existingScreenshotsDir: path.join(freshDir, 'screenshots'),
+    fetchImpl: mock.fetchImpl,
+  });
+  assert.equal(dlLatest.downloadedScreenshots, 3);
+  assert.equal(dlLatest.skippedScreenshots, 0);
+  assert.equal(fs.existsSync(path.join(dlLatest.dir, 'escape.png')), false);
+  swapInJournal(freshDir, dlLatest.dbFile, dlLatest.screenshotsDir);
+  fs.rmSync(dlLatest.dir, { recursive: true, force: true });
+
+  const restoredLatest = new Store(freshDir, { appVersion: '1.26.1' });
+  assert.equal(restoredLatest.get('SELECT COUNT(*) c FROM trades').c, 2);
+  assert.deepEqual(fs.readdirSync(path.join(freshDir, 'screenshots')).sort(), ['a.png', 'b.png', 'c.png']);
+  restoredLatest.close();
+
+  // 5. Point-in-time restore (Day 1 snapshot) when 2 screenshots already exist locally -> skips those 2, downloads 1
+  const partialDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ledger-drive-partial-'));
+  fs.mkdirSync(path.join(partialDir, 'screenshots'), { recursive: true });
+  fs.writeFileSync(path.join(partialDir, 'screenshots', 'a.png'), Buffer.from([1, 2, 3, 4]));
+  fs.writeFileSync(path.join(partialDir, 'screenshots', 'b.png'), Buffer.from([5, 6, 7, 8, 9]));
+  const day1Snap = listed.history.find(h => h.day === localDay(t1));
+  const dlSnap = await downloadDriveBackup({
+    auth: fakeAuth,
+    dbFileId: day1Snap.id,
+    existingScreenshotsDir: path.join(partialDir, 'screenshots'),
+    fetchImpl: mock.fetchImpl,
+  });
+  assert.equal(dlSnap.skippedScreenshots, 2, 'skipped 2 matching local screenshots');
+  assert.equal(dlSnap.downloadedScreenshots, 1, 'downloaded only missing c.png');
+  assert.deepEqual(checkJournalFile(dlSnap.dbFile), { ok: true, trades: 1 }, 'Day 1 snapshot has 1 trade');
+  fs.rmSync(dlSnap.dir, { recursive: true, force: true });
+
+  // 6. Corrupt DB in Drive is rejected and temp folder is cleaned up
+  mock.files.get(listed.latest.id).bytes = Buffer.from('corrupt-not-sqlite');
+  await assert.rejects(
+    () => downloadDriveBackup({ auth: fakeAuth, fetchImpl: mock.fetchImpl }),
+    /integrity check/i,
+  );
+
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(freshDir, { recursive: true, force: true });
+  fs.rmSync(partialDir, { recursive: true, force: true });
 });
