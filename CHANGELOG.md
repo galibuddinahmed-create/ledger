@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.25.0
+- **SES screenshots.** The Windows app watches OneDrive Pictures/Screenshots for MT5 PNGs such as `UK100M12.png`. Existing files are skipped on first use. New or overwritten images match by symbol and timeframe within five minutes of an alert. Review ambiguous matches in **Rejected trades → SES capture inbox**. Unmatched files stay untouched.
+- The gallery keeps distinct images and shares them with linked trades. A manual Taken, Rejected, Missed or journal save can remove the verified original from OneDrive, including synced devices. Automatic decisions and Later leave it alone. If MT5 overwrites a file before Ledger reads it, only the surviving version can be recovered.
+- For an isolated test, set `LEDGER_DATA_DIR`, `LEDGER_BRIDGE_DIR` and `LEDGER_SCREENSHOT_DIR` to separate disposable directories. Development builds leave screenshot monitoring off unless an absolute test folder is supplied.
+
 ## 1.24.0 — 2026-12-23
 - **Auto-labeling spec (schema 12):** mechanical read-time labels with zero manual tagging (frozen definitions: `2026-12-23`):
   - **COIL window fix (`shared/coils.js`):** logged COIL trades now require `coil_utc <= open_time < deadline`, where `deadline` is the first candle close boundary of the matched SES alert's signal timeframe strictly after `coil_utc` (aligned via `candle_open_utc`; no `-2m` pre-alert allowance). Inferred pre-2.07 fallback remains separate (`kind: 'inferred'`).

@@ -5,6 +5,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Store } from './db.js';
 import { Ingestor } from './ingest.js';
+import { startCaptures } from './ses-capture.js';
+import { removeOriginal } from './ses-cleanup.js';
 import { runAutoBackup, autoBackupStatus, backupsDir, restoreNewestCopy } from './auto-backup.js';
 import { openLog, captureConsole } from './log.js';
 import { captureAllPages, smokeTest, fakeAi } from './dev-aids.js';
@@ -125,7 +127,7 @@ function createTray() {
 }
 
 function applyLoginItem(settings) {
-  if (!app.isPackaged) return; // in development this would register electron.exe
+  if (!app.isPackaged || process.env.LEDGER_DATA_DIR) return;
   app.setLoginItemSettings({ openAtLogin: !!settings.startWithWindows, args: ['--hidden'] });
 }
 
@@ -301,6 +303,30 @@ function startConnectorWatch() {
   stopKeeping = keepConnector({ entry: connectorEntry, isOn: () => !!store.getSettings().aiConnector, onRepair: () => send('connector:changed') });
 }
 // ---------- screenshots ----------
+let captures;
+
+function watchScreenshots() {
+  // A fixture or developer build must never inherit the user's live capture folder.
+  const isolated = process.env.LEDGER_DATA_DIR || !app.isPackaged;
+  const dir = isolated ? process.env.LEDGER_SCREENSHOT_DIR
+    : path.join(process.env.OneDrive || path.join(app.getPath('home'), 'OneDrive'), 'Pictures', 'Screenshots');
+  if (!dir || !path.isAbsolute(dir)) return;
+  try {
+    captures = startCaptures({
+      store, dir, onChange: notifyChange, removeOriginal,
+      isImage: buffer => !nativeImage.createFromBuffer(buffer).isEmpty(),
+    });
+  } catch (e) { console.error('[captures] Cannot start screenshot import', e); }
+}
+
+// Only call this after the user's save succeeds. Ingestion and timeouts never
+// pass through this path. A cleanup failure must not turn a saved trade into a failed save.
+async function manualDecision(manual, ids) {
+  if (manual !== true || !captures) return;
+  try { await captures.decision(ids); }
+  catch (e) { console.error('[captures] Could not finish cleanup', e); }
+}
+
 function saveScreenshot(buffer, ext = 'png') {
   const name = `${new Date().toISOString().slice(0, 10)}_${crypto.randomBytes(6).toString('hex')}.${ext.replace(/[^a-z0-9]/gi, '') || 'png'}`;
   fs.writeFileSync(path.join(store.dataDir, 'screenshots', name), buffer);
@@ -316,18 +342,40 @@ function registerIpc() {
     terminals: store.listTerminals(), diary: store.listDiary(), alerts: store.listAlerts(), coils: store.listCoils(),
     events: store.listEvents(), calendarCoverage: store.calendarCoverage(), accountRisk: store.listAccountRisk(), now: Date.now(),
   }));
-  h('alerts:update', (ids, patch) => { store.updateAlerts(ids, patch); notifyChange(); return true; });
+  h('captures:pending', () => captures?.pending() ?? []);
+  h('captures:resolve', (id, alertId) => {
+    if (!captures?.resolve(id, alertId)) throw new Error('Capture or setup unavailable. Refresh the inbox.');
+    notifyChange();
+    return true;
+  });
+  h('alerts:update', (ids, patch, manual) => {
+    store.updateAlerts(ids, patch);
+    if (['taken', 'rejected'].includes(patch.override) || 'reason_tag_id' in patch)
+      void manualDecision(manual, { alertIds: ids });
+    notifyChange();
+    return true;
+  });
   h('alerts:shot', ({ alertId, file }) => { store.addAlertScreenshot(alertId, file); notifyChange(); return true; });
   h('alerts:shotRemove', id => { store.removeAlertScreenshot(id); notifyChange(); return true; });
   h('scanner:status', () => scanner);
   h('awake:status', () => awake);
   h('diary:save', entry => { const r = store.saveDiary(entry); notifyChange(); return r; });
   h('trade:detail', id => store.tradeDetail(id));
-  h('trade:edit', (id, patch) => { ingestor.editTrade(id, patch); return store.tradeDetail(id); });
+  h('trade:edit', (id, patch, manual) => {
+    ingestor.editTrade(id, patch);
+    void manualDecision(manual, { tradeIds: [id] });
+    return store.tradeDetail(id);
+  });
   h('trade:setDecision', (id, decisionId) => { ingestor.setDecision(id, decisionId); notifyChange(); return store.tradeDetail(id); });
   h('trade:decisionTrades', decisionId => store.decisionTrades(decisionId));
-  h('prompt:saveEntry', p => { ingestor.saveEntryContext(p); notifyChange(); return true; });
-  h('prompt:saveExit', p => { ingestor.saveExitContext(p); notifyChange(); return true; });
+  for (const [name, save] of [['saveEntry', 'saveEntryContext'], ['saveExit', 'saveExitContext']]) {
+    h('prompt:' + name, (p, manual) => {
+      ingestor[save](p);
+      void manualDecision(manual, { tradeIds: p.tradeIds });
+      notifyChange();
+      return true;
+    });
+  }
 
   h('settings:set', patch => {
     const s = store.setSettings(patch); ingestor.invalidate(); applyLoginItem(s); pushEaConfig(); notifyChange(); checkAwake();
@@ -395,6 +443,7 @@ function registerIpc() {
     watcher.stop();
     for (const w of alertsWatchers) w.stop();
     calendarWatcher?.stop();
+    captures?.stop();
     store.close();
     let failed = null;
     try { swapInJournal(store.dataDir, dbFile, screenshotsDir); } catch (e) { failed = e; }
@@ -446,6 +495,7 @@ function registerIpc() {
       store.backupTo(path.join(target, 'ledger.db'));
       fs.cpSync(path.join(store.dataDir, 'screenshots'), path.join(target, 'screenshots'), { recursive: true });
     }
+    captures?.stop();
     writeConfig({ ...readConfig(), dataDir: target });
     quitting = true; app.relaunch(); app.exit(0);
     return target;
@@ -557,6 +607,7 @@ app.whenReady().then(() => {
   alertsWatchers = SCANNERS.map(sc => new AlertsWatcher({ scanner: sc, dir: scannerDirFor(watcher.dir, sc), bridgeDir: watcher.dir, store,
     version: app.getVersion(), watchList, isOn: () => scannerOn(sc.id, store.getSettings()), onChange: notifyChange, onStatus: () => checkScanner(), log: alertLog }));
   for (const w of alertsWatchers) w.start();
+  watchScreenshots();
   calendarWatcher = new CalendarWatcher({ dir: calendarDirFor(watcher.dir, store.getSettings()), store, onChange: notifyChange, log: alertLog });
   calendarWatcher.start();
   ai = new AiService({
@@ -583,5 +634,5 @@ app.whenReady().then(() => {
   setTimeout(() => { autoBackup(); setInterval(autoBackup, 3600000); }, 10000);
 });
 
-app.on('before-quit', () => { quitting = true; keepAwake.set(false); watcher?.stop(); for (const w of alertsWatchers) w.stop(); calendarWatcher?.stop(); store?.close(); });
+app.on('before-quit', () => { quitting = true; keepAwake.set(false); watcher?.stop(); for (const w of alertsWatchers) w.stop(); calendarWatcher?.stop(); captures?.stop(); store?.close(); });
 app.on('window-all-closed', () => { /* stay in the tray */ });

@@ -66,7 +66,7 @@ export default function EntryPrompt({ m, decisionId, queued, onClose, toast }) {
     setSaving(true);
     try {
       await api.saveEntry({ tradeIds: fills.map(f => f.id), setupTagId: setup, tagIds: tags, timeframe: tf, notes: note.trim(),
-        fundamental: fund, confidence: conf, hr: hr === '' ? null : hr, hrv: hrv === '' ? null : hrv, screenshots: shots });
+        fundamental: fund, confidence: conf, hr: hr === '' ? null : hr, hrv: hrv === '' ? null : hrv, screenshots: shots }, true);
       toast(`Saved ${first.symbol_norm} to the journal`);
       onClose();
     } catch (e) {

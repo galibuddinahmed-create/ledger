@@ -324,7 +324,7 @@ export function setupsOf(matched, { gap = SETUP_GAP } = {}) {
     s.overridden = s.alerts.some(a => a.override);
     s.track = s.first.track || null;
     s.ids = s.alerts.map(a => a.alert_id);
-    s.screenshots = s.alerts.flatMap(a => a.screenshots || []);
+    s.screenshots = s.alerts.flatMap(a => a.screenshots || []).sort((a, b) => a.created_at - b.created_at);
   }
   return setups;
 }

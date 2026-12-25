@@ -26,7 +26,7 @@ export default function ExitPrompt({ m, decisionId, queued, onClose, toast }) {
     if (saving) return;   // a double click or Ctrl+Enter twice must not attach the screenshots twice
     setSaving(true);
     try {
-      await api.saveExit({ tradeIds: closed.map(f => f.id), exitNotes: notes.trim(), ruleBreakIds: breaks, screenshots: shots });
+      await api.saveExit({ tradeIds: closed.map(f => f.id), exitNotes: notes.trim(), ruleBreakIds: breaks, screenshots: shots }, true);
       toast(breaks.length ? `Saved: ${breaks.length} rule${breaks.length > 1 ? 's' : ''} flagged as broken` : 'Saved: plan followed');
       onClose();
     } catch (e) {

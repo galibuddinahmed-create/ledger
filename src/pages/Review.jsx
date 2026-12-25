@@ -73,8 +73,11 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
   if (idea) {
     const list = from === 'all' ? allRows : days.get(idea.day)?.ideas || [];
     const items = list.some(i => i.key === idea.key) ? list : [idea];
+    const setupShots = alertSetups
+      .filter(s => s.scanner === 'ses' && s.status === 'taken' && s.ideas.some(i => i.key === idea.key))
+      .flatMap(s => s.screenshots);
     return (
-      <Viewer m={m} idea={idea} fill={viewed} list={items} from={from} coil={coilByKey.get(idea.key)} regime={regimeByKey.get(idea.key)} toast={toast} openEntry={openEntry} openExit={openExit}
+      <Viewer m={m} idea={idea} fill={viewed} list={items} from={from} setupShots={setupShots} coil={coilByKey.get(idea.key)} regime={regimeByKey.get(idea.key)} toast={toast} openEntry={openEntry} openExit={openExit}
         go={(i, t) => setReviewId((t || i.fills.find(f => f.account_id === viewed.account_id) || i.first).id)}
         back={() => { if (from === 'day') { setDay(idea.day); setMode('day'); } setReviewId(null); }} />
     );
@@ -234,7 +237,7 @@ function IdeaRow({ i, m, coil, regime, onClick }) {
 }
 
 // ---------- trade view ----------
-function Viewer({ m, idea, fill, list, from, coil, regime, go, back, toast, openEntry, openExit }) {
+function Viewer({ m, idea, fill, list, from, setupShots, coil, regime, go, back, toast, openEntry, openExit }) {
   const idx = list.findIndex(i => i.key === idea.key), n = list.length;
   const top = useRef(null);
   const t = fill;
@@ -275,21 +278,28 @@ function Viewer({ m, idea, fill, list, from, coil, regime, go, back, toast, open
           </button>
         ))}</div>
       )}
-      <Detail m={m} idea={idea} t={t} coil={coil} regime={regime} edit={edit} pick={f => go(idea, f)} toast={toast} />
+      <Detail m={m} idea={idea} t={t} setupShots={setupShots} coil={coil} regime={regime} edit={edit} pick={f => go(idea, f)} toast={toast} />
     </div>
   );
 }
 
 // Not remounted per trade, so the day's diary below stays open and keeps its typing while moving through that day.
-function Detail({ m, idea, t, coil, regime, edit, pick, toast }) {
+function Detail({ m, idea, t, setupShots, coil, regime, edit, pick, toast }) {
   const [d, setD] = useState(null);
-  const [shot, setShot] = useState(0);
+  const [shot, setShot] = useState(null);
   const [zoom, setZoom] = useState(null);
-  useEffect(() => { setShot(0); setZoom(null); }, [idea.key]);
+  useEffect(() => { setShot(null); setZoom(null); }, [idea.key]);
   useEffect(() => { setD(null); }, [t.id]);
   useEffect(() => { let live = true; api.tradeDetail(t.id).then(x => live && setD(x)); return () => { live = false; }; }, [t.id, t.updated_at]);
   const shots = ideaShots(idea);
-  const cur = shots[Math.min(shot, shots.length - 1)];
+  const seen = new Set(shots.map(s => s.file));
+  for (const s of setupShots) {
+    if (seen.has(s.file)) continue;
+    seen.add(s.file);
+    shots.push({ ...s, shared: true });
+  }
+  shots.sort((a, b) => a.created_at - b.created_at);
+  const cur = shots.find(s => s.file === shot) || shots[0];
   const acct = m.acctById.get(t.account_id);
   const rules = m.tags.filter(x => x.kind === 'rule');
   // the target in R follows TP moves; the target at entry is kept beside it once it has moved
@@ -341,10 +351,10 @@ function Detail({ m, idea, t, coil, regime, edit, pick, toast }) {
           {cur ? <img src={shotUrl(cur.file)} alt="" onClick={() => setZoom(shotUrl(cur.file))} title="Click to enlarge" /> : <div className="note" style={{ padding: 40 }}>No screenshot attached</div>}
         </div>
         <div className="thumbs">
-          {shots.map((s, i) => (
-            <div key={s.file} className={'th' + (s === cur ? ' on' : '')} onClick={() => setShot(i)} title={s.phase}>
+          {shots.map(s => (
+            <div key={s.file} className={'th' + (s === cur ? ' on' : '')} onClick={() => setShot(s.file)} title={s.shared ? 'Shared SES setup screenshot' : s.phase}>
               <img src={shotUrl(s.file)} alt="" />
-              <button className="x" onClick={e => { e.stopPropagation(); removeShot(s); }}>✕</button>
+              {s.shared ? <span className="shot-source">SES</span> : <button className="x" onClick={e => { e.stopPropagation(); removeShot(s); }}>✕</button>}
             </div>
           ))}
         </div>
@@ -422,7 +432,7 @@ function Editor({ t, m, toast }) {
     if (t.context === 'pending' && (tags.length || setup)) patch.context = 'complete';
     const stopChanged = stopEditable && String(stop).trim() !== String(t.sl_initial ?? '');
     if (stopChanged) patch.sl_initial = String(stop).trim();   // checked in the main process
-    try { await api.editTrade(t.id, patch); }
+    try { await api.editTrade(t.id, patch, true); }
     catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); return; }
     toast('Trade updated' + (t.decision_id ? (stopChanged ? ' (original stop: this fill only)' : ' (all fills of this decision)') : ''));
   };

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { alertStats, SCANNERS } from '../../shared/alerts.js';
 import { api, fR, isNum, plural } from '../lib.js';
 import { Card, PageHead, Empty, NumField, Inference, Certain, VerdictBadge, MiniCI, ProgressBar, Slices } from '../components/ui.jsx';
-import { useAlertSetups, useAlertContext, SetupTable, setupState } from '../components/Alerts.jsx';
+import { useAlertSetups, useAlertContext, CaptureInbox, SetupTable, setupState } from '../components/Alerts.jsx';
 
 const rg = a => (a && isNum(a[0]) && isNum(a[1]) ? `${fR(a[0])} to ${fR(a[1])}` : 'needs 2+');
 const SHOW = [['all', 'All'], ['rejected', 'Rejected'], ['missed', 'Missed'], ['taken', 'Taken'], ['waiting', 'Waiting'], ['noreason', 'No reason yet']];
@@ -26,10 +26,13 @@ export default function Rejected({ m, now, openReview }) {
   if (!(m.alerts || []).length) return (
     <>
       <PageHead title="Rejected trades" right={<VerdictBadge cls="muted" label="No alerts yet" tag="certain" />} />
-      <Card><Empty>
-        No scanner alerts yet. Ledger reads the alert logs of SmaEngulfScanner and BandReversalScanner (MT5's shared folder, <code>Common\Files\&lt;scanner&gt;\&lt;server&gt;_alerts.csv</code>) as soon as a line is added.
-        Each scanner writes its log when its <i>Alert log</i> input is on, one line per alert it sends. Settings → MT5 &amp; Scanners turns each scanner on or off.
-      </Empty></Card>
+      <div className="stack">
+        <CaptureInbox model={m} />
+        <Card><Empty>
+          No scanner alerts yet. Ledger reads the alert logs of SmaEngulfScanner and BandReversalScanner (MT5's shared folder, <code>Common\Files\&lt;scanner&gt;\&lt;server&gt;_alerts.csv</code>) as soon as a line is added.
+          Each scanner writes its log when its <i>Alert log</i> input is on, one line per alert it sends. Settings → MT5 &amp; Scanners turns each scanner on or off.
+        </Empty></Card>
+      </div>
     </>
   );
 
@@ -56,6 +59,7 @@ export default function Rejected({ m, now, openReview }) {
       </PageHead>
 
       <div className="stack">
+        <CaptureInbox model={m} />
         {st.unreasoned > 0 && show !== 'noreason' && (
           <div className="card action-strip">
             <div className="action-item">
