@@ -88,7 +88,7 @@ export default function Import({ setPage }) {
               <li>Drop that file above. Repeat for each account.</li>
             </ol>
             <div className="note" style={{ marginTop: 12 }}>
-              Report language must be English. Initial stop comes from the opening order (or final stop if on the losing side). Risk is reconstructed from each trade's own P/L.
+              Report language must be English. Initial stop comes from the opening order only (if none was set on the order, add it in Trade review). Risk is reconstructed from each trade's own P/L.
             </div>
           </Card>
           <Card title="Other platforms: CSV format">

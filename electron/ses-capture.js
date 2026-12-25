@@ -7,6 +7,9 @@ import { captureCandidates, parseCaptureName, sesSetups } from '../shared/ses-ca
 const RECONCILE_MS = 4000;
 const SETTLE_MS = 400;
 const ALERT_GRACE_MS = 60000;
+const CLEANUP_RETRY_BASE_MS = 15000;
+const CLEANUP_RETRY_MAX_MS = 3600000;
+const CLEANUP_MAX_BG_RETRIES = 12;
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -104,6 +107,8 @@ export function startCaptures({
   const gallery = path.join(store.dataDir, 'screenshots');
   const observed = new Map();
   const seen = new Map();
+  const retryState = new Map();
+  const activeAlerts = () => countedAlerts(store.listAlerts(), store.getSettings());
   for (const row of store.all('SELECT name, signature FROM ses_capture_seen WHERE dir=?', [dir])) {
     seen.set(row.name, row.signature);
   }
@@ -216,7 +221,7 @@ export function startCaptures({
         settleIn = Math.min(settleIn, remaining);
         continue;
       }
-      setups ??= sesSetups(store.listAlerts());
+      setups ??= sesSetups(activeAlerts());
       const matches = captureCandidates(setups, file);
       if (!matches.length) {
         if (now - observation.since >= alertGraceMs) {
@@ -273,7 +278,7 @@ export function startCaptures({
       }
     } else {
       if (!JSON.parse(row.candidates).some(candidate => candidate.id === alertId)) return false;
-      const setup = sesSetups(store.listAlerts()).find(candidate => candidate.ids.includes(alertId));
+      const setup = sesSetups(activeAlerts()).find(candidate => candidate.ids.includes(alertId));
       if (!setup || !savedName(row) || !verified(path.join(gallery, row.file), row.sha256)) return false;
       store.tx(() => attach(row, setup));
     }
@@ -286,11 +291,11 @@ export function startCaptures({
     if (stopped || (!alertIds.length && !tradeIds.length)) return;
     const time = Date.now();
     const settings = store.getSettings();
-    const alerts = store.listAlerts();
+    const alerts = countedAlerts(store.listAlerts(), settings);
     const linked = new Set(alertIds);
     if (tradeIds.length) {
       const trades = new Set(tradeIds);
-      const matched = matchAlerts(countedAlerts(alerts, settings), store.listTrades(),
+      const matched = matchAlerts(alerts, store.listTrades(),
         { before: settings.alertsBeforeMin, after: settings.alertsAfterMin });
       for (const alert of matched) {
         if (alert.ideas.some(idea => idea.fills.some(fill => trades.has(fill.id)))) linked.add(alert.alert_id);
@@ -308,7 +313,7 @@ export function startCaptures({
     return retryCleanup();
   }
 
-  function retryCleanup() {
+  function retryCleanup({ respectBackoff = false } = {}) {
     if (stopped) return Promise.resolve();
     if (cleanupRun) return cleanupRun;
     cleanupRun = Promise.resolve().then(async () => {
@@ -316,14 +321,28 @@ export function startCaptures({
       const rows = store.all("SELECT * FROM ses_captures WHERE dir=? AND cleanup='retry' ORDER BY id", [dir]);
       for (const row of rows) {
         if (stopped) break;
-        if (!savedName(row) || !hasAttachment(row) || !verified(path.join(gallery, row.file), row.sha256)) continue;
-        let result;
+        if (!savedName(row) || !hasAttachment(row)) {
+          store.run("UPDATE ses_captures SET cleanup='detached' WHERE id=?", [row.id]);
+          retryState.delete(row.id);
+          continue;
+        }
+        if (respectBackoff) {
+          const st = retryState.get(row.id);
+          if (st && (st.tries >= CLEANUP_MAX_BG_RETRIES || Date.now() < st.nextAt)) continue;
+        }
+        if (!verified(path.join(gallery, row.file), row.sha256)) continue;
+        let result = 'retry';
         try {
           result = await removeOriginal({ dir: row.dir, name: row.name, mtimeMs: row.mtime_ms,
             sha256: row.sha256, dev: row.dev, ino: row.ino });
-        } catch { continue; }
+        } catch { result = 'retry'; }
         if (!stopped && (result === 'deleted' || result === 'changed')) {
           store.run('UPDATE ses_captures SET cleanup=? WHERE id=?', [result, row.id]);
+          retryState.delete(row.id);
+        } else if (!stopped) {
+          const tries = (retryState.get(row.id)?.tries || 0) + 1;
+          const wait = Math.min(CLEANUP_RETRY_MAX_MS, CLEANUP_RETRY_BASE_MS * 2 ** Math.min(tries - 1, 8));
+          retryState.set(row.id, { tries, nextAt: Date.now() + wait });
         }
       }
     }).finally(() => { cleanupRun = null; });
@@ -341,7 +360,7 @@ export function startCaptures({
   void retryCleanup();
   const timer = setInterval(() => {
     scan();
-    void retryCleanup();
+    void retryCleanup({ respectBackoff: true });
   }, RECONCILE_MS);
   timer.unref?.();
   return { stop, scan, pending, resolve, decision, retryCleanup };

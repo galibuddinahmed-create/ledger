@@ -21,7 +21,7 @@ export default function Returns({ m }) {
   const c = useColors();
   const decs = m.decisions, rs = m.rs, minN = m.settings.minSample;
   // with a date filter, the pace is measured up to the filter's last day, not today
-  const until = m.filter?.to ? new Date(m.filter.to + 'T23:59:59').getTime() : null;
+  const until = m.filter?.to ? new Date(m.filter.to + 'T23:59:59.999').getTime() : null;
   const freq = useMemo(() => tradeFrequency(decs, { until }), [decs, until]);
   const [p, setP] = useState({ riskPct: +m.rec.perTrade.toFixed(2), perWeek: null, capital: 10000, edge: true });
   useEffect(() => { setP(x => ({ ...x, riskPct: +m.rec.perTrade.toFixed(2) })); }, [m.rec.perTrade]);   // follow the recommendation, like Normality

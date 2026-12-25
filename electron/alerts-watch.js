@@ -266,9 +266,14 @@ export class CalendarWatcher {
       const parsed = parseCalendarJson(text);
       if (!parsed) return;
       const range = Number.isFinite(parsed.from_utc) && Number.isFinite(parsed.to_utc) ? [parsed.from_utc, parsed.to_utc] : null;
+      const prevCoverage = JSON.stringify(this.store.calendarCoverage());
       const changed = this.store.upsertEvents(parsed.events, range);
+      const coverageChanged = JSON.stringify(this.store.calendarCoverage()) !== prevCoverage;
       this.sig = sig;
-      if (changed) { this.log(`${changed} calendar event(s) updated`); this.onChange(); }
+      if (changed || coverageChanged) {
+        if (changed) this.log(`${changed} calendar event(s) updated`);
+        this.onChange();
+      }
     } catch (e) { this.log(`calendar: ${e.message}`); }
   }
 }

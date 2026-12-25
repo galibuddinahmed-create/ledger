@@ -8,7 +8,7 @@ import { serverToUtc } from '../shared/time.js';
 import { derive, riskFromPnl, widenByFills } from './ingest.js';
 import { normalizeSymbol, classifyMarket, timeframeFromComment } from '../shared/symbols.js';
 
-const numOf = s => {
+const numOf = (s, commaDecimal = false) => {
   if (s == null) return null;
   if (typeof s === 'number') return s;
   let t = String(s).replace(/\s/g, '').replace(/[^\d.,\-eE]/g, '');
@@ -16,9 +16,9 @@ const numOf = s => {
     // Whichever appears last is the decimal separator; the other is thousands grouping.
     t = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
   } else if (t.includes(',')) {
-    // Single comma with non-3 trailing digits (or multiple commas? thousands) -> decimal if single and not ,ddd$
     const parts = t.split(',');
-    t = parts.length === 2 ? parts[0] + '.' + parts[1] : t.replace(/,/g, '');
+    const thousands = !commaDecimal && parts.length === 2 && /^-?[1-9]\d{0,2}$/.test(parts[0]) && /^\d{3}$/.test(parts[1]);
+    t = parts.length === 2 && !thousands ? parts[0] + '.' + parts[1] : t.replace(/,/g, '');
   }
   if (t === '' || t === '-' || t === '.') return null;
   const v = Number(t);
@@ -77,9 +77,13 @@ async function xlsxToRows(file) {
   return rows;
 }
 
-function csvToRows(text) {
+function csvDelim(text) {
+  const first = text.split('\n')[0] || '';
+  return (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : (text.includes('\t') && !text.includes(',') ? '\t' : ',');
+}
+
+function csvToRows(text, delim = csvDelim(text)) {
   const rows = []; let row = [], cur = '', q = false;
-  const delim = (text.split('\n')[0].match(/;/g) || []).length > (text.split('\n')[0].match(/,/g) || []).length ? ';' : (text.includes('\t') && !text.includes(',') ? '\t' : ',');
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (q) { if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
@@ -216,26 +220,27 @@ export function positionsFromReport(parsed, tzMode = 'nyclose') {
 }
 
 // Generic CSV: one row per round-trip trade (see the Import screen for the column list).
-export function positionsFromCsv(rows, tzMode = 'utc') {
+export function positionsFromCsv(rows, tzMode = 'utc', { commaDecimal = false } = {}) {
   const header = rows[0].map(norm);
   const c = name => header.indexOf(name);
   const need = ['account', 'position_id', 'symbol', 'direction', 'open_time', 'close_time', 'entry_price', 'exit_price', 'profit'];
   const missing = need.filter(n => c(n) < 0);
   if (missing.length) throw new Error('CSV is missing columns: ' + missing.join(', '));
   const out = [];
+  const parseNum = v => numOf(v, commaDecimal);
   for (const r of rows.slice(1)) {
     if (!r.length || r.every(x => !x)) continue;
     const dirRaw = String(r[c('direction')]).toLowerCase();
     const direction = /^(s|short|sell)/.test(dirRaw) ? 'short' : 'long';
     const g = n => (c(n) >= 0 ? r[c(n)] : null);
-    const entry = numOf(g('entry_price')), exit = numOf(g('exit_price')), sl = numOf(g('sl')) || null, gross = numOf(g('profit')) ?? 0;
-    const risk = numOf(g('risk_money')) || riskFromPnl(entry, sl, exit, gross);
+    const entry = parseNum(g('entry_price')), exit = parseNum(g('exit_price')), sl = parseNum(g('sl')) || null, gross = parseNum(g('profit')) ?? 0;
+    const risk = parseNum(g('risk_money')) || riskFromPnl(entry, sl, exit, gross);
     const exitType = String(g('exit_type') || '').toLowerCase();
     out.push({ account: String(g('account')), broker: g('broker'), currency: g('currency'),
-      id: String(g('position_id')), symbol: String(g('symbol')), direction, volume: numOf(g('volume')),
+      id: String(g('position_id')), symbol: String(g('symbol')), direction, volume: parseNum(g('volume')),
       open_time: serverToUtc(g('open_time'), tzMode), close_time: serverToUtc(g('close_time'), tzMode),
-      entry_price: entry, exit_price: exit, sl_initial: sl, tp_initial: numOf(g('tp')) || null, requested_price: null,
-      risk_money: risk, balance: numOf(g('balance')), gross_profit: gross, commission: numOf(g('commission')) ?? 0, swap: numOf(g('swap')) ?? 0,
+      entry_price: entry, exit_price: exit, sl_initial: sl, tp_initial: parseNum(g('tp')) || null, requested_price: null,
+      risk_money: risk, balance: parseNum(g('balance')), gross_profit: gross, commission: parseNum(g('commission')) ?? 0, swap: parseNum(g('swap')) ?? 0,
       comment: g('comment') || null, timeframe: timeframeFromComment(g('timeframe')) || timeframeFromComment(g('comment')),
       exit_reason: exitType.startsWith('stop') || exitType === 'sl' ? 'sl' : exitType.startsWith('target') || exitType === 'tp' ? 'tp' : exitType ? 'client' : null });
   }
@@ -248,8 +253,9 @@ export async function readImportFile(file, tzMode) {
   const hash = crypto.createHash('sha256').update(buf).digest('hex');
   if (ext === '.csv' || ext === '.txt') {
     const text = decodeHtml(buf);
-    const rows = csvToRows(text);
-    return { kind: 'csv', hash, info: {}, positions: positionsFromCsv(rows, tzMode === 'nyclose' ? 'utc' : tzMode) };
+    const delim = csvDelim(text);
+    const rows = csvToRows(text, delim);
+    return { kind: 'csv', hash, info: {}, positions: positionsFromCsv(rows, tzMode === 'nyclose' ? 'utc' : tzMode, { commaDecimal: delim === ';' }) };
   }
   const rows = ext === '.xlsx' ? await xlsxToRows(file) : htmlToRows(decodeHtml(buf));
   const parsed = parseMt5Report(rows);

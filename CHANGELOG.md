@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.25.1 — 2026-12-25
+- **Audit fixes across bridge (`LedgerBridge 2.32`), backend, SES capture, analytics, and UI:**
+  - **MT5 bridge (`LedgerBridge 2.32`):** stopped overwriting first-fill `riskMoney` on netting scale-ins so `Ingestor.scaledRisk()` no longer double-scales risk and R on close; added `H3`, `H6`, `H8`, `H12`, `W1`, and `MN1` to `ParseTf()` so multi-candle what-if stops work on higher timeframes.
+  - **Import & backend accuracy:** fixed English thousands-separator parsing (`10,000`, `1,500`) in CSV/HTML imports while keeping European semicolon comma-decimals; `Ingestor.recommendation()` now excludes archived accounts when `archivedInStats` is off and invalidates on account changes; `onClose()` no longer shrinks MAE/MFE captured by `onUpdate()`; `restoreNewestCopy()` retries transient file locks and returns errors cleanly instead of crashing startup; `CalendarWatcher` notifies the UI when coverage expands with zero new events.
+  - **SES screenshot capture & cleanup:** saving the Reject prompt without picking a reason no longer triggers OneDrive original deletion; `ses-capture` now filters alerts through `countedAlerts()` (honouring `scannerOff`), backs off background cleanup retries instead of spawning PowerShell every 4 seconds, and marks detached rows when an alert screenshot is removed; trade screenshots now include `created_at` so shared SES screenshots sort chronologically in Trade review.
+  - **UI & analytics polish:** fixed `regimeCount` tab count on **Edge**, fallback COIL/regime badges when viewing a trade outside the active filter in **Trade review**, end-of-day `.999` ms filter timestamps (`lib.js`, `Returns`, `Ruin`), `Import` stop-loss help text, `UKOIL` currency mapping (`USD`) in `regime.js`, and `ruinPct` clamping in `ruinByRisk()`.
+
 ## 1.25.0
 - **SES screenshots.** The Windows app watches OneDrive Pictures/Screenshots for MT5 PNGs such as `UK100M12.png`. Existing files are skipped on first use. New or overwritten images match by symbol and timeframe within five minutes of an alert. Review ambiguous matches in **Rejected trades → SES capture inbox**. Unmatched files stay untouched.
 - The gallery keeps distinct images and shares them with linked trades. A manual Taken, Rejected, Missed or journal save can remove the verified original from OneDrive, including synced devices. Automatic decisions and Later leave it alone. If MT5 overwrites a file before Ledger reads it, only the surviving version can be recovered.

@@ -54,7 +54,7 @@ export function filterActive(f) {
 
 export function applyFilter(trades, f) {
   const from = f.from ? new Date(f.from + 'T00:00:00').getTime() : null;
-  const to = f.to ? new Date(f.to + 'T23:59:59').getTime() : null;
+  const to = f.to ? new Date(f.to + 'T23:59:59.999').getTime() : null;
   return keepLastDecisions(trades.filter(t =>
     (!f.accounts.length || f.accounts.includes(t.account_id)) &&
     (!f.markets.length || f.markets.includes(t.market)) &&

@@ -16,7 +16,7 @@ export function loadTrades(db) {
     ORDER BY t.open_time, t.id`).all();
   const tagM = groupBy(db.prepare('SELECT trade_id, tag_id FROM trade_tags').all(), r => r.tag_id);
   const ruleM = groupBy(db.prepare('SELECT trade_id, tag_id FROM trade_rule_breaks').all(), r => r.tag_id);
-  const shotM = groupBy(db.prepare('SELECT trade_id, id, phase, file FROM screenshots ORDER BY id').all(), r => ({ id: r.id, phase: r.phase, file: r.file }));
+  const shotM = groupBy(db.prepare('SELECT trade_id, id, phase, file, created_at FROM screenshots ORDER BY id').all(), r => ({ id: r.id, phase: r.phase, file: r.file, created_at: r.created_at ?? 0 }));
   for (const t of trades) {
     t.tag_ids = tagM.get(t.id) || [];
     t.rule_break_ids = ruleM.get(t.id) || [];

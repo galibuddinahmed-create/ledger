@@ -20,11 +20,11 @@
 //+------------------------------------------------------------------+
 #property service
 #property copyright   "Ledger"
-#property version     "2.31"
+#property version     "2.32"
 #property description "Ledger trade journal bridge. Sends every trade on this account to the Ledger app."
 #property description "Read-only service: add it once under Navigator > Services; it starts with MT5."
 
-#define EA_VERSION   "2.31"
+#define EA_VERSION   "2.32"
 #define ROOT         "TradeJournal\\"
 #define TRACK_MS     250
 #define MAX_TICKS    200000
@@ -495,8 +495,14 @@ ENUM_TIMEFRAMES ParseTf(string tf)
    if(tf == "M30") return PERIOD_M30;
    if(tf == "H1")  return PERIOD_H1;
    if(tf == "H2")  return PERIOD_H2;
+   if(tf == "H3")  return PERIOD_H3;
    if(tf == "H4")  return PERIOD_H4;
+   if(tf == "H6")  return PERIOD_H6;
+   if(tf == "H8")  return PERIOD_H8;
+   if(tf == "H12") return PERIOD_H12;
    if(tf == "D1")  return PERIOD_D1;
+   if(tf == "W1")  return PERIOD_W1;
+   if(tf == "MN1") return PERIOD_MN1;
    return PERIOD_CURRENT;
   }
 
@@ -955,8 +961,9 @@ void Reconcile()
         }
       if(vol > g_pos[k].volume + 1e-8)
         {
+         // Keep g_pos[k].riskMoney as the first fill's risk so Ledger's scaledRisk() on close
+         // scales accurately across all IN deals without double-counting.
          g_pos[k].volume = vol; g_pos[k].entry = entry;
-         if(g_pos[k].slInit > 0) g_pos[k].riskMoney = RiskMoney(g_pos[k].symbol, g_pos[k].dir, vol, entry, g_pos[k].slInit);
          changed = true;
         }
       else if(vol < g_pos[k].volume - 1e-8)

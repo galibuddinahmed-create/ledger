@@ -173,7 +173,7 @@ export function riskTable(rs, { risks, ruinPct = 10, horizon = 250, chosen = nul
 // risk level so the curve is smooth) and in the long run (average Lundberg bound over plausible edges).
 export function ruinByRisk(rs, { risks, ruinPct = 10, horizon = 250, edges = 100, paths = 30, B = 150, seed = 105 } = {}) {
   if (rs.length < 5 || !risks?.length) return null;
-  const F = risks.length, fs = risks.map(x => x / 100), keep = 1 - ruinPct / 100, n = rs.length;
+  const F = risks.length, fs = risks.map(x => x / 100), keep = 1 - Math.min(ruinPct, 99.9) / 100, n = rs.length;
   const r = rng(seed), hits = new Float64Array(F), eq = new Float64Array(F), dead = new Uint8Array(F);
   for (let e = 0; e < edges; e++) {
     const pool = resample(r, rs);

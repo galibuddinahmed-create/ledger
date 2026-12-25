@@ -82,6 +82,17 @@ export function autoBackupStatus(dataDir) {
   return { dir: backupsDir(dataDir), count: list.length, last: last ? { name: last.name, time: last.time, size: last.size } : null };
 }
 
+// A file operation that OneDrive or a reader may block for a moment: retry briefly before failing.
+function retry(fn, tries = 25, waitMs = 200) {
+  for (let i = 1; ; i++) {
+    try { return fn(); }
+    catch (e) {
+      if (i >= tries || !['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
+    }
+  }
+}
+
 // The journal can't be opened: move it aside (never deleted) and put the newest copy that passes its check in its
 // place. Returns { restored: name, time, trades, aside } or { error }.
 export function restoreNewestCopy(dataDir, { now = Date.now() } = {}) {
@@ -93,26 +104,26 @@ export function restoreNewestCopy(dataDir, { now = Date.now() } = {}) {
   if (!good) return { error: 'No automatic copy that can be read was found in the backups folder.' };
   const live = path.join(dataDir, 'ledger.db');
   const staged = live + '.autorestore';
-  fs.copyFileSync(good.file, staged);
   const aside = path.join(backupsDir(dataDir), `Damaged ${new Date(now).toISOString().slice(0, 16).replace('T', ' ').replace(':', '-')}`);
-  fs.mkdirSync(aside, { recursive: true });
   const moved = [];
   try {
+    fs.copyFileSync(good.file, staged);
+    fs.mkdirSync(aside, { recursive: true });
     for (const f of ['ledger.db', 'ledger.db-wal', 'ledger.db-shm']) {
       const from = path.join(dataDir, f);
       if (fs.existsSync(from)) {
         const to = path.join(aside, f);
-        fs.renameSync(from, to);
+        retry(() => fs.renameSync(from, to));
         moved.push([from, to]);
       }
     }
-    fs.renameSync(staged, live);
+    retry(() => fs.renameSync(staged, live));
   } catch (e) {
     for (const [from, to] of moved.reverse()) {
-      try { if (fs.existsSync(to) && !fs.existsSync(from)) fs.renameSync(to, from); } catch { /* leave copy aside */ }
+      try { if (fs.existsSync(to) && !fs.existsSync(from)) retry(() => fs.renameSync(to, from)); } catch { /* leave copy aside */ }
     }
     try { fs.rmSync(staged, { force: true }); } catch { /* best effort */ }
-    throw e;
+    return { error: e.message };
   }
   return { restored: good.name, time: good.time, trades: good.chk.trades, aside };
 }

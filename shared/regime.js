@@ -60,7 +60,7 @@ export function londonWeekKey(utcMs) {
 }
 
 // Currencies implied by a normalised instrument symbol (e.g. EURUSD -> ['EUR','USD'], XAUUSD -> ['XAU','USD'], US500 -> ['USD']).
-const INDEX_CCY = { US30: 'USD', NAS100: 'USD', US500: 'USD', US2000: 'USD', USOIL: 'USD', UKOIL: 'GBP', NATGAS: 'USD', GER40: 'EUR', EU50: 'EUR', FRA40: 'EUR', UK100: 'GBP', JP225: 'JPY', AUS200: 'AUD', HK50: 'HKD' };
+const INDEX_CCY = { US30: 'USD', NAS100: 'USD', US500: 'USD', US2000: 'USD', USOIL: 'USD', UKOIL: 'USD', NATGAS: 'USD', GER40: 'EUR', EU50: 'EUR', FRA40: 'EUR', UK100: 'GBP', JP225: 'JPY', AUS200: 'AUD', HK50: 'HKD' };
 export function symbolCurrencies(symbol) {
   const s = normalizeSymbol(symbol);
   if (!s) return [];

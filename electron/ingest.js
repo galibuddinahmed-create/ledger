@@ -157,7 +157,11 @@ export class Ingestor {
     if (this._rec && (!this._recDirty || Date.now() - this._recAt < 30000)) return this._rec;
     const s = this.store.getSettings();
     // the closed decisions since the sizing date (Sizing page), as in the app
-    const rows = this.store.all(`SELECT decision_id, account_id, r_multiple, net_pnl, risk_money, risk_total, open_time, id FROM trades WHERE status='closed' AND r_multiple IS NOT NULL ORDER BY open_time, id`);
+    const whereArchived = s.archivedInStats === false ? ' AND a.active=1' : '';
+    const rows = this.store.all(`SELECT t.decision_id, t.account_id, t.r_multiple, t.net_pnl, t.risk_money, t.risk_total, t.open_time, t.id
+      FROM trades t JOIN accounts a ON a.id=t.account_id
+      WHERE t.status='closed' AND t.r_multiple IS NOT NULL${whereArchived}
+      ORDER BY t.open_time, t.id`);
     const rs = decisionOutcomes(sizingTrades(rows, s)).map(d => d.r);
     this._rec = sizing(rs, { N: s.N, testSize: s.testSize });
     this._recDirty = false;
@@ -243,7 +247,10 @@ export class Ingestor {
     });
     if (type === 'close' || type === 'held') this.invalidate();
     // a new trade on an archived account: it's in use again (a re-announced or closing trade doesn't count)
-    if (result?.notify === 'opened' && this.store.unarchiveAccount(acct.id)) console.log('[accounts] new trade on archived account', acct.id, '- restored');
+    if (result?.notify === 'opened' && this.store.unarchiveAccount(acct.id)) {
+      this.invalidate();
+      console.log('[accounts] new trade on archived account', acct.id, '- restored');
+    }
     if (result?.notify === 'opened') this.hooks.onTradeOpened?.(result.id);
     if (result?.notify === 'closed') this.hooks.onTradeClosed?.(result.id);
     this.hooks.onChange?.();
@@ -378,8 +385,9 @@ export class Ingestor {
     // fill raw fields the open event did not have; never overwrite what is known
     for (const k of ['entry_price', 'requested_price', 'sl_initial', 'tp_initial', 'risk_money', 'balance_at_entry', 'volume', 'open_time',
       'digits', 'point', 'tick_size', 'tick_value', 'spread_points']) if (t[k] == null && f[k] != null) patch[k] = f[k];
-    if (f.mae_price != null) patch.mae_price = f.mae_price;
-    if (f.mfe_price != null) patch.mfe_price = f.mfe_price;
+    const short = (t.direction || f.direction) === 'short';
+    if (f.mae_price != null && (t.mae_price == null || (short ? f.mae_price > t.mae_price : f.mae_price < t.mae_price))) patch.mae_price = f.mae_price;
+    if (f.mfe_price != null && (t.mfe_price == null || (short ? f.mfe_price < t.mfe_price : f.mfe_price > t.mfe_price))) patch.mfe_price = f.mfe_price;
     Object.assign(patch, widenByFills({ ...t, ...patch }, outs.map(d => d.price)));   // partial closes included
     if (p.volume_total) patch.volume = num(p.volume_total);
     const scaled = this.scaledRisk(t, { ...t, ...patch }, p.deals || [], num(p.risk_money) ?? t.risk_money);

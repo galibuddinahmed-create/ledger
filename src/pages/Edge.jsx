@@ -80,7 +80,7 @@ export default function Edge({ m }) {
   const label = { setup: r => r.key, tf: r => r.key, tag: r => m.tagName(r.key), pair: r => r.key, account: r => accountLabel(m.acctById.get(r.key)), market: r => r.key };
   const breakEven = isNum(s.payoff) ? 100 / (1 + s.payoff) : NaN;
   const targetSample = isFinite(s.needed) ? Math.max(minN, s.needed) : minN;
-  const regimeCount = sl.coil.length + sl.eventProximity.length + sl.cbWeek.length + sl.alertBurst.length + sl.pdhRoom.length + sl.latency.length;
+  const regimeCount = sl.coil.length + sl.eventProximity.length + sl.cbWeek.length + sl.alertBurst.length + sl.pdhRoom.length + sl.latency.length + sl.alertsToday.length + sl.csmAligned.length;
   const sliceTabs = [
     ['core', 'Setup & TF', sl.setup.length + sl.tf.length],
     ['regime', 'Regime & labels', regimeCount],

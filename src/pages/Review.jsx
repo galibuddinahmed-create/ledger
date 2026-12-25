@@ -3,8 +3,8 @@ import { api, fR, fPct, fPrice, fDate, fDateTime, fTime, fDuration, fMoney, cls,
 import { Card, PageHead, Chips, ShotDrop, Lightbox, VerdictBadge } from '../components/ui.jsx';
 import { JOURNAL_TIMEFRAMES } from '../../shared/symbols.js';
 import { reviewIdeas, ideasByDay, dayKey, targetR } from '../../shared/decisions.js';
-import { coilMatchesForIdeas, coilSummaryByDay } from '../../shared/coils.js';
-import { regimeLabelsForIdeas, buildRegimeIndex, regimeDayInfo } from '../../shared/regime.js';
+import { coilMatchesForIdeas, coilSummaryByDay, tradeCoilMatch } from '../../shared/coils.js';
+import { regimeLabelsForIdeas, buildRegimeIndex, regimeDayInfo, tradeRegimeLabels } from '../../shared/regime.js';
 import { useAlertSetups, useAlertContext, SetupTable } from '../components/Alerts.jsx';
 
 const PAGE = 50;
@@ -76,8 +76,10 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
     const setupShots = alertSetups
       .filter(s => s.scanner === 'ses' && s.status === 'taken' && s.ideas.some(i => i.key === idea.key))
       .flatMap(s => s.screenshots);
+    const ideaCoil = coilByKey.has(idea.key) ? coilByKey.get(idea.key) : tradeCoilMatch(idea, m.coils || [], m.alerts || []);
+    const ideaRegime = regimeByKey.has(idea.key) ? regimeByKey.get(idea.key) : tradeRegimeLabels(idea, { index: regimeIdx, coverage: m.calendarCoverage });
     return (
-      <Viewer m={m} idea={idea} fill={viewed} list={items} from={from} setupShots={setupShots} coil={coilByKey.get(idea.key)} regime={regimeByKey.get(idea.key)} toast={toast} openEntry={openEntry} openExit={openExit}
+      <Viewer m={m} idea={idea} fill={viewed} list={items} from={from} setupShots={setupShots} coil={ideaCoil} regime={ideaRegime} toast={toast} openEntry={openEntry} openExit={openExit}
         go={(i, t) => setReviewId((t || i.fills.find(f => f.account_id === viewed.account_id) || i.first).id)}
         back={() => { if (from === 'day') { setDay(idea.day); setMode('day'); } setReviewId(null); }} />
     );
@@ -298,7 +300,7 @@ function Detail({ m, idea, t, setupShots, coil, regime, edit, pick, toast }) {
     seen.add(s.file);
     shots.push({ ...s, shared: true });
   }
-  shots.sort((a, b) => a.created_at - b.created_at);
+  shots.sort((a, b) => (a.created_at ?? 0) - (b.created_at ?? 0));
   const cur = shots.find(s => s.file === shot) || shots[0];
   const acct = m.acctById.get(t.account_id);
   const rules = m.tags.filter(x => x.kind === 'rule');

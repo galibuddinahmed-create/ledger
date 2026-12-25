@@ -28,7 +28,7 @@ function useLater(fn, deps) {
 export default function Ruin({ m, reload }) {
   const c = useColors();
   const rs = m.rs, rec = m.rec, minN = m.settings.minSample, ruinPct = m.settings.ruinPct, N = m.settings.N;
-  const until = m.filter?.to ? new Date(m.filter.to + 'T23:59:59').getTime() : null;
+  const until = m.filter?.to ? new Date(m.filter.to + 'T23:59:59.999').getTime() : null;
   const freq = useMemo(() => tradeFrequency(m.decisions, { until }), [m.decisions, until]);
   const presets = useMemo(() => horizonPresets(freq.perWeek), [freq.perWeek]);
   const [p, setP] = useState({ riskPct: +rec.perTrade.toFixed(2), horizon: null });

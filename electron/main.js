@@ -350,7 +350,7 @@ function registerIpc() {
   });
   h('alerts:update', (ids, patch, manual) => {
     store.updateAlerts(ids, patch);
-    if (['taken', 'rejected'].includes(patch.override) || 'reason_tag_id' in patch)
+    if (['taken', 'rejected'].includes(patch.override) || patch.reason_tag_id != null)
       void manualDecision(manual, { alertIds: ids });
     notifyChange();
     return true;
@@ -385,7 +385,7 @@ function registerIpc() {
   });
   h('tags:save', t => { const r = store.saveTag(t); notifyChange(); return r; });
   h('tags:reorder', ids => { store.reorderTags(ids); notifyChange(); return true; });
-  h('account:update', a => { store.updateAccount(a); notifyChange(); return true; });
+  h('account:update', a => { store.updateAccount(a); ingestor.invalidate(); notifyChange(); return true; });
   h('account:setRisk', r => { store.setAccountRisk(r); notifyChange(); return true; });
   h('account:removeRisk', id => { store.removeAccountRisk(id); notifyChange(); return true; });
 
@@ -560,7 +560,9 @@ function openJournal() {
       'The damaged files are moved into that folder, not deleted. Trades closed since that copy can be re-imported from MT5 afterwards.',
   });
   if (c !== 0) { quitting = true; app.quit(); return null; }
-  const r = restoreNewestCopy(dir);
+  let r;
+  try { r = restoreNewestCopy(dir); }
+  catch (e) { r = { error: e?.message || String(e) }; }
   if (r.error) {
     dialog.showMessageBoxSync({ type: 'error', title: 'Ledger', message: 'No copy could be put back', detail: `${r.error}\n\nYour journal files were not changed.` });
     quitting = true; app.quit(); return null;

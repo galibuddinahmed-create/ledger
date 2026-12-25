@@ -22,7 +22,7 @@ export default function RejectPrompt({ s, ctx, after, queued, onClose, toast }) 
     if (saving) return;   // Ctrl+Enter twice must not attach the screenshots twice
     setSaving(true);
     try {
-      await api.updateAlerts(s.ids, { reason_tag_id: reason, note: note.trim() }, true);
+      await api.updateAlerts(s.ids, { reason_tag_id: reason, note: note.trim() }, reason != null);
       for (const f of shots) await api.addAlertShot(s.key, f);
       toast(reason != null ? `Saved: ${ctx.tagById.get(reason)?.name}` : 'Saved without a reason');
       onClose();
