@@ -120,9 +120,9 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
           </div>
         )}
       />
-      <div className="review-layout">
-        <Calendar days={days} coilDays={coilDays} regimeIdx={regimeIdx} events={m.events || []} coverage={m.calendarCoverage} diary={diaryDays} day={day} setDay={d => { setDay(d); setMode('day'); }} />
-        {mode === 'day' ? (
+      {mode === 'day' ? (
+        <div className="review-layout">
+          <Calendar days={days} coilDays={coilDays} regimeIdx={regimeIdx} events={m.events || []} coverage={m.calendarCoverage} diary={diaryDays} day={day} setDay={d => { setDay(d); setMode('day'); }} />
           <Card className="day-card">
             <div className="day-head">
               <div>
@@ -165,35 +165,36 @@ export default function Review({ m, reviewId, setReviewId, openEntry, openExit, 
             <div className="subhead" style={{ marginTop: 22 }}>Diary</div>
             <DiaryBox key={day} m={m} date={day} toast={toast} />
           </Card>
-        ) : (
-          <Card title="All trades" sub={`${plural(allRows.length, 'trade')} · one row per idea`}>
-            <div className="controls" style={{ marginBottom: 10 }}>
-              <div className="seg">
-                {[['all', 'All'], ['coil', `COIL (${coilTotal})`], ...(preN ? [['pre-event', `Pre-event (${preN})`]] : []), ...(cbN ? [['cb', `CB week (${cbN})`]] : []), ...(burstN ? [['burst', `Burst (${burstN})`]] : []), ...(holN ? [['holiday', `Holiday (${holN})`]] : []), ['pending', `Incomplete (${ideas.filter(i => i.incomplete).length})`], ['open', 'Open'], ['noctx', 'No context']].map(([k, l]) =>
-                  <button key={k} className={show === k ? 'on' : ''} onClick={() => { setShow(k); setPageN(1); }}>{l}</button>)}
-              </div>
-            </div>
-            <div className="scroll">
-              <table className="rows-click log">
-                <thead><tr>{th('open_time', 'Opened')}{th('symbol', 'Instrument')}<th>Dir</th><th>Accounts</th>{th('timeframe', 'TF')}<th>Setup</th>{th('exit_type', 'Exit')}{th('r', 'R', true)}<th></th></tr></thead>
-                <tbody>
-                  {allRows.slice(0, pageN * PAGE).map(i => (
+        </div>
+      ) : (
+        <Card title="All trades" sub={`${plural(allRows.length, 'trade')} · one row per idea`}>
+          <div className="tab-bar" style={{ marginBottom: 12 }}>
+            {[['all', 'All'], ['coil', `COIL (${coilTotal})`], ...(preN ? [['pre-event', `Pre-event (${preN})`]] : []), ...(cbN ? [['cb', `CB week (${cbN})`]] : []), ...(burstN ? [['burst', `Burst (${burstN})`]] : []), ...(holN ? [['holiday', `Holiday (${holN})`]] : []), ['pending', `Incomplete (${incompleteN})`], ['open', 'Open'], ['noctx', 'No context']].map(([k, l]) =>
+              <button key={k} className={'tab-btn' + (show === k ? ' on' : '')} onClick={() => { setShow(k); setPageN(1); }}>{l}</button>)}
+          </div>
+          <div className="scroll">
+            <table className="rows-click log">
+              <thead><tr>{th('open_time', 'Opened')}{th('symbol', 'Instrument')}<th>Dir</th><th>Accounts</th>{th('timeframe', 'TF')}<th>Setup</th>{th('exit_type', 'Exit')}{th('r', 'R', true)}<th></th></tr></thead>
+              <tbody>
+                {allRows.slice(0, pageN * PAGE).map(i => {
+                  const acct = i.accounts > 1 ? `${i.accounts} accounts` : accountLabel(m.acctById.get(i.first.account_id));
+                  return (
                     <tr key={i.key} onClick={() => open(i, 'all')}>
                       <td>{fDateTime(i.open_time)}</td><td>{i.symbol}</td><td><span className={'dir ' + i.direction}>{i.direction}</span></td>
-                      <td className="muted trunc">{i.accounts > 1 ? `${i.accounts} accounts` : accountLabel(m.acctById.get(i.first.account_id))}</td><td>{i.timeframe || '—'}</td>
-                      <td className="trunc">{i.setup || <span className="muted">—</span>}</td>
+                      <td className="muted trunc" title={acct}>{acct}</td><td>{i.timeframe || '—'}</td>
+                      <td className="trunc" title={i.setup || ''}>{i.setup || <span className="muted">—</span>}</td>
                       <td>{i.status === 'open' ? <span className="flag open">open</span> : EXIT_LABEL[i.exit_type] || '—'}</td>
                       <td className={'num ' + cls(i.r)}>{i.status === 'open' ? '' : fR(i.r)}</td>
-                      <td><RowBadges i={i} coil={coilByKey.get(i.key)} regime={regimeByKey.get(i.key)} /></td>
+                      <td className="badges-cell"><RowBadges i={i} coil={coilByKey.get(i.key)} regime={regimeByKey.get(i.key)} /></td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {allRows.length > pageN * PAGE && <div style={{ textAlign: 'center', marginTop: 10 }}><button className="btn ghost small" onClick={() => setPageN(n => n + 1)}>Show more</button></div>}
-          </Card>
-        )}
-      </div>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {allRows.length > pageN * PAGE && <div style={{ textAlign: 'center', marginTop: 10 }}><button className="btn ghost small" onClick={() => setPageN(n => n + 1)}>Show more</button></div>}
+        </Card>
+      )}
     </>
   );
 }

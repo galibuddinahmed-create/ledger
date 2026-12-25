@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.26.2 — 2026-12-25
+- **Trade review → All trades layout fix:**
+  - Expanded **All trades** to full page width (instead of squeezing it beside the 320px calendar), so the `R` column and COIL/regime badges fit cleanly without clipping on the right edge.
+  - Replaced the cramped filter segmented bar with wrapping single-line pills (`.tab-bar`) so filter labels like `COIL (21)` and `No context` no longer wrap onto two lines, and kept row badges single-line for uniform row height.
+
 ## 1.26.1 — 2026-12-25
 - **One-click restore directly from Google Drive (`Settings → App & Backups → Google Drive backup`):**
   - Click **Restore from Drive…** to list your latest `ledger.db` backup, all `history/Auto YYYY-MM-DD.db` daily/monthly snapshots, and screenshot count directly from Google Drive (works even on a brand-new PC with no local sync state).
