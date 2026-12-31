@@ -2,12 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { api, fTime, isNum } from '../lib.js';
 import { Chips, ShotDrop } from '../components/ui.jsx';
 import { WhatIf } from '../components/Alerts.jsx';
-import { scannerOf } from '../../shared/alerts.js';
+import { reasonIdsOf, scannerOf } from '../../shared/alerts.js';
 
-// "Why didn't you take it?": shown when a scanner alert's 30 minutes pass with no trade. A reason, a note and a
-// screenshot, saved on the setup (all its alerts); Later leaves it in the sidebar count on Rejected trades.
+// "Why didn't you take it?": shown when a scanner alert's 30 minutes pass with no trade. One or more reasons, a note and
+// a screenshot, saved on the setup (all its alerts); Later leaves it in the sidebar count on Rejected trades.
 export default function RejectPrompt({ s, ctx, after, queued, onClose, toast }) {
-  const [reason, setReason] = useState(s.reason_tag_id ?? null);
+  const [reasons, setReasons] = useState(() => reasonIdsOf(s));
   const [note, setNote] = useState(s.note || '');
   const [shots, setShots] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -22,9 +22,10 @@ export default function RejectPrompt({ s, ctx, after, queued, onClose, toast }) 
     if (saving) return;   // Ctrl+Enter twice must not attach the screenshots twice
     setSaving(true);
     try {
-      await api.updateAlerts(s.ids, { reason_tag_id: reason, note: note.trim() }, reason != null);
+      await api.updateAlerts(s.ids, { reason_tag_ids: reasons, note: note.trim() }, reasons.length > 0);
       for (const f of shots) await api.addAlertShot(s.key, f);
-      toast(reason != null ? `Saved: ${ctx.tagById.get(reason)?.name}` : 'Saved without a reason');
+      const names = reasons.map(id => ctx.tagById.get(id)?.name).filter(Boolean);
+      toast(names.length ? `Saved: ${names.join(', ')}` : 'Saved without a reason');
       onClose();
     } catch (e) {
       toast('Could not save: ' + String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
@@ -46,7 +47,7 @@ export default function RejectPrompt({ s, ctx, after, queued, onClose, toast }) 
     }
   }
 
-  const reasons = ctx.reasons.filter(r => !r.archived).map(r => ({ value: r.id, label: r.name }));
+  const reasonOpts = ctx.reasons.filter(r => !r.archived || reasons.includes(r.id)).map(r => ({ value: r.id, label: r.name }));
   const a = s.first;
   return (
     <div className="overlay">
@@ -58,9 +59,9 @@ export default function RejectPrompt({ s, ctx, after, queued, onClose, toast }) 
           {isNum(a.stoch) ? ` · sto ${a.stoch.toFixed(0)}` : ''}{a.trigger ? ` · ${a.trigger}` : ''}
           {' · '}no trade within {after} min · what-if so far <WhatIf s={s} ctx={ctx} />
         </div>
-        <div className="sect"><div className="subhead">Reason</div>
-          {reasons.length ? <Chips options={reasons} value={reason} onChange={setReason} multi={false} />
-            : <div className="note">Add reasons in Settings → Reject reasons.</div>}
+        <div className="sect"><div className="subhead">Reasons</div>
+          {reasonOpts.length ? <Chips options={reasonOpts} value={reasons} onChange={setReasons} />
+            : <div className="note">Add reasons in Settings → Tags &amp; rules.</div>}
         </div>
         <div className="sect"><div className="subhead">Note (optional)</div>
           <textarea className="input" rows={2} value={note} onChange={e => setNote(e.target.value)} placeholder="What you saw on the chart…" /></div>

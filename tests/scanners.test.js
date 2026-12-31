@@ -101,7 +101,7 @@ test('SmaEngulfScanner watcher reads alerts, writes watch list and ledger.txt, a
   f.store.close();
 });
 
-test('a journal from 1.16 upgrades cleanly to schema 13', () => {
+test('a journal from 1.16 upgrades cleanly to schema 14', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ledger-scanners-old-'));
   const s = new Store(dir);
   s.upsertAlerts(parseAlertsCsv(SES_LOG, 'FusionMarkets-Demo'));
@@ -114,7 +114,7 @@ test('a journal from 1.16 upgrades cleanly to schema 13', () => {
     ['AUDNZD-M5-202610260115', 'ses'],
     ['EURCHF-M30-202610260330', 'ses'],
   ]);
-  assert.equal(again.get("SELECT value FROM meta WHERE key='schema'").value, '13');
+  assert.equal(again.get("SELECT value FROM meta WHERE key='schema'").value, '14');
   again.close();
 });
 

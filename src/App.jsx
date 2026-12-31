@@ -22,7 +22,7 @@ import EntryPrompt from './prompts/EntryPrompt.jsx';
 import ExitPrompt from './prompts/ExitPrompt.jsx';
 import RejectPrompt from './prompts/RejectPrompt.jsx';
 import { useAlertSetups, useAlertContext } from './components/Alerts.jsx';
-import { compareVersions } from '../shared/alerts.js';
+import { compareVersions, reasonIdsOf } from '../shared/alerts.js';
 
 const PAGES = [
   { id: 'overview', label: 'Overview', group: 'Journal' },
@@ -87,7 +87,7 @@ function ScannerStatus({ scanner, onClick }) {
 // The gold number beside Rejected trades: setups rejected with no reason yet.
 function UnreasonedCount({ m, now }) {
   const setups = useAlertSetups(m, now);
-  const n = setups.filter(s => s.status === 'rejected' && s.reason_tag_id == null).length;
+  const n = setups.filter(s => s.status === 'rejected' && reasonIdsOf(s).length === 0).length;
   return n > 0 ? <span className="badge-count" title="Rejected scanner alerts without a reason yet">{n}</span> : null;
 }
 
@@ -96,7 +96,7 @@ function RejectQueue({ m, now, queue, setQueue, toast }) {
   const setups = useAlertSetups(m, now);
   const ctx = useAlertContext(m);
   // a setup given a reason on the page, marked by hand or answered by a late trade no longer needs asking
-  const due = queue.map(k => setups.find(x => x.key === k)).filter(x => x && x.status === 'rejected' && x.reason_tag_id == null && !x.overridden);
+  const due = queue.map(k => setups.find(x => x.key === k)).filter(x => x && x.status === 'rejected' && reasonIdsOf(x).length === 0 && !x.overridden);
   const s = due[0];
   if (!s) return null;
   return <RejectPrompt key={s.key} s={s} ctx={ctx} after={m.settings.alertsAfterMin} queued={due.length - 1}

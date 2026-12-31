@@ -76,3 +76,54 @@ test('reasons for rejecting: added to a new journal and once to an older one', (
   assert.equal(reasons(third).length, 5, 'not added twice');
   third.close();
 });
+
+test('multiple rejection reasons: stored, preserved across CSV re-reads and note edits, and migrated from schema 13', () => {
+  const s = setup();
+  fs.writeFileSync(s.file, HEAD + L1 + L2);
+  s.w.poll();
+  const rejectTags = s.store.listTags().filter(t => t.kind === 'reject');
+  const [r0, r1, r2] = rejectTags.map(t => t.id);
+
+  // Save multiple reasons on alert 1 and a single legacy reason on alert 2
+  s.store.updateAlerts(['EURCHF-M30-202610260330'], { reason_tag_ids: [r1, r2, r1], note: 'wide spread + weak bar' });
+  s.store.updateAlerts(['GBPCAD-M10-202610261100'], { reason_tag_id: r0 });
+
+  // Updating note alone must not wipe out reason_tag_ids
+  s.store.updateAlerts(['EURCHF-M30-202610260330'], { note: 'updated note' });
+
+  // CSV re-read must keep all selected reasons
+  s.w.poll();
+  let rows = s.store.listAlerts();
+  const eur = rows.find(a => a.alert_id === 'EURCHF-M30-202610260330');
+  const gbp = rows.find(a => a.alert_id === 'GBPCAD-M10-202610261100');
+  assert.deepEqual(eur.reason_tag_ids, [r1, r2], 'deduplicated multi-reason list kept');
+  assert.equal(eur.reason_tag_id, r1, 'legacy column synced to first reason');
+  assert.equal(eur.note, 'updated note');
+  assert.deepEqual(gbp.reason_tag_ids, [r0], 'legacy single reason write populates multi-reason table');
+
+  // Read-only loader (MCP / Ask AI) sees the exact same multi-reason arrays
+  const j = loadJournal(s.store.db);
+  assert.deepEqual(j.alerts.find(a => a.alert_id === 'EURCHF-M30-202610260330').reason_tag_ids, [r1, r2]);
+
+  // Clearing reasons empties both the join table and legacy column
+  s.store.updateAlerts(['EURCHF-M30-202610260330'], { reason_tag_ids: [] });
+  const cleared = s.store.listAlerts().find(a => a.alert_id === 'EURCHF-M30-202610260330');
+  assert.deepEqual(cleared.reason_tag_ids, []);
+  assert.equal(cleared.reason_tag_id, null);
+
+  // Simulate upgrading a schema-13 journal (no alert_reason_tags table yet, single reason_tag_id populated)
+  s.store.db.exec("DROP TABLE alert_reason_tags; UPDATE alerts SET reason_tag_id=" + r2 + " WHERE alert_id='EURCHF-M30-202610260330'; UPDATE meta SET value='13' WHERE key='schema';");
+  // Read-only loadJournal on a pre-14 DB still works cleanly
+  const pre14 = loadJournal(s.store.db);
+  assert.deepEqual(pre14.alerts.find(a => a.alert_id === 'EURCHF-M30-202610260330').reason_tag_ids, [r2]);
+  assert.deepEqual(pre14.alerts.find(a => a.alert_id === 'GBPCAD-M10-202610261100').reason_tag_ids, [r0]);
+  s.store.close();
+
+  // Reopening Store runs schema 13 -> 14 migration and backfills alert_reason_tags
+  const upgraded = new Store(path.join(s.root, 'data'));
+  assert.equal(upgraded.get("SELECT value FROM meta WHERE key='schema'").value, '14');
+  rows = upgraded.listAlerts();
+  assert.deepEqual(rows.find(a => a.alert_id === 'EURCHF-M30-202610260330').reason_tag_ids, [r2]);
+  assert.deepEqual(rows.find(a => a.alert_id === 'GBPCAD-M10-202610261100').reason_tag_ids, [r0]);
+  upgraded.close();
+});

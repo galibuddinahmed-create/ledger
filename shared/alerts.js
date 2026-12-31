@@ -269,7 +269,7 @@ const hhmm = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute
 // (null on the first pass after start, which only records them, so old or imported alerts never cause a burst).
 export function newlyRejected(prev, setups) {
   const next = new Map(setups.map(s => [s.key, s.status]));
-  const due = prev ? setups.filter(s => s.status === 'rejected' && prev.get(s.key) === 'waiting' && s.reason_tag_id == null && !s.overridden) : [];
+  const due = prev ? setups.filter(s => s.status === 'rejected' && prev.get(s.key) === 'waiting' && reasonIdsOf(s).length === 0 && !s.overridden) : [];
   return { next, due };
 }
 
@@ -295,11 +295,18 @@ export function matchAlerts(alerts, trades, { before = MATCH_BEFORE_MIN, after =
   });
 }
 
+// Normalise an alert or setup's rejection reason tag IDs (multi-reason array or legacy single reason_tag_id).
+export function reasonIdsOf(x) {
+  if (Array.isArray(x?.reason_tag_ids)) return x.reason_tag_ids.filter(id => id != null);
+  return x?.reason_tag_id != null ? [x.reason_tag_id] : [];
+}
+
 // Reasons whose name starts with "Missed" mean Galib wasn't there to decide; they are kept apart from deliberate rejections.
 export const isMissedReason = tag => /^missed\b/i.test(tag?.name || '');
+export const hasMissedReason = (x, tagById) => reasonIdsOf(x).some(id => isMissedReason(tagById?.get(id)));
 
-// Matched alerts grouped into setups (one scanner, pair and side), oldest first. A setup is taken if any of its alerts is; its reason and note are
-// the first ones given; its what-if comes from its first alert.
+// Matched alerts grouped into setups (one scanner, pair and side), oldest first. A setup is taken if any of its alerts is; its reasons are
+// the union of its alerts' reasons, its note is the first one given, and its what-if comes from its first alert.
 export function setupsOf(matched, { gap = SETUP_GAP } = {}) {
   const sorted = [...matched].sort((a, b) => a.alert_utc - b.alert_utc || String(a.alert_id).localeCompare(String(b.alert_id)));
   const open = new Map(), setups = [];
@@ -315,7 +322,10 @@ export function setupsOf(matched, { gap = SETUP_GAP } = {}) {
     s.tfs = [...new Set(s.alerts.map(a => a.tf))];
     const ideas = new Map(); for (const a of s.alerts) for (const i of a.ideas || []) ideas.set(i.key, i);
     s.ideas = [...ideas.values()];
-    s.reason_tag_id = s.alerts.find(a => a.reason_tag_id != null)?.reason_tag_id ?? null;
+    const reasonIds = [];
+    for (const a of s.alerts) for (const id of reasonIdsOf(a)) if (!reasonIds.includes(id)) reasonIds.push(id);
+    s.reason_tag_ids = reasonIds;
+    s.reason_tag_id = reasonIds[0] ?? null;
     s.note = s.alerts.find(a => a.note)?.note || '';
     s.overridden = s.alerts.some(a => a.override);
     s.track = s.first.track || null;
@@ -389,8 +399,9 @@ export function alertStats(setups, { T = 2, kOf = () => 1, minN = 30, tags = [] 
   const tagById = new Map(tags.map(t => [t.id, t]));
   const done = setups.filter(s => s.status !== 'waiting');
   const taken = done.filter(s => s.status === 'taken'), rejected = done.filter(s => s.status === 'rejected');
-  const missed = rejected.filter(s => isMissedReason(tagById.get(s.reason_tag_id)));
-  const deliberate = rejected.filter(s => !missed.includes(s));
+  const missed = rejected.filter(s => hasMissedReason(s, tagById));
+  const missedSet = new Set(missed);
+  const deliberate = rejected.filter(s => !missedSet.has(s));
   const wi = list => list.map(s => stopsToCommR(whatIfStops(s.track, T), kOf(s.pair))).filter(v => v != null);
   const takenWhatIf = wi(taken), deliberateWhatIf = wi(deliberate), missedWhatIf = wi(missed);
   const takenActual = taken.map(takenR).filter(v => v != null);
@@ -399,15 +410,18 @@ export function alertStats(setups, { T = 2, kOf = () => 1, minN = 30, tags = [] 
   const enough = takenWhatIf.length >= minN && deliberateWhatIf.length >= minN;
   const byReason = new Map();
   for (const s of rejected) {
-    const k = s.reason_tag_id ?? 'none';
-    if (!byReason.has(k)) byReason.set(k, []);
-    byReason.get(k).push(s);
+    const ids = reasonIdsOf(s);
+    const keys = ids.length ? ids : ['none'];
+    for (const k of keys) {
+      if (!byReason.has(k)) byReason.set(k, []);
+      byReason.get(k).push(s);
+    }
   }
   return {
     setups: setups.length, alerts: setups.reduce((a, s) => a + s.alerts.length, 0), waiting: setups.length - done.length,
     decided: done.length, taken: taken.length, rejected: rejected.length, missed: missed.length, deliberate: deliberate.length,
     takeRate: done.length ? taken.length / done.length * 100 : NaN, takeRange: wilson(taken.length, done.length),
-    unreasoned: rejected.filter(s => s.reason_tag_id == null).length,
+    unreasoned: rejected.filter(s => reasonIdsOf(s).length === 0).length,
     T, minN,
     takenActual: group(takenActual, minN, 141), takenWhatIf: group(takenWhatIf, minN, 142),
     deliberateWhatIf: group(deliberateWhatIf, minN, 143), missedWhatIf: group(missedWhatIf, minN, 144),

@@ -85,6 +85,15 @@ test('rejected trades tool: setups, taken by the trade that answered them, reaso
   assert.ok(g.what_if_r > 1.5 && g.what_if_r < 2, '2 stop distances, commission taken off');
   assert.equal(g.note, undefined, 'notes stay private unless shared');
   assert.equal(runTool(j, 'get_rejected_trades', {}, { shareNotes: true }).recent_setups.find(s => s.pair === 'GBPUSD').note, 'private thought');
+  // Multiple rejection reasons on one setup: listed in `reasons`, joined in `reason`, counted under each in `by_reason`
+  const reason2 = store.listTags().find(t => t.kind === 'reject' && t.name.startsWith('Spread'));
+  store.updateAlerts(['GBPUSD-M5-1'], { reason_tag_ids: [reason.id, reason2.id] });
+  const r2 = runTool(loadJournal(store.db), 'get_rejected_trades', { target_stops: 2 });
+  assert.equal(r2.rejected_deliberately, 1, 'still one deliberate rejection');
+  const g2 = r2.recent_setups.find(s => s.pair === 'GBPUSD');
+  assert.deepEqual(g2.reasons, ["Didn't like the chart", 'Spread / news']);
+  assert.equal(g2.reason, "Didn't like the chart, Spread / news");
+  assert.deepEqual(r2.by_reason.map(x => [x.reason, x.setups]), [["Didn't like the chart", 1], ['Spread / news', 1]]);
 });
 
 function fakeAnthropic(script, calls) {

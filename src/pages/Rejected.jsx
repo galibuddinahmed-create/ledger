@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { alertStats, SCANNERS } from '../../shared/alerts.js';
+import { alertStats, reasonIdsOf, SCANNERS } from '../../shared/alerts.js';
 import { api, fR, isNum, plural } from '../lib.js';
 import { Card, PageHead, Empty, NumField, Inference, Certain, VerdictBadge, MiniCI, ProgressBar, Slices } from '../components/ui.jsx';
 import { useAlertSetups, useAlertContext, CaptureInbox, SetupTable, setupState } from '../components/Alerts.jsx';
@@ -16,7 +16,7 @@ export default function Rejected({ m, now, openReview }) {
   const st = useMemo(() => alertStats(setups, { T: ctx.T, kOf: ctx.kOf, minN, tags: ctx.reasons }), [setups, ctx, minN]);
   const [show, setShow] = useState('all');
   const [count, setCount] = useState(60);
-  const pick = s => (show === 'all' ? true : show === 'noreason' ? s.status === 'rejected' && s.reason_tag_id == null : setupState(s, ctx) === show);
+  const pick = s => (show === 'all' ? true : show === 'noreason' ? s.status === 'rejected' && reasonIdsOf(s).length === 0 : setupState(s, ctx) === show);
   const rows = useMemo(() => [...setups].reverse().filter(pick), [setups, show, ctx]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!(m.alerts || []).length) return (
@@ -156,7 +156,7 @@ export default function Rejected({ m, now, openReview }) {
               )}
             </div>
           )}
-          <div className="note" style={{ marginTop: 10 }}>Edit reasons in Settings → Tags &amp; rules. Reasons starting with “Missed” count as missed, not deliberate passes.</div>
+          <div className="note" style={{ marginTop: 10 }}>Edit reasons in Settings → Tags &amp; rules. Reasons starting with “Missed” count as missed, not deliberate passes. A setup with several reasons counts under each.</div>
         </Card>
 
         <Card title="Alerts log" sub={`${plural(rows.length, 'setup')}, newest first · click a row to expand or tag`}>

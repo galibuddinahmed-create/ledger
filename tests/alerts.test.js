@@ -119,3 +119,40 @@ test('statistics: setups decided, take rate with its range, taken vs rejected by
   assert.ok(Math.abs(takenR({ ideas: [{ r: 1.2 }, { r: -1 }] }) - 0.2) < 1e-12, 'a setup traded twice adds both results');
   assert.equal(takenR({ ideas: [{ r: 1 }, { r: null }] }), null, 'not until every trade of it has closed');
 });
+
+test('multiple rejection reasons: unioned across a setup, counted under each reason, missed if any reason is missed', () => {
+  const tags = [
+    { id: 1, kind: 'reject', name: 'Missed (not at the screen)' },
+    { id: 2, kind: 'reject', name: "Didn't like the chart" },
+    { id: 3, kind: 'reject', name: 'Spread / news' },
+  ];
+  // Two neighbouring alerts in one setup carrying overlapping + distinct reasons
+  const matched = matchAlerts(parseAlertsCsv(CSV), TRADES, { now: utc(23, 0) }).map(a => {
+    if (a.alert_id === 'NZDUSD-M5-202610261435') return { ...a, reason_tag_ids: [2, 3], reason_tag_id: 2 };
+    if (a.alert_id === 'NZDUSD-M10-202610261500') return { ...a, reason_tag_ids: [3], reason_tag_id: 3 };
+    if (a.alert_id === 'CADCHF-M10-202610261100') return { ...a, reason_tag_ids: [1, 2], reason_tag_id: 1 };
+    return a;
+  });
+  const setups = setupsOf(matched);
+  const nzd = setups.find(x => x.pair === 'NZDUSD');
+  const cad = setups.find(x => x.pair === 'CADCHF');
+  assert.deepEqual(nzd.reason_tag_ids, [2, 3], 'deduplicated union across alerts in the setup');
+  assert.equal(nzd.reason_tag_id, 2);
+  assert.deepEqual(cad.reason_tag_ids, [1, 2]);
+  const s = alertStats([
+    { pair: 'NZDUSD', status: 'rejected', reason_tag_ids: [2, 3], track: { status: 'stop', mfe: 0.4 }, ideas: [], alerts: [{}] },
+    { pair: 'CADCHF', status: 'rejected', reason_tag_ids: [1, 2], track: { status: 'stop', mfe: 2.5 }, ideas: [], alerts: [{}] },
+    { pair: 'AUDUSD', status: 'rejected', reason_tag_ids: [], track: { status: 'stop', mfe: 0.2 }, ideas: [], alerts: [{}] },
+  ], { T: 2, minN: 1, tags });
+  assert.equal(s.rejected, 3);
+  assert.equal(s.missed, 1, 'CADCHF has a Missed reason among its tags');
+  assert.equal(s.deliberate, 2, 'NZDUSD and unreasoned AUDUSD are deliberate');
+  assert.equal(s.unreasoned, 1, 'only AUDUSD has no reasons');
+  const byName = Object.fromEntries(s.byReason.map(x => [x.name, x.count]));
+  assert.deepEqual(byName, {
+    "Didn't like the chart": 2,
+    'Spread / news': 1,
+    'Missed (not at the screen)': 1,
+    'No reason given': 1,
+  }, 'a setup with several reasons counts under each');
+});

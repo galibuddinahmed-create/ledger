@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { summarize, slices, riskAdjusted, recentVsExpected } from '../../shared/stats.js';
 import { ideasByAccount } from '../../shared/decisions.js';
+import { reasonIdsOf } from '../../shared/alerts.js';
 import { useAlertSetups } from '../components/Alerts.jsx';
 import { fR, fPct, fNum, fRange, cls, fDate, fDateTime, fPrice, fMoney, accountLabel, plural, isNum } from '../lib.js';
 import { Tile, Tiles, Card, PageHead, Empty, Slices, ChartView, useColors, Certain, Inference, VerdictBadge, VerdictBanner, BreakEvenBar, MiniCI, DetailsCard } from '../components/ui.jsx';
@@ -27,7 +28,7 @@ export default function Overview({ m, setPage, openReview, openEntry, now }) {
   }, [m.withR]);
 
   const setups = useAlertSetups(m, now);
-  const unreasonedN = useMemo(() => setups.filter(x => x.status === 'rejected' && x.reason_tag_id == null).length, [setups]);
+  const unreasonedN = useMemo(() => setups.filter(x => x.status === 'rejected' && reasonIdsOf(x).length === 0).length, [setups]);
 
   const eqCfg = useMemo(() => (m.rs.length ? equityConfig(m.rs, c, { times: m.decisions.map(d => d.open_time) }) : null), [m.rs, m.decisions, c]);
   const ddCfg = useMemo(() => (m.rs.length ? drawdownConfig(m.rs, c, { times: m.decisions.map(d => d.open_time) }) : null), [m.rs, m.decisions, c]);

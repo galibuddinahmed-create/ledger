@@ -74,12 +74,30 @@ export function withAlertShots(alerts, shots) {
   for (const a of alerts) a.screenshots = by.get(a.alert_id) || [];
   return alerts;
 }
+export const ALERT_REASON_TAGS_SQL = 'SELECT alert_id, tag_id FROM alert_reason_tags ORDER BY rowid';
+export function withAlertReasonTags(alerts, rows) {
+  const by = new Map();
+  if (Array.isArray(rows)) {
+    for (const r of rows) {
+      if (!by.has(r.alert_id)) by.set(r.alert_id, []);
+      if (!by.get(r.alert_id).includes(r.tag_id)) by.get(r.alert_id).push(r.tag_id);
+    }
+  }
+  for (const a of alerts) {
+    const list = by.get(a.alert_id);
+    a.reason_tag_ids = list ? list : (a.reason_tag_id != null ? [a.reason_tag_id] : []);
+    a.reason_tag_id = a.reason_tag_ids[0] ?? null;
+  }
+  return alerts;
+}
 export function loadAlerts(db) {
   let alerts;
   try { alerts = db.prepare(ALERTS_SQL).all().map(alertFromRow); } catch { return []; }
   let shots = [];
   try { shots = db.prepare(ALERT_SHOTS_SQL).all(); } catch { /* a journal from before 1.10 */ }
-  return withAlertShots(alerts, shots);
+  let reasonRows = null;
+  try { reasonRows = db.prepare(ALERT_REASON_TAGS_SQL).all(); } catch { /* a journal from before 1.29 */ }
+  return withAlertReasonTags(withAlertShots(alerts, shots), reasonRows);
 }
 
 export function loadJournal(db) {

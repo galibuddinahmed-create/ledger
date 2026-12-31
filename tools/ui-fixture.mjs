@@ -74,7 +74,12 @@ export function buildFixture(dataDir, { now = Date.now() } = {}) {
   alerts.push({ alert_id: 'FIX-NOW', server: 'Prop-Server', alert_utc: now - 120000, candle_open_utc: now - 420000, pair: 'USDCAD', symbol: 'USDCAD', tf: 'M5', side: 'BUY',
     trigger: 'engulf', close: 1.39, high: 1.391, low: 1.389, stoch: 15 });
   store.upsertAlerts(alerts);
-  if (reasons.length) store.updateAlerts(['FIX-R0', 'FIX-R1', 'FIX-R2'], { reason_tag_id: reasons[1].id });
+  if (reasons.length >= 3) {
+    store.updateAlerts(['FIX-R0'], { reason_tag_ids: [reasons[1].id, reasons[2].id] });
+    store.updateAlerts(['FIX-R1', 'FIX-R2'], { reason_tag_ids: [reasons[1].id] });
+  } else if (reasons.length) {
+    store.updateAlerts(['FIX-R0', 'FIX-R1', 'FIX-R2'], { reason_tag_id: reasons[1]?.id ?? reasons[0].id });
+  }
 
   // diary, planned risk, names, the archived account
   for (let d = 0; d < 6; d++) store.saveDiary({ date: new Date(now - d * 86400000).toISOString().slice(0, 10), rating: 1 + (d % 5), notes: 'Made-up diary entry.' });

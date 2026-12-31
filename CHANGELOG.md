@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.29.0 — 2026-12-31
+- **Multiple rejection reasons per setup (schema 14):**
+  - **Multi-select everywhere:** the **“Why didn’t you take it?”** prompt now lets you toggle multiple reason chips (just like confirmations on trades taken); the **Rejected trades** and **Trade review** alert tables use a multi-select checkbox picker in the **Reasons** column (with a **clear** button and full hover list), and expanding any rejected setup row also exposes the full **Reasons** chip selector above the note.
+  - **Database migration (`alert_reason_tags`, schema 14):** stores multiple rejection reason tags per alert while keeping legacy `alerts.reason_tag_id` synced and automatically migrating every previously saved single rejection reason with zero data loss.
+  - **Statistics & AI/MCP (`shared/alerts.js`, `get_rejected_trades`):** a multi-reason setup counts once in total rejected / deliberate / missed setups (counted as **missed** if any selected reason starts with `"Missed"`), and counts under **each** of its selected reasons in **By rejection reason**; `get_rejected_trades` exposes both `reasons` (list) and `reason` (comma-joined) on `recent_setups`.
+
 ## 1.28.0 — 2026-12-25
 - **Visual-first, plain-English UX redesign across Ledger:**
   - Added color-coded plain-English takeaway banners (`VerdictBanner`) and aligned tabular numbers (`tabular-nums`) across analytics pages so every screen answers *"What does this mean for me?"* in one sentence before showing charts and tables.

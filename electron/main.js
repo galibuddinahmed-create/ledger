@@ -423,7 +423,8 @@ function registerIpc() {
   });
   h('alerts:update', (ids, patch, manual) => {
     store.updateAlerts(ids, patch);
-    if (['taken', 'rejected'].includes(patch.override) || patch.reason_tag_id != null)
+    const hasReason = patch.reason_tag_id != null || (Array.isArray(patch.reason_tag_ids) && patch.reason_tag_ids.length > 0);
+    if (['taken', 'rejected'].includes(patch.override) || hasReason)
       void manualDecision(manual, { alertIds: ids });
     notifyChange();
     return true;

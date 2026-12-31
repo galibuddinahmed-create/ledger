@@ -3,11 +3,11 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_SETTINGS } from '../shared/defaults.js';
-import { loadTrades, loadAccountRisk, ALERTS_SQL, ALERT_SHOTS_SQL, alertFromRow, withAlertShots } from '../shared/journal-read.js';
+import { loadTrades, loadAccountRisk, ALERTS_SQL, ALERT_SHOTS_SQL, ALERT_REASON_TAGS_SQL, alertFromRow, withAlertShots, withAlertReasonTags } from '../shared/journal-read.js';
 import { normaliseBands } from '../shared/flip.js';
 import { mergeCoverage } from '../shared/events.js';
 
-const SCHEMA_VERSION = 13; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account · 7: …as a $ amount or a % · 8: alerts.scanner / band / width_x · 9: fx_vol_days (1.18.0), dropped again in 1.18.1 · 10: flip plans (account_risk.bands / target / start_balance) · 11: coils (COIL 3+ events) · 12: events (MT5 calendar) + alerts.pdh_room_r · 13: trades.archived + remove BandReversalScanner alerts & archive legacy reversal pattern trades
+const SCHEMA_VERSION = 14; // 2: trades.confidence · 3: trades.commission_est / risk_total (1R includes commission) · 4: scanner alerts · 5: alert screenshots · 6: planned risk per account · 7: …as a $ amount or a % · 8: alerts.scanner / band / width_x · 9: fx_vol_days (1.18.0), dropped again in 1.18.1 · 10: flip plans (account_risk.bands / target / start_balance) · 11: coils (COIL 3+ events) · 12: events (MT5 calendar) + alerts.pdh_room_r · 13: trades.archived + remove BandReversalScanner alerts & archive legacy reversal pattern trades · 14: alert_reason_tags (multiple rejection reasons per alert)
 
 export { DEFAULT_SETTINGS };
 
@@ -155,6 +155,12 @@ CREATE TABLE IF NOT EXISTS alert_screenshots(
   created_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_alert_shots ON alert_screenshots(alert_id);
+CREATE TABLE IF NOT EXISTS alert_reason_tags(
+  alert_id TEXT NOT NULL REFERENCES alerts(alert_id) ON DELETE CASCADE,
+  tag_id INTEGER NOT NULL,
+  PRIMARY KEY(alert_id, tag_id)
+);
+CREATE INDEX IF NOT EXISTS idx_alert_reason_tags ON alert_reason_tags(alert_id);
 CREATE TABLE IF NOT EXISTS coils(
   coil_key TEXT PRIMARY KEY,
   server TEXT,
@@ -327,6 +333,11 @@ export class Store {
           } catch { /* ignore malformed setting */ }
         }
       });
+    }
+    // 14: multiple rejection reasons per alert (backfill legacy single alerts.reason_tag_id)
+    if (v > 0 && v < 14) {
+      this.db.exec(`INSERT OR IGNORE INTO alert_reason_tags(alert_id, tag_id)
+        SELECT alert_id, reason_tag_id FROM alerts WHERE reason_tag_id IS NOT NULL`);
     }
     // 4: reasons for rejected scanner alerts, added once to journals that existed before
     if (v > 0 && v < 4) this.seedRejectReasons();
@@ -531,7 +542,12 @@ export class Store {
     });
     return added;
   }
-  listAlerts() { return withAlertShots(this.all(ALERTS_SQL).map(alertFromRow), this.all(ALERT_SHOTS_SQL)); }
+  listAlerts() {
+    return withAlertReasonTags(
+      withAlertShots(this.all(ALERTS_SQL).map(alertFromRow), this.all(ALERT_SHOTS_SQL)),
+      this.all(ALERT_REASON_TAGS_SQL),
+    );
+  }
   upsertCoils(rows) {
     if (!rows?.length) return 0;
     const now = Date.now();
@@ -591,13 +607,36 @@ export class Store {
     this.run('INSERT INTO alert_screenshots(alert_id,file,created_at) VALUES(?,?,?)', [alertId, file, Date.now()]);
   }
   removeAlertScreenshot(id) { this.run('DELETE FROM alert_screenshots WHERE id=?', [id]); }
-  // Galib's choices for one setup's alerts: override 'taken' | 'rejected' | null (automatic), reason, note.
+  // Galib's choices for one setup's alerts: override 'taken' | 'rejected' | null (automatic), reasons, note.
   updateAlerts(ids, patch) {
-    const cols = ['override', 'reason_tag_id', 'note'].filter(k => k in patch);
-    if (!cols.length || !ids?.length) return;
+    if (!ids?.length || !patch) return;
     if ('override' in patch && ![null, 'taken', 'rejected'].includes(patch.override)) throw new Error('bad override');
+    const hasReasonIds = 'reason_tag_ids' in patch;
+    const hasReasonId = 'reason_tag_id' in patch;
+    let reasonIds = null;
+    if (hasReasonIds) {
+      reasonIds = [...new Set((patch.reason_tag_ids || []).map(Number).filter(Number.isFinite))];
+    } else if (hasReasonId) {
+      const n = patch.reason_tag_id != null ? Number(patch.reason_tag_id) : null;
+      reasonIds = Number.isFinite(n) ? [n] : [];
+    }
+    const cols = [];
+    const vals = [];
+    if ('override' in patch) { cols.push('override'); vals.push(patch.override ?? null); }
+    if (reasonIds !== null) { cols.push('reason_tag_id'); vals.push(reasonIds[0] ?? null); }
+    if ('note' in patch) { cols.push('note'); vals.push(patch.note ?? null); }
+    if (!cols.length) return;
+    const now = Date.now();
     this.tx(() => {
-      for (const id of ids) this.run(`UPDATE alerts SET ${cols.map(c => c + '=?').join(', ')}, updated_at=? WHERE alert_id=?`, [...cols.map(c => patch[c] ?? null), Date.now(), id]);
+      for (const id of ids) {
+        this.run(`UPDATE alerts SET ${cols.map(c => c + '=?').join(', ')}, updated_at=? WHERE alert_id=?`, [...vals, now, id]);
+        if (reasonIds !== null) {
+          this.run('DELETE FROM alert_reason_tags WHERE alert_id=?', [id]);
+          for (const tid of reasonIds) {
+            this.run('INSERT OR IGNORE INTO alert_reason_tags(alert_id,tag_id) SELECT alert_id, ? FROM alerts WHERE alert_id=?', [tid, id]);
+          }
+        }
+      }
     });
   }
   // What-if from the bridge (alert_track events). A later event replaces an earlier one; a final one is never replaced.

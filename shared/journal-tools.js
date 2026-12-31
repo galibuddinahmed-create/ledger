@@ -16,7 +16,7 @@ import { periodReturns, periodSummary, tradeFrequency, growthRates, projectGrowt
 import { analysePatterns } from './patterns.js';
 import { riskOfRuin, defaultHorizon } from './ruin.js';
 export { AI_RULES, TOOL_DEFS, SCREENSHOT_TOOL, toolDefs } from './tool-defs.js';
-import { matchAlerts, setupsOf, alertStats, typicalTarget, commissionRatios, whatIfStops, stopsToCommR, takenR, isMissedReason, countedAlerts, SCANNERS, scannerOf, scannerOn } from './alerts.js';
+import { matchAlerts, setupsOf, alertStats, typicalTarget, commissionRatios, whatIfStops, stopsToCommR, takenR, reasonIdsOf, hasMissedReason, countedAlerts, SCANNERS, scannerOf, scannerOn } from './alerts.js';
 
 const r3 = v => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : v === Infinity ? 'infinite' : null);
 // the closed decisions sizing uses: since the sizing date (settings.sizingFrom), else all
@@ -329,7 +329,7 @@ export function runTool(journal, name, input = {}, opts = {}) {
       const closed = j.trades.filter(t => t.status === 'closed');
       const typical = typicalTarget(closed), kOf = commissionRatios(closed);
       const T = Number(input.target_stops) > 0 ? Number(input.target_stops) : (S.alertsTarget > 0 ? S.alertsTarget : typical);
-      const reasons = j.tags.filter(t => t.kind === 'reject'), reasonOf = id => reasons.find(t => t.id === id);
+      const reasons = j.tags.filter(t => t.kind === 'reject'), reasonById = new Map(reasons.map(t => [t.id, t]));
       const st = alertStats(setups, { T, kOf, minN, tags: reasons });
       const grp = x => ({ setups: x.n, mean_r: r3(x.mean), ci95_r: ci(...x.range), insufficient: x.insufficient });
       const recent = Math.min(100, Math.max(1, Number(input.recent) || 20));
@@ -344,14 +344,18 @@ export function runTool(journal, name, input = {}, opts = {}) {
           verdict: { insufficient: `not enough data: each group needs ${minN} setups with a result`, saving: 'rejections save R: taken setups did better by the same rule (95% range above zero)', costing: 'rejections cost R: rejected setups did better by the same rule (95% range below zero)', unclear: 'no clear difference yet (95% range includes zero)' }[st.verdict] },
         taken_actual_r: grp(st.takenActual),
         by_reason: st.byReason.map(x => ({ reason: x.name, counted_as_missed: x.missed, setups: x.count, by_rule: grp(x) })),
-        recent_setups: setups.slice(-recent).reverse().map(s => ({
-          first_alert: s.key, scanner: scannerOf(s.scanner).name, time_utc: iso(s.start), pair: s.pair, side: s.side, timeframes: s.tfs,
-          status: s.status === 'rejected' && isMissedReason(reasonOf(s.reason_tag_id)) ? 'missed' : s.status, set_by_hand: s.overridden,
-          reason: reasonOf(s.reason_tag_id)?.name ?? null, note: notesOn ? s.note || null : undefined, screenshots: s.screenshots.length,
-          what_if_r: r3(stopsToCommR(whatIfStops(s.track, T), kOf(s.pair))), best_move_before_stop_stops: s.track ? r3(s.track.mfe) : null,
-          tracking: s.track ? s.track.status : 'no result from the MT5 bridge yet', taken_r: r3(takenR(s)),
-        })),
-        note: 'Counts and actual results are certain. By-the-rule results are inference: what each setup would have made with no judgment, so taken and rejected are compared like for like.',
+        recent_setups: setups.slice(-recent).reverse().map(s => {
+          const rNames = reasonIdsOf(s).map(id => reasonById.get(id)?.name).filter(Boolean);
+          return {
+            first_alert: s.key, scanner: scannerOf(s.scanner).name, time_utc: iso(s.start), pair: s.pair, side: s.side, timeframes: s.tfs,
+            status: s.status === 'rejected' && hasMissedReason(s, reasonById) ? 'missed' : s.status, set_by_hand: s.overridden,
+            reason: rNames.length ? rNames.join(', ') : null, reasons: rNames,
+            note: notesOn ? s.note || null : undefined, screenshots: s.screenshots.length,
+            what_if_r: r3(stopsToCommR(whatIfStops(s.track, T), kOf(s.pair))), best_move_before_stop_stops: s.track ? r3(s.track.mfe) : null,
+            tracking: s.track ? s.track.status : 'no result from the MT5 bridge yet', taken_r: r3(takenR(s)),
+          };
+        }),
+        note: 'Counts and actual results are certain. By-the-rule results are inference: what each setup would have made with no judgment, so taken and rejected are compared like for like. A rejected setup with several reasons counts under each in by_reason.',
       };
     }
 

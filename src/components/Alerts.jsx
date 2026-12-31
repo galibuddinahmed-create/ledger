@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { matchAlerts, setupsOf, whatIfStops, stopsToCommR, commissionRatios, typicalTarget, isMissedReason, takenR, scannerOf } from '../../shared/alerts.js';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { matchAlerts, setupsOf, whatIfStops, stopsToCommR, commissionRatios, typicalTarget, reasonIdsOf, hasMissedReason, takenR, scannerOf } from '../../shared/alerts.js';
 import { api, fR, fDate, fDateTime, fTime, cls, isNum, shotUrl } from '../lib.js';
-import { Card, ShotDrop, Lightbox } from './ui.jsx';
+import { Card, Chips, ShotDrop, Lightbox } from './ui.jsx';
 
 // Scanner alerts grouped into setups, matched against every trade (filters don't apply: a filtered-out trade still
 // answers its alert). `now` moves "waiting" setups on once their 30 minutes have passed.
@@ -22,7 +23,7 @@ export function useAlertContext(m) {
   }, [m.trades, m.tags, m.settings.alertsTarget]);
 }
 
-export const setupState = (s, ctx) => (s.status === 'rejected' && isMissedReason(ctx.tagById.get(s.reason_tag_id)) ? 'missed' : s.status);
+export const setupState = (s, ctx) => (s.status === 'rejected' && hasMissedReason(s, ctx.tagById) ? 'missed' : s.status);
 const LABEL = { taken: 'taken', rejected: 'rejected', missed: 'missed', waiting: 'waiting' };
 export const StatusChip = ({ s, ctx }) => { const st = setupState(s, ctx); return <span className={'astat ' + st} title={s.overridden ? 'set by hand' : 'automatic'}>{LABEL[st]}{s.overridden ? ' ✎' : ''}</span>; };
 
@@ -100,12 +101,79 @@ function CaptureRow({ capture, preview, resolved }) {
 }
 
 export function ReasonSelect({ s, ctx }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState(null);
+  const btnRef = useRef(null);
+  const popRef = useRef(null);
+  const selected = reasonIdsOf(s);
+  const opts = ctx.reasons.filter(r => !r.archived || selected.includes(r.id));
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = e => {
+      if (btnRef.current?.contains(e.target) || popRef.current?.contains(e.target)) return;
+      setOpen(false);
+    };
+    const onKey = e => { if (e.key === 'Escape') setOpen(false); };
+    const onScroll = e => { if (!popRef.current?.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onScroll);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onScroll);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [open]);
+
   if (s.status !== 'rejected') return null;
+  const names = selected.map(id => ctx.tagById.get(id)?.name).filter(Boolean);
+  const label = !names.length ? 'reasons…' : names.length === 1 ? names[0] : `${names[0]} +${names.length - 1}`;
+  const toggleOpen = e => {
+    e.stopPropagation();
+    if (open) { setOpen(false); return; }
+    const rect = btnRef.current?.getBoundingClientRect();
+    if (rect) {
+      const popW = 230;
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - popW - 8));
+      const up = window.innerHeight - rect.bottom < 220 && rect.top > 220;
+      setPos(up ? { left, bottom: window.innerHeight - rect.top + 4 } : { left, top: rect.bottom + 4 });
+    }
+    setOpen(true);
+  };
+  const toggleId = id => {
+    const next = selected.includes(id) ? selected.filter(x => x !== id) : [...selected, id];
+    save(s, { reason_tag_ids: next }, next.length > 0);
+  };
+
   return (
-    <select className="input reason" value={s.reason_tag_id ?? ''} onClick={e => e.stopPropagation()} onChange={e => save(s, { reason_tag_id: e.target.value ? Number(e.target.value) : null }, !!e.target.value)}>
-      <option value="">reason…</option>
-      {ctx.reasons.filter(r => !r.archived || r.id === s.reason_tag_id).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-    </select>
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        className={'input reason reason-btn' + (selected.length ? ' has' : '')}
+        title={names.length ? names.join(', ') : 'Pick one or more rejection reasons'}
+        onClick={toggleOpen}
+      >
+        <span className="reason-txt">{label}</span>
+        <span className="reason-caret">▾</span>
+      </button>
+      {open && pos && createPortal(
+        <div ref={popRef} className="fsel-pop reason-pop" style={pos} onClick={e => e.stopPropagation()}>
+          {opts.length === 0 && <div className="note" style={{ padding: 8 }}>Add reasons in Settings → Tags &amp; rules.</div>}
+          {opts.map(r => (
+            <label key={r.id}>
+              <input type="checkbox" checked={selected.includes(r.id)} onChange={() => toggleId(r.id)} />
+              <span>{r.name}</span>
+            </label>
+          ))}
+          {selected.length > 0 && <button type="button" className="link" onClick={() => save(s, { reason_tag_ids: [] }, false)}>clear</button>}
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
 
@@ -132,7 +200,7 @@ export function SetupTable({ setups, m, ctx, openReview, day = false, showScanne
   return (
     <div className="scroll">
       <table className={'rows-click setups' + (day ? ' compact' : '')}>
-        <thead><tr><th>{day ? 'Time' : 'Alert'}</th>{showScanner && <th>Scanner</th>}<th>Pair</th>{!day && <th>Side</th>}<th>Timeframes</th>{!day && <th className="num">Sto</th>}<th>Status</th><th>Reason</th><th className="num" title={`At a target of ${ctx.T}× the stop`}>What-if</th><th>Trade</th></tr></thead>
+        <thead><tr><th>{day ? 'Time' : 'Alert'}</th>{showScanner && <th>Scanner</th>}<th>Pair</th>{!day && <th>Side</th>}<th>Timeframes</th>{!day && <th className="num">Sto</th>}<th>Status</th><th>Reasons</th><th className="num" title={`At a target of ${ctx.T}× the stop`}>What-if</th><th>Trade</th></tr></thead>
         <tbody>{setups.map(s => (
           <React.Fragment key={s.key}>
             <tr className={open === s.key ? 'sel' : ''} onClick={() => setOpen(open === s.key ? null : s.key)}>
@@ -160,6 +228,8 @@ function SetupDetails({ s, ctx }) {
   const [note, setNote] = useState(s.note);
   useEffect(() => { setNote(s.note); }, [s.note]);
   const tr = s.track;
+  const selected = reasonIdsOf(s);
+  const reasonOpts = ctx.reasons.filter(r => !r.archived || selected.includes(r.id)).map(r => ({ value: r.id, label: r.name }));
   return (
     <div className="setup-details">
       <div>
@@ -180,6 +250,14 @@ function SetupDetails({ s, ctx }) {
           })}
         </div>
         <div className="note" style={{ marginTop: 6 }}>Automatic says <b>{s.alerts.some(a => a.auto === 'taken') ? 'taken' : s.alerts.some(a => a.auto === 'waiting') ? 'waiting' : 'rejected'}</b>: taken when a trade on {s.pair} {s.dir} opens close to one of its alerts (the window is in Settings → Scanner alerts).</div>
+        {s.status === 'rejected' && (
+          <>
+            <div className="subhead">Reasons</div>
+            {reasonOpts.length
+              ? <Chips options={reasonOpts} value={selected} onChange={next => save(s, { reason_tag_ids: next }, next.length > 0)} />
+              : <div className="note">Add reasons in Settings → Tags &amp; rules.</div>}
+          </>
+        )}
         <div className="subhead">Note</div>
         <textarea className="input" rows={2} value={note} onChange={e => setNote(e.target.value)} onBlur={() => note !== s.note && save(s, { note })} placeholder="Why, in a few words" />
         <div className="subhead">Screenshots</div>

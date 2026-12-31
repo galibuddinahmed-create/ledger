@@ -563,10 +563,16 @@ details.more > summary::marker { color: var(--gold); }
 .astat.waiting { color: var(--gold); border-style: dashed; }
 /* which scanner a setup came from */
 .scn { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 4px; white-space: nowrap; background: var(--surface2); border: 1px solid var(--line); color: var(--muted); }
-select.input.reason { width: 150px; padding: 3px 6px; font-size: 11.5px; font-family: var(--sans); }
+select.input.reason, button.input.reason { width: 150px; padding: 3px 6px; font-size: 11.5px; font-family: var(--sans); }
+button.input.reason-btn { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; cursor: pointer; text-align: left; color: var(--muted); }
+button.input.reason-btn.has { color: var(--text); }
+button.input.reason-btn:hover { border-color: var(--line2); color: var(--text); }
+.reason-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reason-caret { flex: none; opacity: .7; font-size: 10px; }
+.reason-pop { position: fixed; top: auto; left: auto; z-index: 60; width: 230px; }
 .setups td { padding-top: 5px; padding-bottom: 5px; }
 .setups .small-note { font-size: 10.5px; }
-.setups.compact select.input.reason { width: 120px; }
+.setups.compact select.input.reason, .setups.compact button.input.reason { width: 120px; }
 .setups.compact td, .setups.compact th { padding-left: 6px; padding-right: 6px; }
 tr.setup-more > td { background: var(--surface2); padding: 10px 12px 14px; white-space: normal; }
 .setup-details { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 18px; }
