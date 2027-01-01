@@ -3,6 +3,7 @@
 import { normalizeSymbol, classifyMarket, pipSize, timeframeFromComment } from '../shared/symbols.js';
 import { sizing } from '../shared/stats.js';
 import { decisionOutcomes, sizingTrades } from '../shared/decisions.js';
+import { validateArchiveRequest } from '../shared/archive-guard.js';
 
 // Setup timeframe of a new EA trade: the one named in the order comment (QuickLot writes e.g. "h4") wins over
 // the EA's guess from the open charts. The entry prompt can still change it.
@@ -464,16 +465,30 @@ export class Ingestor {
   // Edit from the review panel. `applyToDecision` mirrors context edits to sibling fills.
   editTrade(id, patch, { applyToDecision = true } = {}) {
     const allowed = ['setup_tag_id', 'timeframe', 'notes', 'exit_notes', 'fundamental', 'confidence', 'hr', 'hrv', 'market', 'rules_followed', 'context', 'archived'];
-    if ('confidence' in patch) patch = { ...patch, confidence: confidenceScore(patch.confidence) };
-    if ('archived' in patch) patch = { ...patch, archived: patch.archived ? 1 : 0 };
     const t = this.store.trade(id);
     if (!t) throw new Error(`No trade with id ${id}.`);
+    if ('confidence' in patch) patch = { ...patch, confidence: confidenceScore(patch.confidence) };
+    let archiveStamp = null;
+    if ('archived' in patch) {
+      const wantArchived = !!patch.archived;
+      if (wantArchived) {
+        const check = validateArchiveRequest(t, patch.archiveGuard);
+        if (!check.ok) throw new Error(check.error);
+        archiveStamp = check.stamp;
+      }
+      patch = { ...patch, archived: wantArchived ? 1 : 0 };
+    }
     const ids = applyToDecision && t.decision_id ? this.store.decisionTrades(t.decision_id).map(x => x.id) : [id];
     this.store.tx(() => {
       if ('sl_initial' in patch) this.setOriginalStop(t, patch.sl_initial);
       for (const tid of ids) {
         const p = {};
         for (const k of allowed) if (k in patch) p[k] = patch[k];
+        if (archiveStamp) {
+          const cur = tid === t.id ? t : this.store.trade(tid);
+          const existing = String(p.exit_notes ?? cur?.exit_notes ?? '').trim();
+          p.exit_notes = existing ? `${existing}\n${archiveStamp}` : archiveStamp;
+        }
         if (Object.keys(p).length) this.store.updateTrade(tid, p);
         if (patch.tag_ids) this.store.setTradeTags(tid, patch.tag_ids);
         if (patch.rule_break_ids) {

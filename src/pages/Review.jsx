@@ -268,16 +268,11 @@ function Viewer({ m, idea, fill, list, from, setupShots, coil, regime, go, back,
       <div className="viewer-bar">
         <button className="btn ghost small" onClick={back} title="Esc">← {from === 'day' ? short(idea.day) : 'All trades'}</button>
         <button className="btn ghost small" onClick={() => go(list[idx - 1])} disabled={idx <= 0} title="Previous trade (←)">◀ Previous</button>
-        <span className="vb-title"><b>{idea.symbol}</b> <span className={'dir ' + idea.direction}>{idea.direction}</span> <span className={cls(idea.r)}>{ideaR(idea)}</span>{t.archived ? <span className="flag ghost" title="Archived: excluded from all calculations">archived</span> : null} <span className="muted">· trade {idx + 1} of {n}</span></span>
+        <span className="vb-title"><b>{idea.symbol}</b> <span className={'dir ' + idea.direction}>{idea.direction}</span> <span className={cls(idea.r)}>{ideaR(idea)}</span>{t.archived ? <span className="flag ghost" title="Archived: excluded from all calculations · manage in Settings → App & Backups">archived</span> : null} <span className="muted">· trade {idx + 1} of {n}</span></span>
         <button className="btn ghost small" onClick={() => go(list[idx + 1])} disabled={idx >= n - 1} title="Next trade (→)">Next ▶</button>
         <span style={{ flex: 1 }} />
         {t.context === 'pending' && !t.archived && <button className="btn small" onClick={() => openEntry(t.decision_id)}>Add confirmations</button>}
         {t.status === 'closed' && !t.exit_reviewed && !t.archived && <button className="btn small ghost" onClick={() => openExit(t.decision_id)}>Exit review</button>}
-        <button className="btn small ghost" onClick={async () => {
-          const next = !t.archived;
-          await api.editTrade(t.id, { archived: next });
-          toast(next ? 'Trade archived (excluded from all calculations).' : 'Trade restored to active calculations.');
-        }}>{t.archived ? 'Unarchive' : 'Archive'}</button>
         <button className="btn small ghost" onClick={() => setEdit(!edit)}>{edit ? 'Done editing' : 'Edit'}</button>
       </div>
       {n > 1 && n <= 60 && (

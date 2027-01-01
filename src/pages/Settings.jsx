@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api, accountLabel, fDateTime, fDate, fPct, fMoney, eaStatus, isArchived, plural } from '../lib.js';
 import { Card, PageHead, NumField, VerdictBadge } from '../components/ui.jsx';
+import TradeArchiver from '../components/TradeArchiver.jsx';
 import AiSettings from './AiSettings.jsx';
 import { compareVersions, SCANNERS, scannerOn, setScannerOn } from '../../shared/alerts.js';
 import { isFlip, bandAt, bandRisk, flipProblem, MAX_PCT } from '../../shared/flip.js';
@@ -156,6 +157,7 @@ export default function Settings({ m, reload, toast, now }) {
               {info && <div className="note" style={{ marginTop: 8 }}>Ledger {info.version}</div>}
             </Card>
             <GoogleDriveBackup s={s} save={save} toast={toast} />
+            <TradeArchiver m={m} toast={toast} />
           </>
         )}
       </div>

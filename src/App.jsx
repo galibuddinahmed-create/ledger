@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
-import { api, buildModel, EMPTY_FILTER, filterActive, eaStatus, accountLabel, DATE_PRESETS, datePreset, presetOf } from './lib.js';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { api, buildModel, EMPTY_FILTER, filterActive, serializeFilter, restoreSavedFilter, eaStatus, accountLabel, DATE_PRESETS, datePreset, presetOf } from './lib.js';
 import { MultiSelect, PickOne, ClockFilter, Toast, ErrorBoundary } from './components/ui.jsx';
 import { JOURNAL_TIMEFRAMES } from '../shared/symbols.js';
 import Overview from './pages/Overview.jsx';
@@ -107,6 +107,8 @@ export default function App() {
   const [data, setData] = useState(null);
   const [page, setPage] = useState('overview');
   const [filter, setFilter] = useState(EMPTY_FILTER);
+  const filterRef = useRef(EMPTY_FILTER);
+  const filterLoadedRef = useRef(false);
   const [entryQueue, setEntryQueue] = useState([]);   // decision ids awaiting the entry prompt
   const [exitQueue, setExitQueue] = useState([]);     // decision ids awaiting the exit prompt
   const [reviewId, setReviewId] = useState(null);
@@ -118,7 +120,25 @@ export default function App() {
   const [rejectQueue, setRejectQueue] = useState([]);   // setup keys awaiting the "why not taken?" prompt
   const [filtersOpen, setFiltersOpen] = useState(false);
 
-  const load = useCallback(async () => { setData(await api.all()); setLive(null); setNow(Date.now()); }, []);
+  const load = useCallback(async () => {
+    const d = await api.all();
+    const ts = Date.now();
+    if (!filterLoadedRef.current) {
+      filterLoadedRef.current = true;
+      const restored = restoreSavedFilter(d?.settings?.savedFilter, { now: ts, accounts: d?.accounts, tags: d?.tags });
+      filterRef.current = restored;
+      setFilter(restored);
+    }
+    setData(d);
+    setLive(null);
+    setNow(ts);
+  }, []);
+  const updateFilter = useCallback(updater => {
+    const next = typeof updater === 'function' ? updater(filterRef.current) : updater;
+    filterRef.current = next;
+    setFilter(next);
+    void api.setSettings({ savedFilter: serializeFilter(next) });
+  }, []);
   useEffect(() => {
     load();
     api.mt5Status().then(setMt5);
@@ -163,8 +183,8 @@ export default function App() {
     tags: model.tags.filter(t => t.kind === 'confirmation').map(t => ({ value: t.id, label: t.name + (t.archived ? ' (archived)' : '') })),
     timeframes: [...new Set([...JOURNAL_TIMEFRAMES, ...model.trades.map(t => t.timeframe).filter(Boolean)])].map(tf => ({ value: tf, label: tf })),
   };
-  const set = k => v => setFilter(f => ({ ...f, [k]: v }));
-  const patch = p => setFilter(f => ({ ...f, ...p }));
+  const set = k => v => updateFilter(f => ({ ...f, [k]: v }));
+  const patch = p => updateFilter(f => ({ ...f, ...p }));
   const props = { m: model, openReview, openEntry, openExit, setPage, toast: setToast, reload: load, now };
   const activePreset = presetOf(filter.from, filter.to, now);
   const quickMode = filter.lastN === 50 ? 'n50' : filter.lastN === 100 ? 'n100'
@@ -219,11 +239,11 @@ export default function App() {
             <div className="filters-wrap">
               <div className="filters-bar">
                 <div className="seg sm" title="Quick window for trades and decisions">
-                  <button className={quickMode === 'all' ? 'on' : ''} onClick={() => patch({ from: '', to: '', lastN: 0 })}>All</button>
-                  <button className={quickMode === 'month' ? 'on' : ''} onClick={() => patch({ ...datePreset('month', now), lastN: 0 })}>This month</button>
-                  <button className={quickMode === '3m' ? 'on' : ''} onClick={() => patch({ ...datePreset('3m', now), lastN: 0 })}>3M</button>
-                  <button className={quickMode === 'n50' ? 'on' : ''} onClick={() => patch({ from: '', to: '', lastN: 50 })}>Last 50</button>
-                  <button className={quickMode === 'n100' ? 'on' : ''} onClick={() => patch({ from: '', to: '', lastN: 100 })}>Last 100</button>
+                  <button className={quickMode === 'all' ? 'on' : ''} onClick={() => patch({ from: '', to: '', lastN: 0, preset: '' })}>All</button>
+                  <button className={quickMode === 'month' ? 'on' : ''} onClick={() => patch({ ...datePreset('month', now), lastN: 0, preset: 'month' })}>This month</button>
+                  <button className={quickMode === '3m' ? 'on' : ''} onClick={() => patch({ ...datePreset('3m', now), lastN: 0, preset: '3m' })}>3M</button>
+                  <button className={quickMode === 'n50' ? 'on' : ''} onClick={() => patch({ from: '', to: '', lastN: 50, preset: '' })}>Last 50</button>
+                  <button className={quickMode === 'n100' ? 'on' : ''} onClick={() => patch({ from: '', to: '', lastN: 100, preset: '' })}>Last 100</button>
                 </div>
                 <button className={'filter-toggle' + (advancedCount > 0 ? ' set' : '') + (filtersOpen ? ' open' : '')} onClick={() => setFiltersOpen(o => !o)}>
                   Filters{advancedCount > 0 ? ` · ${advancedCount}` : ''} {filtersOpen ? '▴' : '▾'}
@@ -232,7 +252,7 @@ export default function App() {
                   {filterActive(filter) ? (
                     <>
                       {filterParts.length > 0 && <span className="note">{filterParts.join(' · ')}</span>}
-                      <button className="link" onClick={() => setFilter(EMPTY_FILTER)}>clear all</button>
+                      <button className="link" onClick={() => updateFilter(EMPTY_FILTER)}>clear all</button>
                     </>
                   ) : <span className="note">all accounts &amp; markets</span>}
                 </div>
@@ -249,10 +269,10 @@ export default function App() {
                   <span className="fbreak" />
                   <span className="lbl">When</span>
                   <ClockFilter value={filter} onChange={patch} now={now} />
-                  <PickOne label="Dates" options={DATE_PRESETS} value={activePreset} onChange={id => patch({ ...datePreset(id, now), lastN: 0 })} title="Quick date ranges" />
-                  <input type="date" value={filter.from} onChange={e => patch({ from: e.target.value, lastN: 0 })} title="From" />
+                  <PickOne label="Dates" options={DATE_PRESETS} value={activePreset} onChange={id => patch({ ...datePreset(id, now), lastN: 0, preset: id })} title="Quick date ranges" />
+                  <input type="date" value={filter.from} onChange={e => patch({ from: e.target.value, lastN: 0, preset: '' })} title="From" />
                   <span className="muted">–</span>
-                  <input type="date" value={filter.to} onChange={e => patch({ to: e.target.value, lastN: 0 })} title="To" />
+                  <input type="date" value={filter.to} onChange={e => patch({ to: e.target.value, lastN: 0, preset: '' })} title="To" />
                 </div>
               )}
             </div>

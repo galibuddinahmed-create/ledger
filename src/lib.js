@@ -2,6 +2,7 @@
 import { buildDecisions, decisionOutcomes, keepLastDecisions, sizingTrades, sizingFromMs } from '../shared/decisions.js';
 import { passesClock } from '../shared/sessions.js';
 export { DATE_PRESETS, datePreset, presetOf } from '../shared/sessions.js';
+export { EMPTY_FILTER, filterActive, serializeFilter, restoreSavedFilter } from '../shared/filter.js';
 import { sizing } from '../shared/stats.js';
 import { countedTrades, isArchived, isTradeArchived } from '../shared/journal-read.js';
 import { countedAlerts } from '../shared/alerts.js';
@@ -44,12 +45,6 @@ export function accountLabel(a) {
 // ---------- filters ----------
 // hourFrom / hourTo: when in the day a trade opened (hours on this computer's local clock).
 // lastN: only the most recent N decisions that pass the other filters (0 = all).
-export const EMPTY_FILTER = { accounts: [], markets: [], symbols: [], setups: [], tags: [], timeframes: [], hourFrom: '', hourTo: '', from: '', to: '', lastN: 0 };
-
-export function filterActive(f) {
-  return Object.entries(f).some(([k, v]) => (Array.isArray(v) ? v.length : !!v));
-}
-
 export function applyFilter(trades, f) {
   const from = f.from ? new Date(f.from + 'T00:00:00').getTime() : null;
   const to = f.to ? new Date(f.to + 'T23:59:59.999').getTime() : null;

@@ -409,6 +409,11 @@ details.daydiary > summary::marker { color: var(--gold); }
 .modal-actions .right { display: flex; gap: 10px; }
 .warnbox { border: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--text); border-radius: 8px; padding: 9px 12px; font-size: 12.5px; line-height: 1.55; margin-bottom: 14px; }
 .warnbox b { color: var(--warn); }
+.dangerbox { border: 1px solid var(--neg); background: color-mix(in srgb, var(--neg) 11%, transparent); color: var(--text); border-radius: 8px; padding: 9px 12px; font-size: 12.5px; line-height: 1.55; margin-bottom: 14px; }
+.dangerbox b { color: var(--neg); }
+.archive-check { display: flex; align-items: flex-start; gap: 9px; font-size: 12.5px; line-height: 1.45; margin-bottom: 8px; cursor: pointer; user-select: none; }
+.archive-check input { margin-top: 3px; flex: none; }
+.archive-phrase { font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: .3px; color: var(--neg); background: var(--surface2); border: 1px dashed var(--neg); border-radius: 6px; padding: 8px 11px; margin-bottom: 8px; user-select: none; }
 .fills { display: flex; flex-direction: column; gap: 4px; font-family: var(--mono); font-size: 12px; margin-bottom: 14px; background: var(--surface2); border-radius: 8px; padding: 9px 12px; }
 .fills div { display: flex; justify-content: space-between; gap: 10px; }
 .drop { border: 1.5px dashed var(--line2); border-radius: 8px; padding: 16px; text-align: center; color: var(--muted); font-size: 12.5px; cursor: pointer; transition: border-color .15s; }

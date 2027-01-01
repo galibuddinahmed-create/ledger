@@ -452,7 +452,10 @@ function registerIpc() {
   }
 
   h('settings:set', patch => {
-    const s = store.setSettings(patch); ingestor.invalidate(); applyLoginItem(s); pushEaConfig(); notifyChange(); checkAwake();
+    const s = store.setSettings(patch);
+    const keys = Object.keys(patch || {});
+    if (keys.length && keys.every(k => k === 'savedFilter')) return s;
+    ingestor.invalidate(); applyLoginItem(s); pushEaConfig(); notifyChange(); checkAwake();
     if ('scannerOff' in patch) { for (const w of alertsWatchers) w.poll(); checkScanner(); }   // a scanner turned on or off
     if ('calendarDir' in patch && calendarWatcher) calendarWatcher.setDir(calendarDirFor(watcher.dir, s));
     return s;

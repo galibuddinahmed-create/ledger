@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.30.0 — 2027-01-01
+- **High-friction trade archiving moved to Settings (`shared/archive-guard.js`, `TradeArchiver.jsx`):**
+  - Removed the one-click **Archive / Unarchive** button from **Trade review** so losing trades or mistakes cannot be casually hidden from the equity curve and statistics.
+  - Moved trade archiving into a collapsed-by-default **Archive trades** card under **Settings → App & Backups**, protected by a 2-step integrity modal: a losing-trade warning callout, a mandatory non-performance category (*Retired / different strategy*, *Broker / import duplicate or data error*, or *Accidental order / non-strategy test*), a 20+ character written audit justification, two honesty acknowledgements, a mandatory 10-second cool-down timer, and typing the exact confirmation phrase (`ARCHIVE <SYMBOL> <YYYY-MM-DD>`) with paste disabled.
+  - Mechanically enforced in `Ingestor.editTrade()` — casual archive attempts are rejected by the backend, and approved archives stamp `[Archived YYYY-MM-DD · Category]: <reason>` onto `exit_notes` across all fills of the decision. Unarchiving remains straightforward in Settings so restoring trades to active statistics has zero friction.
+- **Remembered top-bar trade filters (`shared/filter.js`, `settings.savedFilter`):**
+  - All top-bar trade filters (quick windows, accounts, markets, instruments, setups, confirmations, timeframes, hours, and custom date ranges) now persist in `ledger.db` across Ledger and PC restarts.
+  - Relative date presets (*This month*, *3M*, *Today*, *This week*, etc.) re-evaluate against the current date on startup, while custom From/To dates remain exact.
+
 ## 1.29.0 — 2026-12-31
 - **Multiple rejection reasons per setup (schema 14):**
   - **Multi-select everywhere:** the **“Why didn’t you take it?”** prompt now lets you toggle multiple reason chips (just like confirmations on trades taken); the **Rejected trades** and **Trade review** alert tables use a multi-select checkbox picker in the **Reasons** column (with a **clear** button and full hover list), and expanding any rejected setup row also exposes the full **Reasons** chip selector above the note.

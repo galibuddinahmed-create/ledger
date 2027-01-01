@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS = {
   driveBackupTime: '23:00', // local time HH:MM for daily Google Drive backup (catches up if PC was asleep)
   driveBackupFolder: 'Ledger Backups',
   theme: 'system',          // 'system' | 'dark' | 'light'
+  savedFilter: null,        // remembered top-bar trade filters (restored on startup)
   // AI analysis (spec 2.6)
   aiProvider: 'anthropic',  // 'anthropic' | 'openai'
   aiModelAnthropic: 'claude-opus-5-5',
